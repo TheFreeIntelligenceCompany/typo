@@ -365,12 +365,6 @@ pub(crate) fn effective_folder(config: Option<&Path>) -> String {
         .map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// The account a Host keeps: a subagent keeps the one it began with, the account of its newest
-/// conversation or else the one in use when it starts; the main session follows the choice.
-pub(crate) fn pinned_account(subagent: bool, newest: Option<&str>, in_use: &str) -> Option<String> {
-    subagent.then(|| newest.unwrap_or(in_use).to_owned())
-}
-
 /// Messages Claude Code never had, as one message: what was said, then what the user says now.
 fn handed_over(messages: &[Value]) -> Vec<Value> {
     let now = messages.iter().rposition(|m| m["role"] != "user" || m["content"].members().any(|b| b["type"] == "tool_result"))
@@ -443,10 +437,13 @@ pub(crate) fn is_limit(message: &str) -> bool {
     message.contains(LIMIT_REACHED)
 }
 
-/// Another Claude account to offer when the one in use is at its limit; see
+/// Another Claude account to offer when `current`, the request's account, is at its limit; see
 /// [`crate::accounts::other_account_at_limit`].
-pub(crate) fn other_account_at_limit() -> Option<(String, Option<String>)> {
-    let accounts = crate::accounts::claude(&crate::resources::agent_dir().ok()?);
+pub(crate) fn other_account_at_limit(current: Option<&str>) -> Option<(String, Option<String>)> {
+    let mut accounts = crate::accounts::claude(&crate::resources::agent_dir().ok()?);
+    if let Some(id) = current {
+        accounts.active = id.to_owned();
+    }
     crate::accounts::other_account_at_limit(PROVIDER, "Claude", &accounts, |id| status_of(id).is_some_and(|status| !status.signed_in))
 }
 
@@ -499,8 +496,6 @@ pub(crate) struct Host {
     pub(crate) known: Option<Known>,
     /// Conversations of other accounts, for when one of them is chosen again.
     pub(crate) earlier: BTreeMap<String, Known>,
-    /// A subagent's own account; `None` follows the account in use.
-    pub(crate) pinned: Option<String>,
     /// Claude Code keeps the conversation too, so that it can be continued after a restart.
     saved: bool,
     /// The last request came to an end that Claude Code reported itself.
@@ -513,7 +508,7 @@ pub(crate) type Shared = Arc<Mutex<Host>>;
 
 impl Host {
     pub(crate) fn new(cwd: PathBuf, saved: bool, edits: usize) -> Self {
-        Self { cwd, claude: None, known: None, earlier: BTreeMap::new(), pinned: None, saved, settled: false, edits }
+        Self { cwd, claude: None, known: None, earlier: BTreeMap::new(), saved, settled: false, edits }
     }
 
     /// After an edit of an earlier message, Claude is given the conversation again.
@@ -536,9 +531,8 @@ impl Host {
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
         let use_key = billing()?;
-        let accounts = crate::accounts::claude(&crate::resources::agent_dir()?);
-        // A pinned account that was removed since gives way to the one in use.
-        let account = self.pinned.as_ref().and_then(|id| accounts.list.iter().find(|a| &a.id == id)).unwrap_or(accounts.in_use()).clone();
+        // The account this request's turn fixed; one removed since stops it, it is never replaced.
+        let account = crate::accounts::claude_account(&crate::resources::agent_dir()?, conn.accounts.pin(PROVIDER))?;
         let config = account.dir.clone();
         known_for(&mut self.known, &mut self.earlier, &account.id, &effective_folder(config.as_deref()));
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
@@ -1822,13 +1816,6 @@ mod tests {
         assert!(handed.contains("on work") && handed.contains("three") && !handed.contains("on personal"), "{handed}");
         // After a rewind or an edit of earlier text it no longer fits: everything is handed over.
         assert_eq!(personal.unseen(&[said("user", "other")]), None);
-    }
-
-    #[test]
-    fn a_subagent_keeps_the_account_it_began_with() {
-        assert_eq!(pinned_account(false, Some("a2"), "first"), None, "the main session follows the choice");
-        assert_eq!(pinned_account(true, None, "a2").as_deref(), Some("a2"), "a new one takes the account in use");
-        assert_eq!(pinned_account(true, Some("first"), "a2").as_deref(), Some("first"), "a continued one keeps its own");
     }
 
     #[test]

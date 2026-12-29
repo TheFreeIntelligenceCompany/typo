@@ -1492,6 +1492,7 @@ fn refresh_network_credential(
             dir,
             cancel,
             crate::extensions::oauth::Validity::new(0),
+            None,
         )
         .map(Some);
     }

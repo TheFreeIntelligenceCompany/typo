@@ -583,7 +583,7 @@ pub(crate) fn stored_token(
                     return Ok(None);
                 }
                 return crate::extensions::oauth::token_with_validity(
-                    provider, registry, &dir, cancel, validity,
+                    provider, registry, &dir, cancel, validity, None,
                 );
             }
             Ok(crate::extensions::oauth::js_access(&stored["access"]))
@@ -712,6 +712,9 @@ pub struct Connection {
     pub model_default_thinking: Option<String>,
     /// The level in use before switching to a model without thinking.
     pub(crate) kept_thinking: Option<&'static str>,
+    /// The subscription accounts this request's user turn fixed (`accounts::Pins`); empty
+    /// outside a turn, where the account in use now is taken.
+    pub(crate) accounts: crate::accounts::Pins,
     pub global_thinking: Option<String>,
     pub thinking_budgets: Value,
     pub(crate) sdk_thinking: Option<SdkThinking>,
@@ -1030,6 +1033,7 @@ impl Connection {
             sdk_interleaved: true,
             model_default_thinking,
             kept_thinking: None,
+            accounts: Default::default(),
             global_thinking,
             thinking,
             stream_host: scripted.then(|| extensions.host.clone()),
@@ -1326,11 +1330,12 @@ impl Connection {
                 }
                 token.value
             }
-            None if self.oauth.is_some() => crate::extensions::oauth::token(
+            None if self.oauth.is_some() => crate::extensions::oauth::token_for(
                 &self.provider,
                 self.oauth.as_ref().unwrap(),
                 &crate::resources::agent_dir()?,
                 cancel,
+                self.accounts.pin(&self.provider),
             )?,
             None => match self.key_source {
                 KeySource::ProviderConfig => resolve_described(
@@ -1612,6 +1617,7 @@ impl Connection {
             request_cap: None,
             model_default_thinking: None,
             kept_thinking: None,
+            accounts: Default::default(),
             global_thinking: None,
             thinking_budgets: Value::Null,
             sdk_thinking: None,

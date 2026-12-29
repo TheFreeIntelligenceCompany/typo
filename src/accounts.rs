@@ -11,6 +11,7 @@
 //! [`FIRST`] and no folder.
 use crate::Error;
 use json::JsonValue as Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The id of the account that works without any choice.
@@ -288,11 +289,6 @@ pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
 /// The name of the first account until the user renames it.
 pub(crate) const FIRST_NAME: &str = "main";
 
-/// The id of `provider`'s account in use; the first when none were added.
-pub(crate) fn in_use_id(agent_dir: &Path, provider: &str) -> String {
-    of_provider(agent_dir, provider).active
-}
-
 /// The accounts of `provider` where they are kept: Claude's in accounts.json, Codex's in
 /// auth.json beside its sign-in. For showing only: a damaged file shows as no accounts here and
 /// stops every change where it is changed.
@@ -313,7 +309,6 @@ pub(crate) fn claude(agent_dir: &Path) -> Accounts {
 /// For the footer, looked at once a second at most: the id of `provider`'s account in use, and
 /// its name when there are several.
 pub(crate) fn footer_account(provider: &str) -> (String, Option<String>) {
-    use std::collections::BTreeMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     static NOW: Mutex<BTreeMap<String, (Instant, String, Option<String>)>> = Mutex::new(BTreeMap::new());
@@ -420,29 +415,79 @@ pub(crate) fn same_as<'a>(known: &'a [(String, Status)], new: &Status) -> Option
 /// The accounts a subagent was started with, from its parent: `claude-code=a2;openai-codex=first`.
 pub(crate) const ENV_PINS: &str = "TYPO_SUBAGENT_ACCOUNTS";
 
-/// The accounts in use now, for a subagent that starts now.
-pub(crate) fn pins_now() -> String {
-    let Ok(dir) = crate::resources::agent_dir() else { return String::new() };
-    [crate::claude_code::PROVIDER, crate::plan_usage::CODEX].iter()
-        .map(|provider| format!("{provider}={}", in_use_id(&dir, provider))).collect::<Vec<_>>().join(";")
+/// The account of each subscription that one user turn uses, fixed when the turn starts and
+/// carried with every request of it: tool calls, retries, compaction, continuations, the
+/// coordinator's answers and every subagent, on any transport, and their children. Only an
+/// explicit "switch and resend" replaces it. Ids only; a name is kept to say which one is gone.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Pins(BTreeMap<String, (String, String)>);
+
+impl Pins {
+    const PROVIDERS: [&'static str; 2] = [crate::claude_code::PROVIDER, crate::plan_usage::CODEX];
+
+    /// The accounts in use now.
+    pub(crate) fn now(agent_dir: &Path) -> Self {
+        // Codex without a sign-in has none in use: its requests take whatever is there then.
+        Self(Self::PROVIDERS.iter().filter_map(|provider| {
+            let accounts = of_provider(agent_dir, provider);
+            let name = accounts.list.iter().find(|a| a.id == accounts.active).map(|a| a.name.clone()).unwrap_or_default();
+            (!accounts.active.is_empty()).then(|| (provider.to_string(), (accounts.active, name)))
+        }).collect())
+    }
+
+    /// `claude-code=<id>;openai-codex=<id>`, as a parent passes it on; names from the files.
+    pub(crate) fn parse(text: &str, agent_dir: &Path) -> Self {
+        Self(text.split(';').filter_map(|pin| pin.split_once('=')).filter(|(_, id)| !id.is_empty()).map(|(provider, id)| {
+            let name = of_provider(agent_dir, provider).list.into_iter().find(|a| a.id == id).map(|a| a.name).unwrap_or_default();
+            (provider.to_owned(), (id.to_owned(), name))
+        }).collect())
+    }
+
+    /// What this process's parent gave it, when it is a subagent started as its own process.
+    pub(crate) fn from_parent(agent_dir: &Path) -> Option<Self> {
+        let text = std::env::var(ENV_PINS).ok().filter(|text| !text.is_empty())?;
+        Some(Self::parse(&text, agent_dir))
+    }
+
+    pub(crate) fn get(&self, provider: &str) -> Option<&str> {
+        self.0.get(provider).map(|(id, _)| id.as_str())
+    }
+
+    /// The id and the name it had, for [`gone`].
+    pub(crate) fn pin(&self, provider: &str) -> Option<(&str, &str)> {
+        self.0.get(provider).map(|(id, name)| (id.as_str(), name.as_str()))
+    }
+
+    /// The user chose another account to resend with.
+    pub(crate) fn set(&mut self, provider: &str, id: &str, name: &str) {
+        self.0.insert(provider.to_owned(), (id.to_owned(), name.to_owned()));
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// For the environment of a child process.
+    pub(crate) fn text(&self) -> String {
+        self.0.iter().map(|(provider, (id, _))| format!("{provider}={id}")).collect::<Vec<_>>().join(";")
+    }
 }
 
-/// The account `pins` names for `provider`, when it is still saved; else none.
-pub(crate) fn pinned(pins: &str, provider: &str, accounts: &Accounts) -> Option<String> {
-    let id = pins.split(';').find_map(|pin| pin.strip_prefix(provider)?.strip_prefix('='))?;
-    accounts.list.iter().any(|account| account.id == id).then(|| id.to_owned())
+/// The sentence for a request whose account was removed while it ran: it stops, it never
+/// changes to another account by itself.
+pub(crate) fn gone(provider_label: &str, id: &str, name: &str) -> String {
+    let which = if name.is_empty() { format!("with id {id}") } else { format!("\"{name}\"") };
+    format!("The {provider_label} account {which} that this request uses is no longer saved. Choose an account on /provider and send your message again.")
 }
 
-/// This process's own pin for `provider`, when it is a subagent its parent gave accounts to.
-pub(crate) fn pinned_here(agent_dir: &Path, provider: &str) -> Option<String> {
-    let pins = std::env::var(ENV_PINS).ok().filter(|pins| !pins.is_empty())?;
-    pinned(&pins, provider, &of_provider(agent_dir, provider))
-}
-
-/// The id the parent named for `provider`, whether or not it is still saved.
-pub(crate) fn pin_from_parent(provider: &str) -> Option<String> {
-    let pins = std::env::var(ENV_PINS).ok()?;
-    pins.split(';').find_map(|pin| pin.strip_prefix(provider)?.strip_prefix('=')).filter(|id| !id.is_empty()).map(str::to_owned)
+/// The Claude account `pin` names, or the one in use when there is no pin. A pinned account
+/// that is no longer saved is an error that names it.
+pub(crate) fn claude_account(agent_dir: &Path, pin: Option<(&str, &str)>) -> Result<Account, crate::Error> {
+    let accounts = try_load(agent_dir, crate::claude_code::PROVIDER, FIRST_NAME)?;
+    match pin {
+        None => Ok(accounts.in_use().clone()),
+        Some((id, name)) => accounts.list.iter().find(|a| a.id == id).cloned().ok_or_else(|| gone("Claude", id, name).into()),
+    }
 }
 
 /// What an account's menu offers, in its order.
@@ -624,18 +669,6 @@ mod tests {
     }
 
     #[test]
-    fn a_subagent_keeps_the_accounts_it_started_with_while_they_exist() {
-        let mut accounts = Accounts::first("personal");
-        let work = accounts.add("work", None);
-        let pins = format!("claude-code={work};openai-codex=first");
-        assert_eq!(pinned(&pins, "claude-code", &accounts), Some(work.clone()));
-        assert_eq!(pinned(&pins, "openai-codex", &accounts).as_deref(), Some(FIRST));
-        accounts.remove(&work);
-        assert_eq!(pinned(&pins, "claude-code", &accounts), None, "gone: the one in use");
-        assert_eq!(pinned("", "claude-code", &accounts), None);
-    }
-
-    #[test]
     fn names_come_clean_and_short() {
         assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work [31m acct");
         assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
@@ -677,6 +710,26 @@ mod tests {
         assert!(accounts.better(&used(80.0, 0.0)).is_none(), "not low yet");
         assert!(accounts.better(&used(95.0, 70.0)).is_none(), "not clearly more");
         assert!(accounts.better(&|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
+    }
+
+    #[test]
+    fn a_turn_keeps_its_claude_account_and_stops_when_it_is_gone() {
+        let dir = temp();
+        let work = change(&dir, crate::claude_code::PROVIDER, |now| Ok(now.add("work", Some(dir.join("work"))))).unwrap();
+        change(&dir, crate::claude_code::PROVIDER, |now| { now.choose(&work); Ok(()) }).unwrap();
+        let turn = Pins::now(&dir);
+        assert_eq!(turn.pin(crate::claude_code::PROVIDER), Some((work.as_str(), "work")));
+        // Passed on to a child as ids alone, read back with the names saved.
+        let child = Pins::parse(&turn.text(), &dir);
+        assert_eq!(child, turn);
+        // Another process switches back: the turn's requests stay on "work".
+        change(&dir, crate::claude_code::PROVIDER, |now| { now.choose(FIRST); Ok(()) }).unwrap();
+        assert_eq!(claude_account(&dir, child.pin(crate::claude_code::PROVIDER)).unwrap().id, work);
+        assert_eq!(claude_account(&dir, None).unwrap().id, FIRST, "outside a turn: the one in use now");
+        // Removed meanwhile: an error that names it, never the account in use instead.
+        change(&dir, crate::claude_code::PROVIDER, |now| { now.remove(&work); Ok(()) }).unwrap();
+        let error = claude_account(&dir, child.pin(crate::claude_code::PROVIDER)).unwrap_err().to_string();
+        assert!(error.contains("\"work\"") && error.contains("/provider"), "{error}");
     }
 
     #[test]

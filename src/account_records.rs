@@ -304,27 +304,14 @@ pub(crate) fn change<T>(dir: &Path, provider: &str, apply: impl FnOnce(&mut Valu
     out.ok_or_else(|| "auth.json was not changed".into())
 }
 
-/// The account a request of this process uses: the one in use, except that a subagent keeps
-/// the account its parent started it with, or the one in use at its first request.
-pub(crate) fn account_for_request(doc: &Value, provider: &str) -> Option<String> {
-    use std::{collections::BTreeMap, sync::Mutex};
-    static PINNED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
-    let now = in_use(doc, provider);
-    let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
-    if !subagent || provider != crate::plan_usage::CODEX {
-        return now;
-    }
-    let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
-    let from_parent = crate::accounts::pin_from_parent(provider).filter(|id| record(doc, provider, id).is_object());
-    let id = pinned.entry(provider.to_owned()).or_insert_with(|| from_parent.or(now.clone()).unwrap_or_default()).clone();
-    (!id.is_empty()).then_some(id)
-}
-
-/// The Codex account to offer when the one in use is at its limit.
-pub(crate) fn codex_at_limit() -> Option<(String, Option<String>)> {
+/// The Codex account to offer when `current`, the request's account, is at its limit.
+pub(crate) fn codex_at_limit(current: Option<&str>) -> Option<(String, Option<String>)> {
     let dir = crate::resources::agent_dir().ok()?;
     let doc = read(&dir, crate::plan_usage::CODEX).ok()?;
-    let accounts = accounts(&doc, crate::plan_usage::CODEX);
+    let mut accounts = accounts(&doc, crate::plan_usage::CODEX);
+    if let Some(id) = current {
+        accounts.active = id.to_owned();
+    }
     crate::accounts::other_account_at_limit(crate::plan_usage::CODEX, "Codex", &accounts, |id| !record(&doc, crate::plan_usage::CODEX, id)["access"].is_string())
 }
 
@@ -484,6 +471,30 @@ mod tests {
         assert_eq!(in_use(&doc, P), Some(b));
         assert_eq!(accounts(&doc, P).list.iter().find(|x| x.id == a).unwrap().name, "personal");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_request_keeps_the_account_its_turn_fixed() {
+        let dir = temp("turn");
+        let mut one = sign_in("w", "u1", "one");
+        let mut two = sign_in("w2", "u2", "two");
+        for record in [&mut one, &mut two] {
+            record["expires"] = (crate::session::millis() + 3_600_000).into();
+        }
+        std::fs::write(dir.join("auth.json"), object! {"openai-codex":one}.dump()).unwrap();
+        let two = change(&dir, P, |doc| add(doc, P, &two, false)).unwrap();
+        let Added::New(two) = two else { panic!() };
+        let first = in_use(&read(&dir, P).unwrap(), P).unwrap();
+        let credential = |pin: Option<(&str, &str)>| crate::extensions::oauth::credential_with_validity(
+            P, &Default::default(), &dir, &Default::default(), crate::extensions::oauth::Validity::new(0), pin);
+        // The turn began on the first; another writer switches to the second meanwhile.
+        change(&dir, P, |doc| use_account(doc, P, &two)).unwrap();
+        assert_eq!(credential(Some((&first, "personal"))).unwrap()["refresh"], "refresh-one");
+        assert_eq!(credential(None).unwrap()["refresh"], "refresh-two", "without a turn: the one in use now");
+        // Removed while the turn runs: the request stops and names it, the other is not taken.
+        change(&dir, P, |doc| remove(doc, P, &first)).unwrap();
+        let error = credential(Some((&first, "personal"))).unwrap_err().to_string();
+        assert!(error.contains("\"personal\"") && error.contains("/provider"), "{error}");
     }
 
     #[test]

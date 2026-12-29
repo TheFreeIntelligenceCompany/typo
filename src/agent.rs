@@ -312,6 +312,10 @@ pub struct Agent {
     claude: Option<crate::claude_code::Shared>,
     /// What Ctrl+C in an approval stops: the whole reply, not only the call or script that asks.
     reply_cancel: provider::Cancellation,
+    /// The subscription account of each provider this user turn uses (`accounts::Pins`).
+    accounts: crate::accounts::Pins,
+    /// A subagent's accounts, from its parent: they stay for its whole life.
+    parent_accounts: Option<crate::accounts::Pins>,
     /// Consecutive replies whose tool calls were cut off, counted across the automatic
     /// continuations of one prompt rather than per `run_turns` call. An extension that
     /// continues on failure would otherwise restart the bound with a fresh count (#126).
@@ -1657,6 +1661,8 @@ impl Agent {
             permission_call_id: Value::Null,
             claude: None,
             reply_cancel: Default::default(),
+            accounts: Default::default(),
+            parent_accounts: crate::resources::agent_dir().ok().and_then(|dir| crate::accounts::Pins::from_parent(&dir)),
             truncated_calls_in_a_row: 0,
             unasked_notice: Vec::new(),
             freehand,
@@ -2493,6 +2499,12 @@ impl Agent {
     /// routine questions, or nothing. Called wherever the connection, the mode or the
     /// conversation changes, so a question never goes to a provider the user has left.
     /// The spending limit is checked again before each request.
+    /// A subagent in its parent's process: the accounts of the parent's turn, for its whole life.
+    pub(crate) fn set_parent_accounts(&mut self, accounts: crate::accounts::Pins) {
+        self.accounts = accounts.clone();
+        self.parent_accounts = Some(accounts);
+    }
+
     pub(crate) fn publish_coordinator(&self) {
         let coordinator = self.connection.as_ref()
             .filter(|conn| crate::subagent::answer::may_coordinate(
@@ -2501,8 +2513,14 @@ impl Agent {
                 self.permission_prompter.is_some(),
                 &conn.descriptor,
             ))
-            .map(|conn| (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn.clone())));
+            .map(|conn| {
+                // The coordinator answers on the accounts of the session's turn.
+                let mut conn = conn.clone();
+                conn.accounts = self.accounts.clone();
+                (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn))
+            });
         self.subagents.set_coordinator(coordinator);
+        self.subagents.set_accounts(self.accounts.clone());
         let planning = self.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
         self.subagents.set_parent_planning(planning);
         let said = self.recent_said.as_ref().filter(|(session, _)| *session == self.session_key());
@@ -3648,12 +3666,6 @@ impl Agent {
         if let Some(known) = &newest {
             host.earlier.remove(&known.account);
         }
-        // A subagent keeps the account it began with, also when it is continued later.
-        let in_use = crate::resources::agent_dir().map(|dir| crate::accounts::claude_in_use(&dir).id).unwrap_or_else(|_| crate::accounts::FIRST.into());
-        let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
-        // The account its parent started it with comes first; then that of its conversation.
-        let from_parent = crate::resources::agent_dir().ok().and_then(|dir| crate::accounts::pinned_here(&dir, crate::claude_code::PROVIDER));
-        host.pinned = crate::claude_code::pinned_account(subagent, from_parent.as_deref().or(newest.as_ref().map(|known| known.account.as_str())), &in_use);
         host.known = newest;
         let host = std::sync::Arc::new(std::sync::Mutex::new(host));
         self.claude = Some(host.clone());
@@ -11438,6 +11450,12 @@ impl Agent {
         for _ in 0..collisions {
             eprintln!("Extension error (<runtime>): {PROMPT_IN_PROGRESS}");
         }
+        // A user's message fixes the accounts of everything until the next one; a subagent
+        // keeps its parent's.
+        if user_prompt || self.accounts.is_empty() {
+            self.accounts = self.parent_accounts.clone()
+                .unwrap_or_else(|| crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default());
+        }
         let mut turn_index = 0;
         self.start_turn(&mut turn_index, sink)?;
         let mut new_messages = Value::new_array();
@@ -11559,6 +11577,7 @@ impl Agent {
             } else {
                 (selected, None)
             };
+            conn.accounts = self.accounts.clone();
             // The last reply spent its whole limit on thinking: this one gets less of it.
             if std::mem::take(&mut think_less) && !matches!(conn.thinking, "off" | "minimal" | "low") {
                 conn.thinking = crate::thinking::clamp(&conn.descriptor, "low");
@@ -11920,7 +11939,7 @@ impl Agent {
                 let codex = conn.provider == crate::plan_usage::CODEX;
                 if !offered_account && !sink.cancel.aborted()
                     && (claude && crate::claude_code::is_limit(&shown) || codex && crate::account_records::codex_limit(&shown))
-                    && let Some((words, other)) = if claude { crate::claude_code::other_account_at_limit() } else { crate::account_records::codex_at_limit() }
+                    && let Some((words, other)) = if claude { crate::claude_code::other_account_at_limit(self.accounts.get(&conn.provider)) } else { crate::account_records::codex_at_limit(self.accounts.get(&conn.provider)) }
                 {
                     offered_account = true;
                     let interactive = sink.mode() == "tui" && self.interactive_prompt_available;
@@ -11936,6 +11955,9 @@ impl Agent {
                             } else {
                                 crate::account_records::change(&crate::resources::agent_dir()?, &conn.provider, |doc| crate::account_records::use_account(doc, &conn.provider, &id))?;
                             }
+                            // The one explicit change of a turn's account: the resend uses it.
+                            let name = crate::accounts::of_provider(&crate::resources::agent_dir()?, &conn.provider).list.into_iter().find(|a| a.id == id).map(|a| a.name).unwrap_or_default();
+                            self.accounts.set(&conn.provider, &id, &name);
                             self.omit_last_attempt(sink)?;
                             self.start_turn(&mut turn_index, sink)?;
                             continue;

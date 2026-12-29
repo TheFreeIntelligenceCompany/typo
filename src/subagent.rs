@@ -958,6 +958,8 @@ pub struct SubagentManager {
     /// `None` (no connection, a client that answers approvals itself) sends every question up.
     /// With the `provider/model` it asks, so a switch can be checked.
     coordinator: Mutex<Option<(String, answer::Coordinator)>>,
+    /// The accounts of the parent's turn (`accounts::Pins`): every agent started now gets them.
+    accounts: Mutex<crate::accounts::Pins>,
     /// The user's own recent messages, given to the coordinator.
     user_said: Mutex<Vec<String>>,
     /// The parent session waits for a go-ahead on a `/plan`.
@@ -1053,6 +1055,7 @@ impl SubagentManager {
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
+            accounts: Mutex::default(),
             user_said: Mutex::default(),
             parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
@@ -1162,6 +1165,7 @@ impl SubagentManager {
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
+            accounts: Mutex::default(),
             user_said: Mutex::default(),
             parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
@@ -1806,6 +1810,11 @@ impl SubagentManager {
     /// every question to the user (or deny it where nobody can be asked).
     pub(crate) fn set_coordinator(&self, coordinator: Option<(String, answer::Coordinator)>) {
         *self.coordinator.lock().unwrap() = coordinator;
+    }
+
+    /// The accounts the parent's turn uses; agents started from now on use them too.
+    pub(crate) fn set_accounts(&self, accounts: crate::accounts::Pins) {
+        *self.accounts.lock().unwrap() = accounts;
     }
 
     /// The `provider/model` that answers agents' questions now, if any.
@@ -3772,7 +3781,11 @@ impl SubagentManager {
             .flatten();
 
         let spawn_spec = ChildLaunchSpec {
-            accounts: crate::accounts::pins_now(),
+            // The parent's turn's, else those in use now (a manager no turn has told yet).
+            accounts: {
+                let pins = self.accounts.lock().unwrap().clone();
+                if pins.is_empty() { crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default() } else { pins }.text()
+            },
             policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
@@ -5460,6 +5473,8 @@ impl SubagentManager {
 
         let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
         session.set_child_spend_limit(spec.policy.spend_left);
+        // In this process there is no environment to pass them in: the child is given them.
+        session.set_parent_accounts(crate::accounts::Pins::parse(&spec.accounts, &crate::resources::agent_dir()?));
         crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();

@@ -254,12 +254,24 @@ pub fn token(
     dir: &Path,
     cancel: &Cancellation,
 ) -> Result<String, Error> {
+    token_for(provider, registrations, dir, cancel, None)
+}
+
+/// The token of the account `pin` names (id, name), or of the one in use without a pin.
+pub(crate) fn token_for(
+    provider: &str,
+    registrations: &ProviderRegistrations,
+    dir: &Path,
+    cancel: &Cancellation,
+    pin: Option<(&str, &str)>,
+) -> Result<String, Error> {
     token_with_validity(
         provider,
         registrations,
         dir,
         cancel,
         Validity::new(DEFAULT_MINIMUM_VALIDITY_MS),
+        pin,
     )?
     .ok_or_else(|| "OAuth provider returned an empty API key".into())
 }
@@ -270,6 +282,7 @@ pub(crate) fn credential_with_validity(
     dir: &Path,
     cancel: &Cancellation,
     validity: Validity,
+    pin: Option<(&str, &str)>,
 ) -> Result<Value, Error> {
     let models = registrations.disk_config(dir);
     let gateway = crate::radius_catalog::gateway(provider, &models["providers"][provider])
@@ -299,8 +312,17 @@ pub(crate) fn credential_with_validity(
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
     let mut doc = resources::auth_config(dir)?;
     crate::account_records::reconcile(&mut doc, provider);
-    // The account whose sign-in this is: the one in use, or a subagent's own, by its id.
-    let account = crate::account_records::account_for_request(&doc, provider);
+    // The account whose sign-in this is: the one the request's turn fixed, else the one in use.
+    // One that was removed since stops the request; another is never taken in its place.
+    let account = match pin {
+        Some((id, name)) if provider == crate::plan_usage::CODEX => {
+            if !crate::account_records::accounts(&doc, provider).list.iter().any(|a| a.id == id) {
+                return Err(crate::accounts::gone("Codex", id, name).into());
+            }
+            Some(id.to_owned())
+        }
+        _ => crate::account_records::in_use(&doc, provider),
+    };
     let mut credential = match &account {
         Some(id) => crate::account_records::record(&doc, provider, id).clone(),
         None => doc[provider].clone(),
@@ -362,8 +384,9 @@ pub(crate) fn token_with_validity(
     dir: &Path,
     cancel: &Cancellation,
     validity: Validity,
+    pin: Option<(&str, &str)>,
 ) -> Result<Option<String>, Error> {
-    let credential = credential_with_validity(provider, registrations, dir, cancel, validity)?;
+    let credential = credential_with_validity(provider, registrations, dir, cancel, validity, pin)?;
     let (descriptor, _) = registrations.describe_provider(dir, provider)?;
     let native = !registrations.has_extension_oauth(provider);
     // `toAuth` maps a falsy stored access value to an absent API key; other

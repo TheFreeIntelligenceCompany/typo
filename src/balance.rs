@@ -62,7 +62,8 @@ pub(crate) fn clock(seconds: u64, offset_ms: i64) -> String {
     format!("{hour:02}:{minute:02}")
 }
 
-/// `14:38` today, otherwise `Saturday`, or a date a week or more away.
+/// `14:38` today, otherwise `tomorrow at 09:00`, `on Saturday`, `on January 11`, or with the
+/// year when it is about 11 months or more away: `on January 11, 2028`.
 pub(crate) fn when(seconds: u64, now: u64, offset_ms: i64) -> String {
     let day = |s: u64| (s.saturating_mul(1000).saturating_add_signed(offset_ms) / 86_400_000) as i64;
     match day(seconds) - day(now) {
@@ -73,9 +74,12 @@ pub(crate) fn when(seconds: u64, now: u64, offset_ms: i64) -> String {
             const DAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
             format!("on {}", DAYS[day(seconds).rem_euclid(7) as usize])
         }
-        _ => {
+        days => {
+            const MONTHS: [&str; 12] =
+                ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
             let (year, month, date, ..) = crate::clock::civil(seconds.saturating_mul(1000).saturating_add_signed(offset_ms));
-            format!("on {year:04}-{month:02}-{date:02}")
+            let name = MONTHS[(month as usize).clamp(1, 12) - 1];
+            if days.abs() > 335 { format!("on {name} {date}, {year}") } else { format!("on {name} {date}") }
         }
     }
 }
@@ -445,7 +449,10 @@ mod tests {
         assert_eq!(when(at + 86_400, at, 0), "tomorrow at 13:38");
         assert_eq!(when(at + 2 * 86_400, at, 0), "on Monday");
         assert_eq!(when(at, 0, 0), "on Saturday");
-        assert_eq!(when(at + 30 * 86_400, at, 0), "on 1970-02-02");
+        assert_eq!(when(at + 30 * 86_400, at, 0), "on February 2");
+        assert_eq!(when(at + 7 * 86_400, at, 0), "on January 10");
+        assert_eq!(when(at + 300 * 86_400, at, 0), "on October 30");
+        assert_eq!(when(at + 400 * 86_400, at, 0), "on February 7, 1971");
     }
 
     #[test]

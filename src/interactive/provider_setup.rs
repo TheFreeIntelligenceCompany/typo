@@ -1351,7 +1351,11 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     let mut note = String::new();
     let mut typed = String::new();
     loop {
-        let saved = saved_providers(agent)?;
+        let mut saved = saved_providers(agent)?;
+        // Only here: first-run and the other lists keep counting what Typo saved.
+        if let Some(claude) = claude_row(agent).filter(|_| !saved.iter().any(|p| p.id == crate::claude_code::PROVIDER)) {
+            saved.push(claude);
+        }
         let mut options: Vec<String> = Vec::new();
         options.push(format!("+ Connect a provider\tadd new login sign in key url address local {}", known_provider_words()));
         options.push("+ Add a model by its ID\tmanual custom".into());
@@ -1362,7 +1366,8 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         if said.is_empty() && !crate::freepi::tools::has_web_account() {
             said = "Signing in to FreePi with /login adds web search to any model.".to_owned();
         }
-        let picked = match overview::show(&saved, &mut typed, &mut at, &said, &agent.prompt_resources.providers, args.offline)? {
+        let claude = saved.iter().any(|p| p.id == crate::claude_code::PROVIDER).then(|| agent.settings.shell.cwd.clone());
+        let picked = match overview::show(&saved, &mut typed, &mut at, &said, &agent.prompt_resources.providers, args.offline, claude)? {
             None => return Ok(false),
             Some(overview::Pick::Provider(index)) => Some(index),
             Some(overview::Pick::Connect) => {
@@ -1382,6 +1387,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let _esc = crate::modal::esc_says("back");
         let done = match picked {
             None => return Ok(false),
+            Some(index) if saved.get(index).is_some_and(|p| p.id == crate::claude_code::PROVIDER) => claude_menu(agent, args, sink)?,
             Some(index) if index < saved.len() => {
                 let provider = &saved[index];
                 // It may be renamed in there before it is removed.
@@ -1522,6 +1528,57 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
         .collect();
     saved.sort_by_cached_key(|p| (active != Some(p.id.as_str()), p.name.to_lowercase()));
     Ok(saved)
+}
+
+/// Claude Code, for the overview: listed when it is installed or in use. Typo saves nothing
+/// for it, so it is not one of [`saved_providers`].
+fn claude_row(agent: &Agent) -> Option<SavedProvider> {
+    let id = crate::claude_code::PROVIDER;
+    let model = agent.connection.as_ref().filter(|c| c.provider == id).map(|c| super::printable(&c.model));
+    if model.is_none() && !crate::claude_code::installed() {
+        return None;
+    }
+    let (paid, _) = crate::claude_code::paid_by();
+    Some(SavedProvider {
+        id: id.to_owned(),
+        name: "Claude".to_owned(),
+        status: crate::claude_code::status_words(crate::claude_code::ran_before(), model.is_some(), paid),
+        active: model.is_some(),
+        own_address: false,
+        has_key: false,
+        keys: 0,
+        usable: 0,
+        stored: false,
+        account: true,
+        model,
+        local: false,
+        subscription: crate::claude_code::is_subscription(paid),
+    })
+}
+
+/// What Claude's menu offers: Typo stores no key, address or sign-in for it.
+fn claude_choices(has_models: bool) -> Vec<&'static str> {
+    if has_models { vec!["Choose a model"] } else { Vec::new() }
+}
+
+/// Claude Code signs itself in. Choosing a model is all there is to do here.
+fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
+    let id = crate::claude_code::PROVIDER;
+    let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == id);
+    let choices = claude_choices(has_models);
+    if choices.is_empty() {
+        super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
+        return Ok(false);
+    }
+    let (_, by) = crate::claude_code::paid_by();
+    let title = format!("Claude\nClaude Code signs itself in and {by} pays; Typo stores nothing for it.\nTo use another account, run `claude auth login` in a terminal.");
+    let labels: Vec<String> = choices.iter().map(|c| (*c).to_owned()).collect();
+    let _esc = crate::modal::esc_says("back");
+    let Some(_) = select_provider(&title, &labels, "")? else { return Ok(false) };
+    let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+    let before = model(agent);
+    super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
+    Ok(before != model(agent))
 }
 
 pub(super) fn has_saved(agent: &Agent) -> Result<bool, Error> {
@@ -1754,6 +1811,15 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
 #[cfg(test)]
 mod provider_selection_regressions {
     use super::*;
+
+    #[test]
+    fn claude_offers_only_what_typo_can_do_for_it() {
+        assert_eq!(claude_choices(true), ["Choose a model"]);
+        assert!(claude_choices(false).is_empty());
+        for missing in ["Remove", "address", "key", "Sign out"] {
+            assert!(!claude_choices(true).iter().any(|c| c.contains(missing)), "{missing}");
+        }
+    }
 
     #[test]
     fn canonical_provider_id_precedes_a_custom_display_name() {

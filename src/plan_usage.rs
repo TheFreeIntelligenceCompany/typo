@@ -28,6 +28,8 @@ pub(crate) struct Plan {
 
 static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
 static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mutex::new(None);
+/// When a provider's figures last came in.
+static UPDATED: Mutex<BTreeMap<&'static str, Instant>> = Mutex::new(BTreeMap::new());
 /// When Codex was asked, and for which account.
 static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
@@ -42,6 +44,16 @@ pub(crate) fn all() -> Vec<(&'static str, Plan)> {
 /// The sign-in changed: what is known belongs to another account.
 pub(crate) fn forget(provider: &str) {
     plans().remove(provider);
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).remove(provider);
+}
+
+fn updated_now(provider: &'static str) {
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).insert(provider, Instant::now());
+}
+
+/// When figures for `provider` last came in, in this process.
+pub(crate) fn updated(provider: &str) -> Option<Instant> {
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).get(provider).copied()
 }
 
 fn seconds(value: &Value) -> u64 {
@@ -63,6 +75,7 @@ pub(crate) fn claude_report(usage: &Value) {
         .filter_map(|limit| window(WEEK, limit["scope"]["model"]["display_name"].as_str()?, &limit["percent"], &limit["resets_at"])));
     if !windows.is_empty() {
         plans().insert(crate::claude_code::PROVIDER, Plan { windows, reset_credits: 0 });
+        updated_now(crate::claude_code::PROVIDER);
     }
 }
 
@@ -76,6 +89,7 @@ pub(crate) fn claude_event(info: &Value) {
         let key = (minutes, String::new());
         plan.windows.retain(|window| window.key != key);
         plan.windows.push(Window { key, used: used * 100.0, resets: seconds(&now["resetsAt"]) });
+        updated_now(crate::claude_code::PROVIDER);
     }
     plan.windows.sort_by(|a, b| a.key.cmp(&b.key));
 }
@@ -145,6 +159,7 @@ pub(crate) struct Open;
 
 impl Drop for Open {
     fn drop(&mut self) {
+        crate::claude_code::end_limits();
         let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((stop, thread)) = running {
             stop.abort();

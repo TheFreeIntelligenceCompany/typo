@@ -258,5 +258,8 @@ mod tests {
         assert_eq!((lines[4].1.as_str(), lines[5].0), (format!("Week{}60% left", " ".repeat(40 - 4 - 8)).as_str(), Tone::Dim));
         assert_eq!(lines[6].1, "Reset time not given");
         assert_eq!(super::tone(20.0), Tone::Warn);
+        // A reset a week or more away is a date in words, not a log file's.
+        let week = crate::plan_usage::Plan { windows: vec![window(10_080, 40.0, 10 * 86_400)], reset_credits: 0 };
+        assert_eq!(super::plan_lines(&week, 40, 0, 0, 1.0)[2].1, "Back to full on January 11");
     }
 }

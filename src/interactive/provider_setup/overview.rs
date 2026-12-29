@@ -38,12 +38,16 @@ fn short_name(p: &SavedProvider) -> String {
     }
 }
 
-fn group(p: &SavedProvider) -> &'static str {
+fn group(p: &SavedProvider, claude: Option<&ClaudeNow>) -> &'static str {
+    let subscription = match claude {
+        Some(c) if p.id == crate::claude_code::PROVIDER => c.subscription,
+        _ => p.subscription,
+    };
     if crate::freepi::is_freepi_provider(&p.id) {
         "Free"
     } else if p.local {
         "On your computer or network"
-    } else if p.subscription {
+    } else if subscription {
         "Subscriptions"
     } else {
         "Pay as you go"
@@ -59,10 +63,44 @@ fn money_tone(amount: f64) -> Tone {
     }
 }
 
+/// Claude Code as it stands now: Typo learns who pays only once it has run.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct ClaudeNow {
+    reading: bool,
+    billed: bool,
+    status: String,
+    subscription: bool,
+}
+
+/// Why Claude shows no limits when a key or a cloud account may pay. `unknown`: Claude Code
+/// has not said yet what pays, and a key in the terminal would.
+fn claude_billed_words(unknown: bool) -> &'static str {
+    if unknown {
+        "A key in this terminal may pay for Claude Code. Typo asks what should pay before your first Claude message, and reads no limits until then."
+    } else {
+        "A key or a cloud account pays for Claude Code, so there are no limits to show."
+    }
+}
+
+/// What the background gave since the last tick.
+#[derive(Default)]
+struct Live {
+    accounts: Vec<(String, Account)>,
+    claude: Option<ClaudeNow>,
+}
+
 /// The value at the right of a row: a subscription's tightest limit, a balance, or a status.
-fn note(p: &SavedProvider, account: Option<&Account>, now: u64) -> ((Tone, String), Option<f64>) {
+fn note(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, now: u64) -> ((Tone, String), Option<f64>) {
     if let Some((left, value, tone)) = plan(&p.id).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
         return ((tone, value), Some(left));
+    }
+    if p.id == crate::claude_code::PROVIDER {
+        let words = match claude {
+            Some(c) if c.reading => "reading…".to_owned(),
+            Some(c) => c.status.clone(),
+            None => p.status.clone(),
+        };
+        return ((Tone::Dim, words), Some(-1.0));
     }
     if let Some(account) = account {
         let value = match (&account.balance, &account.limit) {
@@ -84,12 +122,12 @@ fn note(p: &SavedProvider, account: Option<&Account>, now: u64) -> ((Tone, Strin
 }
 
 /// The rows by group; then, set apart, the row to connect more.
-fn items(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, grow: f64) -> Vec<Item> {
+fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     for name in GROUPS {
-        for (i, p) in saved.iter().enumerate().filter(|(_, p)| group(p) == name) {
-            let account = accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
-            let (note, meter) = note(p, account, now);
+        for (i, p) in saved.iter().enumerate().filter(|(_, p)| group(p, live.claude.as_ref()) == name) {
+            let account = live.accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
+            let (note, meter) = note(p, account, live.claude.as_ref(), now);
             items.push(Item {
                 id: format!("{i}"),
                 group: name.into(),
@@ -143,11 +181,20 @@ fn balance_lines(p: &SavedProvider, account: &Account, width: usize, grow: f64) 
 }
 
 /// The right side for one provider: what is left, then its status in plain words.
-fn detail(p: &SavedProvider, account: Option<&Account>, reads: bool, now: u64, offset: i64, width: usize, grow: f64) -> Vec<Line> {
+#[allow(clippy::too_many_arguments)]
+fn detail(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, reads: bool, now: u64, offset: i64, width: usize, grow: f64) -> Vec<Line> {
     let width = width.min(46);
     let mut lines = Vec::new();
     if let Some(plan) = plan(&p.id) {
         lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow));
+    }
+    if p.id == crate::claude_code::PROVIDER {
+        match claude {
+            Some(c) if c.billed && c.subscription => lines.extend([dim(claude_billed_words(true)), plain("")]),
+            Some(c) if c.billed => lines.extend([dim(claude_billed_words(false)), plain("")]),
+            Some(c) if c.reading => lines.extend([dim("Reading its limits…"), plain("")]),
+            _ => {}
+        }
     }
     if let Some(account) = account {
         lines.extend(balance_lines(p, account, width, grow));
@@ -257,8 +304,14 @@ pub(super) fn show(
     note: &str,
     registry: &crate::catalog::ProviderRegistrations,
     offline: bool,
+    // The folder to start Claude Code in, when it is listed.
+    claude: Option<std::path::PathBuf>,
 ) -> Result<Option<Pick>, Error> {
     let targets = targets(saved, registry);
+    let claude_model = saved.iter().find(|p| p.id == crate::claude_code::PROVIDER).and_then(|p| p.model.clone());
+    let ran_before = crate::claude_code::ran_before();
+    // Who pays reads settings: asked again only now and then.
+    let mut claude_now: Option<(Instant, ClaudeNow)> = None;
     // Dropped on the way out, which cancels what is still being read.
     let mut reader = crate::balance::Reader::default();
     let mut term = Terminal::open(Mode::TreeSelector)?;
@@ -269,8 +322,26 @@ pub(super) fn show(
         for t in &targets {
             reader.ask(&t.id, t.home, &t.key, offline);
         }
-        targets.iter().filter_map(|t| Some((t.id.clone(), crate::balance::account(&t.id)?))).collect()
+        let accounts = targets.iter().filter_map(|t| Some((t.id.clone(), crate::balance::account(&t.id)?))).collect();
+        let claude = claude.as_ref().map(|cwd| {
+            crate::claude_code::refresh_limits(cwd, claude_model.as_deref(), offline);
+            let reading = crate::claude_code::reading_limits();
+            if claude_now.as_ref().is_none_or(|(at, known)| at.elapsed() > Duration::from_secs(1) || known.reading != reading) {
+                let (paid, _) = crate::claude_code::paid_by();
+                let now = ClaudeNow {
+                    reading,
+                    billed: crate::claude_code::billed(),
+                    status: crate::claude_code::status_words(ran_before || crate::claude_code::ran_before(), claude_model.is_some(), paid),
+                    subscription: crate::claude_code::is_subscription(paid),
+                };
+                claude_now = Some((Instant::now(), now));
+            }
+            claude_now.as_ref().map(|(_, now)| now.clone()).unwrap_or_default()
+        });
+        Live { accounts, claude }
     });
+    // A read of Claude's limits stops with the page; it is reaped in the background.
+    crate::claude_code::stop_limits();
     crate::modal::forget();
     term.wheel(false)?;
     drop(reader);
@@ -284,7 +355,7 @@ fn drive(
     typed: &mut String,
     at: &mut Option<usize>,
     note: &str,
-    read: &mut dyn FnMut() -> Vec<(String, Account)>,
+    read: &mut dyn FnMut() -> Live,
 ) -> Result<Option<Pick>, Error> {
     let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
     let mut filtering = false;
@@ -298,14 +369,15 @@ fn drive(
     let still = still();
     loop {
         let now = crate::session::millis() / 1000;
-        let accounts = read();
+        let live = read();
+        let accounts = &live.accounts;
         let figures = saved.iter().any(|p| plan(&p.id).is_some())
             || accounts.iter().any(|(_, a)| matches!(a.balance, Read::Known(_)) || matches!(a.limit, Read::Known(Some(_))));
         if figures && grown.is_none() {
             grown = Some(Instant::now());
         }
         let grow = grown_by(grown.map(|start| start.elapsed()), still);
-        let mut items = items(saved, &accounts, now, grow);
+        let mut items = items(saved, &live, now, grow);
         if !typed.is_empty() {
             items.retain(|i| {
                 let p = i.id.parse::<usize>().ok().and_then(|n| saved.get(n));
@@ -331,7 +403,7 @@ fn drive(
         let detail = match (picked, chosen.as_deref()) {
             (Some(p), _) => {
                 let account = accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
-                detail(p, account, matches!(p.id.as_str(), "openrouter" | "deepseek"), now, offset, right, grow)
+                detail(p, account, live.claude.as_ref(), matches!(p.id.as_str(), "openrouter" | "deepseek"), now, offset, right, grow)
             }
             (None, Some(CONNECT)) => connect_lines(saved.is_empty()),
             _ => Vec::new(),
@@ -468,6 +540,12 @@ mod tests {
         assert_eq!(super::grown_by(Some(Duration::from_secs(5)), false), 1.0);
         assert_eq!(super::grown_by(Some(Duration::ZERO), true), 1.0);
         assert_eq!(super::grown_by(None, false), 1.0);
+    }
+
+    #[test]
+    fn claude_without_limits_says_why_in_words_that_fit_its_group() {
+        assert!(super::claude_billed_words(true).contains("asks what should pay"));
+        assert!(super::claude_billed_words(false).contains("no limits to show"));
     }
 
     #[test]

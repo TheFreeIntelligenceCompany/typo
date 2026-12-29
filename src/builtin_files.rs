@@ -332,7 +332,7 @@ mod tests {
                 "guide/tools.md is missing Freepi tool `{tool}`"
             );
         }
-        for required in ["--freehand", "/shells", "`workflow_save`", "`workflow_run`"] {
+        for required in ["--freehand", "/shells", "`workflow`"] {
             assert!(
                 tools_guide.contains(required),
                 "guide/tools.md is missing `{required}`"

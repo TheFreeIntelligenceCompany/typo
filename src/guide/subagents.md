@@ -2,11 +2,11 @@
 
 Subagents run a focused task in their own context, in parallel. They are on by default in the terminal and off in `-p`, `--mode json` and `--mode rpc` unless you pass `--subagents`. `--tools`, `--no-tools`, `--no-builtin-tools` and a `defaultTools` setting that names its own list also turn them off in the terminal; add `--subagents` to keep them with `--tools` or `--no-builtin-tools`.
 
-- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. With `tasks`, `background: true` starts each task as its own background agent with its own handle, up to `maxSubagents`, and names any that did not start. `chain` and `workflow` always run in the foreground. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits. An agent's own background agents stop when it answers, so it calls `wait_subagent` first. A message to a finished agent continues it and is listed under Messages in `/panel`.
+- `subagent` starts a single task or a group. For a single task, `background: true` returns a handle. With `tasks`, `background: true` starts each task as its own background agent with its own handle, up to `maxSubagents`, and names any that did not start. Workflows run in the foreground. A background child lives no longer than the Typo process that started it: it survives a reload, and stops when that process quits. An agent's own background agents stop when it answers, so it calls `wait_subagent` first. A message to a finished agent continues it and is listed under Messages in `/panel`.
 - `wait_subagent` waits for, inspects or aborts them; without a name it returns as soon as some background agents finish, or you type a message, with the results the model does not have yet; `action: "wait_all"` waits for every one
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
-Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). Only single agents, including `tasks` started with `background: true`, can start agents of their own; members of a group, chain or workflow cannot. All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
+Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). Only single agents, including `tasks` started with `background: true`, can start agents of their own; members of a group or of `build` cannot. All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
 
 ## Rights
 
@@ -42,23 +42,17 @@ At the second level, the question that starts the agent says what it will do wit
 
 ## Task groups
 
-Choose one mode per `subagent` call. Use `tasks` for up to 100 independent tasks or `chain` for up to eight ordered steps. Each entry contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). An agent stopped by `max_turns` before it finishes fails and says so. Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. Only the planner inside a `workflow` is always read-only. If you pass `--no-context-files`, native children also skip project instruction files. A chain ends when any step fails.
+Choose one mode per `subagent` call: `task` for one agent, or `tasks` for up to 100 independent ones. Each entry of `tasks` contains an `agent` and a `task`, plus an optional `role` (a short title for the agent list, such as `Web page`) and `read_only`. A group also takes `timeout_secs` and `max_turns`, which apply to each child (the default limit is 600 seconds each). An agent stopped by `max_turns` before it finishes fails and says so. Codex, OpenCode and ACP agents have no turn limit to set, so only `timeout_secs` bounds them. Every role inherits the parent's permission mode and tool scope. For steps in order, or planning and review, use a [workflow](#workflows).
 
-For example, this chain passes the scout's reply into the reviewer's instructions.
-
-```json
-{"chain":[{"agent":"scout","task":"Find the parser."},{"agent":"reviewer","task":"Check this finding. {previous}"}]}
-```
-
-For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, the workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
+Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed agents.
 
 ### Review loop
 
-In a workflow that can change files, the reviewer ends with `submit_review`: `pass`, or `send_back` with 1 to 8 problems, each with the number of the worker task it belongs to. Only that tool decides; the reviewer's text never does. Sent-back problems go to the worker that built that task, which continues its own conversation and gets only its own problems. Workers without problems do not run. Then the same reviewer, with its conversation, reads the new reports and gives a new verdict. The work goes back at most 3 times. The session accepts the result; you are not asked to approve it. The result says `accepted after N reviews`, or `NOT accepted` with the open problems, and what was fixed.
+In a `build` workflow that can change files, the reviewer ends with `submit_review`: `pass`, or `send_back` with 1 to 8 problems, each with the number of the worker task it belongs to. Only that tool decides; the reviewer's text never does. Sent-back problems go to the worker that built that task, which continues its own conversation and gets only its own problems. Workers without problems do not run. Then the same reviewer, with its conversation, reads the new reports and gives a new verdict. The work goes back at most 3 times. The session accepts the result; you are not asked to approve it. The result says `accepted after N reviews`, or `NOT accepted` with the open problems, and what was fixed.
 
-The loop stops and says so when an agent cannot be continued (a failed or stopped agent, an external harness, the tree limit or the spending limit), when the reviewer names a task that does not exist, or when you press Esc. It never starts a replacement agent. A reviewer that does not call `submit_review` keeps the old behaviour: its text is the result. A read-only workflow does not loop. In the agent list the fixing worker shows the problem it works on, and the reviewer shows how many times it sent the work back. Each continued run counts against the tree limit and takes a slot, and the session's current permission mode applies.
+The loop stops and says so when an agent cannot be continued (a failed or stopped agent, an external harness, the tree limit or the spending limit), when the reviewer names a task that does not exist, or when you press Esc. It never starts a replacement agent. A reviewer that does not call `submit_review` keeps the old behaviour: its text is the result. In a read-only session it does not loop. In the agent list the fixing worker shows the problem it works on, and the reviewer shows how many times it sent the work back. Each continued run counts against the tree limit and takes a slot, and the session's current permission mode applies.
 
-With a single `subagent` reviewer outside a workflow, do the same by hand: `send_message` the problems to the agent that built the work, then message the same reviewer to check again, up to 3 times, and tell the user only what matters.
+With a single `subagent` reviewer outside `build`, do the same by hand: `send_message` the problems to the agent that built the work, then message the same reviewer to check again, up to 3 times, and tell the user only what matters.
 
 ## Git in read-only children
 
@@ -73,13 +67,31 @@ A group result shows up to 16 KiB of each report, and a small context window sho
 ## Coordinator Mode & Persistent Worker Sessions
 
 - Switch into the built-in **Coordinator** agent with `/agent coordinator` (or start directly with `typo --agent coordinator --subagents`). Switching via `/agent <name>` hot-reloads `agents/*.md` from disk and starts a clean fresh session with the agent's dedicated system prompt and tools (pass `--compact` to carry over a factual-only summary of what you were working on, or `--keep` to switch in place).
-- In Coordinator mode, the main session is restricted to orchestration tools (`subagent`, `wait_subagent`, `send_message`, `list_peers`, `todo`, `load_tools`, `workflow_*`) so it never edits files or runs shell commands directly — while spawned worker sessions still receive full coding tools.
+- In Coordinator mode, the main session is restricted to orchestration tools (`subagent`, `wait_subagent`, `send_message`, `list_peers`, `todo`, `load_tools`, `workflow`) so it never edits files or runs shell commands directly — while spawned worker sessions still receive full coding tools.
 - Pass `persistent: true` or `session_id: "<id>"` to `subagent` to create or reopen a persistent Typo worker session. Follow-up `subagent` calls with the same `session_id` resume that worker's full conversation history.
 
-## Savable, Reusable Workflows
+## Workflows
 
-Multi-step parallel pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects). A project file that cannot be read or is not a valid workflow is reported when you run its name; the global workflow of that name is not run in its place. The listing omits it. When two files in one folder hold the same name, `<name>.json` is used, or else the first by file name. A run is the file it was read from, whatever `runId` it holds. Braces that are not a placeholder stay as written, and in `/workflow run` an apostrophe inside a word is an ordinary character. A step still runs after a skipped step that says `onError: continue`, and stopping all agents stops the workflow too:
-- Load the deferred workflow tools via `load_tools("workflow")`: `workflow_save`, `workflow_list`, `workflow_run`, `workflow_status`.
+The `workflow` tool runs several agents that follow set steps. The model loads it with `load_tools("workflow")`. Its `action` is `run`, `save`, `list` or `status`. `list` and `status` run without a question; `run` and `save` are asked about like any change.
+
+**`build`** is built in. A planner splits the goal into up to eight tasks, workers do them in parallel, and a reviewer checks the result and can send work back (see [Review loop](#review-loop)). Ask for it, or type:
+
+```
+/workflow run build goal="add a login page"
+```
+
+The model sends `{"action":"run","name":"build","inputs":{"goal":"..."}}`. A `build` run is not saved and cannot be resumed. The name `build` is taken, so a saved workflow cannot use it.
+
+**Steps once.** `run` with `steps` instead of a `name` runs them without saving. A step waits for the steps in its `dependsOn`, and `{{steps.<id>}}` passes an earlier answer on:
+
+```json
+{"action":"run","steps":[{"id":"find","prompt":"Find the parser."},{"id":"check","prompt":"Check this finding. {{steps.find}}","dependsOn":["find"]}]}
+```
+
+To resume such a run, send the same `steps` again with `resumeRunId`.
+
+**Saved workflows.** Pipelines can be saved as JSON DAGs under `~/.typo/agent/workflows/<name>.json` (or `<project>/.pi/workflows/<name>.json` in trusted projects). A project file that cannot be read or is not a valid workflow is reported when you run its name; the global workflow of that name is not run in its place. The listing omits it. When two files in one folder hold the same name, `<name>.json` is used, or else the first by file name. A run is the file it was read from, whatever `runId` it holds. Braces that are not a placeholder stay as written, and in `/workflow run` an apostrophe inside a word is an ordinary character. A step still runs after a skipped step that says `onError: continue`, and stopping all agents stops the workflow too:
+- `save` takes `name`, `steps` and optionally `description`, `inputs` and `scope`.
 - Steps whose `dependsOn` are satisfied run concurrently via `SubagentManager`, with `{{inputs.<k>}}` and `{{steps.<id>}}` template interpolation and per-step `agent`, `model`, `tools`, `readOnly`, and `onError` (`fail` | `continue`).
 - Every run persists its state to `~/.typo/agent/workflow-runs/<run-id>.json` (`0600`) so failed runs can be resumed from the failing step without re-running completed stages. A step's output, shown in the report and filled into `{{steps.<id>}}`, is its agent's answer. In the terminal, a working line shows while `/workflow run` or `resume` is at work, and Esc stops it. A step whose `{{…}}` placeholder has no value fails the run. A step's `readOnly` must be `true` or `false` and its `tools` a list of names, or the workflow is refused. A step waits while `maxSubagents` agents are running. `/workflow run` refuses a word without `=`, and an input name the workflow neither declares nor uses. Resuming runs a completed step again when a step it depends on runs again. A run left `running` by a process that quit or crashed can be resumed; one that is still executing cannot.
 - Interactive command: `/workflow [list|show|run|runs|status|resume|delete]` (alias `/wf`); CLI: `typo workflow list|show|runs|status|delete`.

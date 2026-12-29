@@ -609,7 +609,7 @@ fn render_image_read_result(
 /// transcript replay (`Ctrl+O`, resize, overlay dismissal, `/resume`) so
 /// parallel subagents never interleave unclosed box borders.
 pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
-    let group = args["tasks"].len().max(args["chain"].len());
+    let group = args["tasks"].len();
     let fallback = if group > 1 { format!("{group} agents") } else { "agent".to_owned() };
     let handle = super::strip_ansi_and_controls(
         args["handle"].as_str().or_else(|| args["role"].as_str()).unwrap_or(&fallback),
@@ -620,8 +620,7 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .as_str()
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
-    // A chain or workflow runs in the foreground whatever was asked.
-    let bg = crate::subagent::wants_background(args) && args["chain"].is_empty() && args["workflow"].is_null();
+    let bg = crate::subagent::wants_background(args);
     let harness = args["harness"]
         .as_str()
         .map(str::trim)
@@ -701,7 +700,12 @@ fn group_rows(runs: &Value) -> Vec<String> {
             };
             let role = run["agent"].as_str().unwrap_or("worker");
             let id = run["subagentId"].as_str().unwrap_or("");
-            let name = agent_name(id, run["name"].as_str().unwrap_or(""), run["title"].as_str().unwrap_or(""), role);
+            // Without a name of its own, `planner` says more than `Agent 1`.
+            let (handle, title) = (run["name"].as_str().unwrap_or(""), run["title"].as_str().unwrap_or(""));
+            let name = match super::tasks::agent_name(id, handle, title) {
+                None if role != "worker" => role.to_owned(),
+                _ => agent_name(id, handle, title, role),
+            };
             let who = numbered(id, &name);
             let time = run["elapsedMs"]
                 .as_u64()
@@ -714,6 +718,24 @@ fn group_rows(runs: &Value) -> Vec<String> {
             super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
         })
         .collect()
+}
+
+/// What `/workflow run build` says at the end: the verdict, a line per agent, and all the last one said.
+/// The result's own text is written for the model.
+pub(super) fn build_report(details: &Value, width: usize) -> String {
+    let rows = group_rows(&details["runs"]);
+    let last = rows.len().saturating_sub(1);
+    let rows = rows.into_iter().enumerate().map(|(i, row)| {
+        let row = if i == last { row } else { crate::session_picker::clipped_ellipsis(&row, width.saturating_sub(4).max(36)) };
+        format!("  {row}")
+    });
+    let agents = details["role"].as_str().unwrap_or("").replace(" completed", " agents finished");
+    let time = super::tasks::clock(details["elapsedMs"].as_u64().unwrap_or(0));
+    std::iter::once(format!("Workflow build · {agents} · {time}"))
+        .chain(rows)
+        .chain(details["review"].as_str().map(str::to_owned))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Complete, self-contained 4-sided Kimi rounded card for a `subagent` tool
@@ -848,6 +870,8 @@ pub(crate) fn render_subagent_card(
         crate::canvas::border_accent(&format!("{}╮", "─".repeat(top_fill)))
     );
 
+    // The verdict of a `build` run, with what is still open.
+    let review = super::strip_ansi_and_controls(details["review"].as_str().unwrap_or(""), true);
     let bar = crate::canvas::border_accent("│");
     let wrap_row = |content: &str| -> String {
         let truncated = crate::footer::truncate(content, inner_w, "…");
@@ -887,6 +911,7 @@ pub(crate) fn render_subagent_card(
                 rows.push(wrap_row(&crate::canvas::muted(&format!("    {line}"))));
             }
         }
+        rows.extend(review.lines().map(|line| wrap_row(&format!("  {line}"))));
     } else if expanded {
         for tc in details["toolCalls"].members() {
             let tname = super::strip_ansi_and_controls(tc["name"].as_str().unwrap_or("tool"), false);
@@ -945,6 +970,7 @@ pub(crate) fn render_subagent_card(
         for row in group_rows(&details["runs"]) {
             rows.push(wrap_row(&crate::canvas::muted(&format!("  {row}"))));
         }
+        rows.extend(review.lines().map(|line| wrap_row(&format!("  {line}"))));
     } else {
         let mut meta_parts = Vec::new();
         if tool_count > 0 {
@@ -1352,6 +1378,10 @@ pub(crate) fn render_bus_tool_result_labeled(
         _ => summary.to_owned(),
     };
     match name {
+        // The built-in `build` workflow ends like any group of agents: one row per agent.
+        "workflow" if details["kind"] == "freepi_subagent" => {
+            Some(render_subagent_card(details, is_error, result_text, expanded, width))
+        }
         "save_capability" => {
             if is_error {
                 let first = result_text.lines().next().unwrap_or("Save failed");
@@ -3634,6 +3664,25 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_build_run_by_the_user_is_reported_for_a_person() {
+        let run = |id: &str, agent: &str, said: &str| json::object! {subagentId: id, name: id, agent: agent, status: "completed", preview: said};
+        let details = json::object! {
+            kind: "freepi_subagent", role: "2/2 completed", elapsedMs: 41_000, review: "Review: accepted after 1 review.",
+            runs: [run("sa-1", "planner", &"plan ".repeat(80)), run("sa-2", "reviewer", &"fine ".repeat(80))],
+        };
+        let report = super::build_report(&details, 60);
+        let lines: Vec<&str> = report.lines().collect();
+        assert_eq!(lines[0], "Workflow build · 2/2 agents finished · 0:41");
+        assert!(lines[1].contains("planner") && lines[1].contains('…') && lines[1].chars().count() <= 60, "{report}");
+        assert!(lines[2].contains("reviewer") && lines[2].matches("fine").count() == 80, "{report}");
+        assert_eq!(lines[3], "Review: accepted after 1 review.");
+        // The model's own call keeps the card with a row per agent.
+        let card = super::render_bus_tool_result("workflow", &details, false, "", false, 80).unwrap();
+        assert!(card.contains('╭') && card.contains("reviewer") && card.contains("accepted after 1 review"), "{card}");
+        assert!(super::render_bus_tool_result("workflow", &json::object! {count: 1}, false, "", false, 80).is_none());
+    }
 
     #[test]
     fn a_header_drops_text_direction_overrides_from_arguments() {

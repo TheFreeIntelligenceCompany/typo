@@ -44,7 +44,7 @@ fn local_subagent_session(
 
 #[test]
 #[ignore = "requires Studio's offline Qwen3 llama-server on 127.0.0.1:40479"]
-fn real_local_subagent_parallel_and_chain_modes_generate_in_order() {
+fn real_local_subagent_parallel_mode_generates_in_order() {
     let (session, inherited) = local_subagent_session(SubagentTransportKind::InProcess);
     let manager = session.subagents();
     let cancel = Cancellation::default();
@@ -79,51 +79,9 @@ fn real_local_subagent_parallel_and_chain_modes_generate_in_order() {
         );
     }
 
-    let chain = manager
-        .execute_subagent(
-            &json::object! {
-                chain: [
-                    { agent: "planner", task: "Reply with one short result for 17 + 26." },
-                    { agent: "reviewer", task: "Review this prior result and state whether it is plausible: {previous}" }
-                ]
-            },
-            &[],
-            &inherited,
-            &cancel,
-            |_| {},
-        )
-        .expect("run real chain subagents");
-    assert_eq!(chain["isError"], false, "chain generation failed");
-    assert_eq!(chain["details"]["mode"], "chain");
-    let chain_runs = chain["details"]["runs"].members().collect::<Vec<_>>();
-    assert_eq!(chain_runs.len(), 2, "chain mode returns both tasks");
-    assert_eq!(chain_runs[0]["agent"], "planner");
-    assert_eq!(chain_runs[1]["agent"], "reviewer");
-    for run in &chain_runs {
-        assert_eq!(run["status"], "completed", "a real child did not complete");
-        assert!(
-            run["preview"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty()),
-            "a completed child must return generated text"
-        );
-    }
     let records = manager.snapshot().records;
-    assert_eq!(records.len(), 4);
+    assert_eq!(records.len(), 2);
     assert!(records.iter().all(|r| r.depth == 1 && r.max_depth == 1));
-    let first_output = records
-        .iter()
-        .find(|record| record.role == "planner")
-        .and_then(|record| record.final_output.as_deref())
-        .expect("planner record contains its real output");
-    let reviewer = records
-        .iter()
-        .find(|record| record.role == "reviewer")
-        .expect("reviewer record exists");
-    assert!(
-        reviewer.task.contains(first_output),
-        "the chain substitutes the previous child output into the next task"
-    );
 }
 
 #[test]
@@ -142,7 +100,7 @@ fn real_local_rpc_workflow_delegates_to_native_children() {
 #[cfg(unix)]
 #[test]
 #[ignore = "requires an offline Qwen3 llama-server on 127.0.0.1:40479"]
-fn real_local_rpc_crash_stops_chain() {
+fn real_local_rpc_crash_fails_the_task() {
     use std::sync::{
         Arc,
         atomic::{AtomicBool, AtomicU32, Ordering},
@@ -163,16 +121,10 @@ fn real_local_rpc_crash_stops_chain() {
     let result = manager
         .execute_subagent(
             &json::object! {
-                chain: [
-                    {
-                        agent: "scout",
-                        task: "Return a numbered list from 1 through 120, with one short phrase per line. Do not stop early."
-                    },
-                    {
-                        agent: "reviewer",
-                        task: "Review the first step's output and state whether it completed all 120 items: {previous}"
-                    }
-                ]
+                tasks: [{
+                    agent: "scout",
+                    task: "Return a numbered list from 1 through 120, with one short phrase per line. Do not stop early."
+                }]
             },
             &[],
             &inherited,
@@ -225,7 +177,7 @@ fn real_local_rpc_crash_stops_chain() {
                 signaled_update.store(raw_pid as u32, Ordering::Release);
             },
         )
-        .expect("the chain coordinator should return a failed first row");
+        .expect("the group should return a failed row");
 
     assert!(
         attempted.load(Ordering::Acquire),
@@ -237,11 +189,11 @@ fn real_local_rpc_crash_stops_chain() {
     let pid = rustix::process::Pid::from_raw(raw_pid as i32).unwrap();
     assert!(
         rustix::process::test_kill_process(pid).is_err(),
-        "the terminated native child must be reaped before the chain returns"
+        "the terminated native child must be reaped before the group returns"
     );
 
     let runs = result["details"]["runs"].members().collect::<Vec<_>>();
-    assert_eq!(runs.len(), 1, "the reviewer must not start after a child crash");
+    assert_eq!(runs.len(), 1);
     assert_eq!(runs[0]["agent"], "scout");
     assert_eq!(runs[0]["status"], "failed");
     assert_eq!(manager.running_count(), 0);
@@ -256,12 +208,8 @@ fn verify_planned_workflow(transport: SubagentTransportKind) {
     let stop = cancel.clone();
     let result = session
         .subagents()
-        .execute_subagent(
-            &json::object! {
-                workflow: {
-                    goal: "Calculate 17 + 26. Use submit_plan to assign two independent workers: one computes the sum and one verifies it independently. Have a reviewer check that their results agree, then return the sum."
-                }
-            },
+        .run_build(
+            "Calculate 17 + 26. Use submit_plan to assign two independent workers: one computes the sum and one verifies it independently. Have a reviewer check that their results agree, then return the sum.",
             &[],
             &inherited,
             &cancel,
@@ -530,39 +478,32 @@ fn describe_lists_subagent_modes_without_breaking_single_tasks() {
         !parameters["required"]
             .members()
             .any(|required| required == "task"),
-        "task must be optional when a workflow is supplied"
+        "task must be optional when tasks are supplied"
     );
 
-    for field in ["tasks", "chain"] {
-        let array = &properties[field];
-        assert_eq!(array["type"], "array", "{field} must be an array");
-        assert_eq!(array["minItems"].as_usize(), Some(1), "{field} minimum");
-        assert_eq!(array["maxItems"].as_usize(), Some(if field == "tasks" { 100 } else { 8 }), "{field} maximum");
-        let item = &array["items"];
-        let item_properties = &item["properties"];
-        let required = item["required"]
-            .members()
-            .filter_map(json::JsonValue::as_str)
-            .collect::<Vec<_>>();
-        assert!(required.contains(&"agent"), "{field} item requires agent");
-        assert!(required.contains(&"task"), "{field} item requires task");
-
-        let allowed_agents = item_properties["agent"]["enum"]
-            .members()
-            .filter_map(json::JsonValue::as_str)
-            .collect::<Vec<_>>();
-        for agent in ["scout", "planner", "worker", "reviewer"] {
-            assert!(
-                allowed_agents.contains(&agent),
-                "missing {field} agent mode {agent}"
-            );
-        }
-        assert_eq!(allowed_agents.len(), 4, "only four {field} modes");
-    }
-
-    let required = properties["workflow"]["required"]
+    let array = &properties["tasks"];
+    assert_eq!(array["type"], "array", "tasks must be an array");
+    assert_eq!(array["minItems"].as_usize(), Some(1), "tasks minimum");
+    assert_eq!(array["maxItems"].as_usize(), Some(100), "tasks maximum");
+    let item = &array["items"];
+    let item_properties = &item["properties"];
+    let required = item["required"]
         .members()
         .filter_map(json::JsonValue::as_str)
         .collect::<Vec<_>>();
-    assert!(required.contains(&"goal"), "workflow.goal is required");
+    assert!(required.contains(&"agent"), "tasks item requires agent");
+    assert!(required.contains(&"task"), "tasks item requires task");
+
+    let allowed_agents = item_properties["agent"]["enum"]
+        .members()
+        .filter_map(json::JsonValue::as_str)
+        .collect::<Vec<_>>();
+    for agent in ["scout", "planner", "worker", "reviewer"] {
+        assert!(
+            allowed_agents.contains(&agent),
+            "missing tasks agent mode {agent}"
+        );
+    }
+    assert_eq!(allowed_agents.len(), 4, "only four tasks modes");
+    assert!(properties["chain"].is_null() && properties["workflow"].is_null());
 }

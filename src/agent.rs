@@ -1450,7 +1450,7 @@ impl Agent {
                 let explicit_tools = args
                     .tools
                     .iter()
-                    .any(|t| crate::subagent::is_subagent_tool(t));
+                    .any(|t| crate::subagent::is_subagent_tool(t) || t == crate::workflows::TOOL_NAME);
                 let interactive_default = !args.no_subagents
                     && !args.no_tools
                     && !args.no_builtin_tools
@@ -1756,6 +1756,7 @@ impl Agent {
             for def in crate::hot_reload::harness_tool_definitions()
                 .into_iter()
                 .chain(crate::tasks_loop::tool_definitions())
+                .chain(crate::workflows::tool_definitions())
                 .chain(crate::doc_panel::tool_definitions())
                 .chain(std::iter::once(crate::decision::tool_definition()))
             {
@@ -1858,7 +1859,6 @@ impl Agent {
         let known = |name: &str| {
             tools::NAMES.contains(&name)
                 || crate::subagent::SUBAGENT_TOOL_NAMES.contains(&name)
-                || crate::workflows::TOOL_NAMES.contains(&name)
                 || crate::deferred_tools::DEFERRED.contains(&name)
                 || crate::freepi::tools::TOOL_NAMES.contains(&name)
                 || [
@@ -6612,8 +6612,8 @@ impl Agent {
                 details: {}
             });
         }
-        if crate::workflows::is_workflow_tool(name) {
-            return self.execute_workflow_tool(name, arguments, sink);
+        if name == crate::workflows::TOOL_NAME && !self.is_foreign_tool(name) {
+            return self.execute_workflow_tool(arguments, sink);
         }
         if crate::decision::is_decision_tool(name) {
             return crate::decision::execute_tool(
@@ -6872,6 +6872,7 @@ impl Agent {
             .filter(|def| {
                 def["function"]["name"].as_str().is_some_and(|name| {
                     crate::deferred_tools::is_deferred(name)
+                        && !self.is_foreign_tool(name)
                         && !self.args.exclude_tools.iter().any(|x| x == name)
                         && !self.definitions.members().any(|d| d["function"]["name"] == name)
                 })
@@ -6902,23 +6903,22 @@ impl Agent {
 
     fn execute_workflow_tool(
         &mut self,
-        name: &str,
         arguments: Value,
         sink: &Events,
     ) -> Result<Value, Error> {
         let agent_dir = resources::agent_dir()?;
         let cwd = self.settings.shell.cwd.clone();
         let trusted = self.prompt_resources.trusted;
-        match name {
-            "workflow_save" => {
-                let scope = arguments["scope"].as_str().unwrap_or("global");
+        use crate::workflows::{Call, Target};
+        match crate::workflows::parse_call(&arguments)? {
+            Call::Save { spec, scope } => {
+                let scope = scope.as_str();
                 if scope == "project" && !trusted {
                     return Err(
                         "Cannot save a project-scoped workflow in an untrusted project (run /trust or save with scope=\"global\")."
                             .into(),
                     );
                 }
-                let spec = crate::workflows::WorkflowSpec::from_json(&arguments)?;
                 let path = crate::workflows::save_workflow(&spec, scope, &agent_dir, &cwd)?;
                 let text = format!(
                     "Saved workflow `{}` ({scope}) to {}\n{}",
@@ -6932,46 +6932,26 @@ impl Agent {
                     details: { name: spec.name.as_str(), path: path.display().to_string(), scope: scope }
                 })
             }
-            "workflow_list" => {
+            Call::List => {
                 let items = crate::workflows::list_workflows(&agent_dir, &cwd, trusted);
-                let text = if items.is_empty() {
-                    "No saved workflows found. Use `workflow_save` to create one.".to_owned()
-                } else {
-                    items
-                        .iter()
-                        .map(|w| format!("[{}] {}", w.scope, w.spec.format_summary()))
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                };
+                let text = std::iter::once(crate::workflows::build_summary())
+                    .chain(items.iter().map(|w| format!("[{}] {}", w.scope, w.spec.format_summary())))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
                 Ok(object! {
                     isError: false,
                     content: [{ "type": "text", text: text.as_str() }],
-                    details: { count: items.len() }
+                    details: { count: items.len() + 1 }
                 })
             }
-            "workflow_run" => {
-                let wf_name = arguments["name"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("workflow_run requires `name`")?;
-                let saved = crate::workflows::load_workflow(wf_name, &agent_dir, &cwd, trusted)?;
-                let mut inputs = std::collections::BTreeMap::new();
-                if arguments["inputs"].is_object() {
-                    for (k, v) in arguments["inputs"].entries() {
-                        if let Some(s) = v.as_str() {
-                            inputs.insert(k.to_owned(), s.to_owned());
-                        } else if !v.is_null() {
-                            inputs.insert(k.to_owned(), v.dump());
-                        }
-                    }
-                }
-                let resume = arguments["resumeRunId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
+            Call::Build(goal) => self.run_build(&goal, &sink.cancel),
+            Call::Run { target, inputs, resume } => {
+                let spec = match target {
+                    Target::Saved(name) => crate::workflows::load_workflow(&name, &agent_dir, &cwd, trusted)?.spec,
+                    Target::Steps(spec) => *spec,
+                };
                 self.tell_unasked(sink);
-                let run = self.run_workflow_spec(&saved.spec, &inputs, resume, &sink.cancel)?;
+                let run = self.run_workflow_spec(&spec, &inputs, resume.as_deref(), &sink.cancel)?;
                 let mut text = run.format_report();
                 for s in &run.steps {
                     if !s.output.is_empty() {
@@ -6984,13 +6964,9 @@ impl Agent {
                     details: run.to_json()
                 })
             }
-            "workflow_status" => {
-                if let Some(run_id) = arguments["runId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let run = crate::workflows::load_run(&agent_dir, run_id)?;
+            Call::Status { run_id, limit } => {
+                if let Some(run_id) = run_id {
+                    let run = crate::workflows::load_run(&agent_dir, &run_id)?;
                     let mut text = run.format_report();
                     for s in &run.steps {
                         if !s.output.is_empty() {
@@ -7003,7 +6979,6 @@ impl Agent {
                         details: run.to_json()
                     })
                 } else {
-                    let limit = arguments["limit"].as_usize().unwrap_or(10).clamp(1, 50);
                     let runs = crate::workflows::list_runs(&agent_dir, limit);
                     let text = if runs.is_empty() {
                         "No workflow runs recorded yet.".to_owned()
@@ -7020,8 +6995,41 @@ impl Agent {
                     })
                 }
             }
-            _ => Err(format!("Unknown workflow tool: {name}").into()),
         }
+    }
+
+    /// An extension, the SDK or an MCP server has a tool of this name, so it is not Typo's own.
+    fn is_foreign_tool(&self, name: &str) -> bool {
+        self.native_tools.iter().any(|t| t.name == name)
+            || self.extensions.registered.contains(name)
+            || self.mcp.contains(name)
+    }
+
+    /// Why no workflow can run in this session.
+    fn workflows_blocked(&self) -> Option<&'static str> {
+        self.args.no_subagents.then_some("Workflows start agents, and this session was started with --no-subagents.")
+    }
+
+    /// Why the built-in `build` workflow cannot run in this session.
+    fn build_blocked(&self) -> Option<&'static str> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Some(reason);
+        }
+        (self.args.no_builtin_tools
+            || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        .then_some("This workflow needs the submit_plan tool, which is disabled.")
+    }
+
+    /// Run the built-in `build` workflow: a planner, its workers and a reviewer.
+    pub fn run_build(&self, goal: &str, cancel: &provider::Cancellation) -> Result<Value, Error> {
+        if let Some(reason) = self.build_blocked() {
+            return Err(reason.into());
+        }
+        self.subagents.set_role_limits(self.prompt_resources.agents.role_limits());
+        self.sync_delegation_policy();
+        let parent_tools = self.active_parent_tool_names();
+        let inherited = self.inherited_provider()?;
+        self.subagents.run_build(goal, &parent_tools, &inherited, cancel, |_| {})
     }
 
     /// Execute a validated workflow DAG using this Agent's `SubagentManager`.
@@ -7032,6 +7040,9 @@ impl Agent {
         resume_run_id: Option<&str>,
         cancel: &provider::Cancellation,
     ) -> Result<crate::workflows::WorkflowRun, Error> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Err(reason.into());
+        }
         let agent_dir = resources::agent_dir()?;
         self.sync_delegation_policy();
         let parent_tools = self.active_parent_tool_names();
@@ -7746,17 +7757,18 @@ impl Agent {
                 self.apply_agent_mode(&mut args);
                 self.subagents.unasked_sentence(&args, &self.active_parent_tool_names()).into_iter().collect()
             }
-            "workflow_run" => {
-                let saved = arguments["name"].as_str().and_then(|name| {
-                    crate::workflows::load_workflow(
-                        name.trim(),
-                        &resources::agent_dir().ok()?,
-                        &self.settings.shell.cwd,
-                        self.prompt_resources.trusted,
-                    )
-                    .ok()
-                });
-                saved.map(|saved| self.unasked_in_workflow(&saved.spec)).unwrap_or_default()
+            // `build` has only built-in roles, so it starts no external agent.
+            crate::workflows::TOOL_NAME if !self.is_foreign_tool(tool_name) => {
+                use crate::workflows::{Call, Target};
+                let spec = match crate::workflows::parse_call(arguments) {
+                    Ok(Call::Run { target: Target::Steps(spec), .. }) => Some(*spec),
+                    Ok(Call::Run { target: Target::Saved(name), .. }) => resources::agent_dir().ok().and_then(|agent_dir| {
+                        let cwd = &self.settings.shell.cwd;
+                        Some(crate::workflows::load_workflow(&name, &agent_dir, cwd, self.prompt_resources.trusted).ok()?.spec)
+                    }),
+                    _ => None,
+                };
+                spec.map(|spec| self.unasked_in_workflow(&spec)).unwrap_or_default()
             }
             _ => Vec::new(),
         }
@@ -7838,11 +7850,13 @@ impl Agent {
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
-        if tool_name == "subagent" && arguments.has_key("workflow")
-            && (self.args.no_builtin_tools
-                || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        let foreign_workflow = tool_name == crate::workflows::TOOL_NAME && self.is_foreign_tool(tool_name);
+        if tool_name == crate::workflows::TOOL_NAME
+            && !foreign_workflow
+            && matches!(crate::workflows::parse_call(arguments), Ok(crate::workflows::Call::Build(_)))
+            && let Some(reason) = self.build_blocked()
         {
-            return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+            return Ok(Some(reason.into()));
         }
         // The workflow reviewer's own verdict tool changes nothing. A tool of the same name
         // from an extension or the SDK is an ordinary tool and goes through approval.
@@ -7886,8 +7900,7 @@ impl Agent {
         }
         // Refused before anyone is asked to allow it.
         if tool_name == "subagent" {
-            let group = arguments["tasks"].members().chain(arguments["chain"].members());
-            for folder in std::iter::once(arguments).chain(group).filter_map(|task| task["cwd"].as_str()) {
+            for folder in std::iter::once(arguments).chain(arguments["tasks"].members()).filter_map(|task| task["cwd"].as_str()) {
                 if !folder.trim().is_empty()
                     && let Err(error) = self.subagents.child_cwd(folder)
                 {
@@ -7908,7 +7921,12 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
+        let policy = if foreign_workflow {
+            self.permissions.evaluate_foreign(tool_name, arguments)
+        } else {
+            self.permissions.evaluate_static(tool_name, arguments)
+        };
+        let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
             _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default(), cause: AskCause::Other },

@@ -3876,38 +3876,18 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
     let parts = crate::workflows::split_shell_words(arg);
     let sub = parts.first().map(String::as_str).unwrap_or("list");
     match sub {
-        "list" | "ls" => {
-            let items = crate::workflows::list_workflows(&agent_dir, cwd, trusted);
-            if items.is_empty() {
-                "No saved workflows yet. Ask the agent to save one (`workflow_save`) or add JSON under ~/.typo/agent/workflows/."
-                    .to_owned()
-            } else {
-                items
-                    .iter()
-                    .map(|w| {
-                        let steps: Vec<&str> =
-                            w.spec.steps.iter().map(|s| s.id.as_str()).collect();
-                        format!(
-                            "  {} [{}] — {} ({} steps: {})",
-                            w.spec.name,
-                            w.scope,
-                            if w.spec.description.is_empty() {
-                                "(no description)"
-                            } else {
-                                w.spec.description.as_str()
-                            },
-                            w.spec.steps.len(),
-                            steps.join(" → ")
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            }
-        }
+        "list" | "ls" => crate::workflows::listing(&agent_dir, cwd, trusted)
+            .iter()
+            .map(|line| format!("  {line}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
         "show" => {
             let Some(name) = parts.get(1) else {
                 return "Usage: /workflow show <name>".to_owned();
             };
+            if name == crate::workflows::BUILD {
+                return crate::workflows::build_summary();
+            }
             match crate::workflows::load_workflow(name, &agent_dir, cwd, trusted) {
                 Ok(wf) => format!("{}\n  File: {}", wf.spec.format_summary(), wf.path.display()),
                 Err(e) => format!("Error: {e}"),
@@ -3964,8 +3944,26 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     "Usage: /workflow run <name> [key=value ...]".to_owned()
                 };
             };
+            if !is_resume && target == crate::workflows::BUILD {
+                let goal = crate::workflows::parse_inputs(&parts[2..])
+                    .ok_or_else(|| "Usage: /workflow run build goal=\"...\"".into())
+                    .and_then(|inputs| crate::workflows::build_goal(&inputs));
+                let run = goal.and_then(|goal| {
+                    run_extension("Running workflow · Esc to stop", cancel, || agent.run_build(&goal, cancel))
+                });
+                return match run {
+                    Ok(result) => transcript::build_report(&result["details"], terminal_width()),
+                    Err(_) if cancel.aborted() => "Workflow stopped.".to_owned(),
+                    Err(e) => format!("Workflow error: {e}"),
+                };
+            }
             let (wf_name, resume_id, kv_slice) = if is_resume {
                 match crate::workflows::load_run(&agent_dir, target) {
+                    Ok(prev) if prev.workflow_name.starts_with(crate::workflows::UNSAVED) => {
+                        return format!(
+                            "Run {target} used steps that were not saved, so it cannot be resumed here. Ask the agent to resume it with the same steps."
+                        );
+                    }
                     Ok(prev) => (prev.workflow_name, Some(target.as_str()), &parts[2..]),
                     Err(e) => return format!("Error: {e}"),
                 }

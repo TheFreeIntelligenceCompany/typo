@@ -132,8 +132,8 @@ Sessions
 Subagents & peer messaging
       --subagents             Let Typo delegate work to other agents.
                               Try "Ask two scouts to check this in parallel."
-                              Use a chain for ordered steps or a workflow
-                              for planning, parallel work and review.
+                              Workflows run steps in order, or plan, build
+                              and review (/workflow).
                               /panel agents (or /tasks) shows every agent.
                               In it: Enter open, PgUp/PgDn scroll,
                               M message, X stop one, Shift+X (or S) stop

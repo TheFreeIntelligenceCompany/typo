@@ -294,7 +294,7 @@ fn subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer; the reviewer can send work back to the workers up to 3 times and you accept the result). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
+            "description": "Delegate one task or several at once. Supply exactly one of task or tasks (parallel). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -355,7 +355,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Defaults to false."
                     },
                     "persistent": {
                         "type": "boolean",
@@ -368,12 +368,12 @@ fn subagent_definition() -> Value {
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks it applies to each child. Only native and Claude Code children can be limited this way."
                     }
                 }
             }
@@ -446,7 +446,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks or a workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -3282,18 +3282,7 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
-        // 1. Depth guard
-        if self.config.depth >= self.max_depth() {
-            return Err(format!(
-                "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
-                self.max_depth(), self.config.depth
-            )
-            .into());
-        }
-
-        if cancel.aborted() {
-            return Err("Operation aborted".into());
-        }
+        self.may_delegate(cancel)?;
         let args = &tidy_arguments(args);
         match workflow::parse(args)? {
             workflow::Request::Single => {
@@ -3303,18 +3292,43 @@ impl SubagentManager {
             workflow::Request::Parallel(tasks) if workflow::wants_background(args) => Ok(group::start_background(
                 self, &tasks, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
             )),
-            request => {
-                let mut result = group::execute(
-                    self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
-                )?;
-                if workflow::wants_background(args)
-                    && let Some(text) = result["content"][0]["text"].as_str()
-                {
-                    result["content"][0]["text"] = format!("{text}\n\n{}", workflow::FOREGROUND).into();
-                }
-                Ok(result)
-            }
+            request => group::execute(
+                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+            ),
         }
+    }
+
+    fn may_delegate(&self, cancel: &Cancellation) -> Result<(), Error> {
+        if self.config.depth >= self.max_depth() {
+            return Err(format!(
+                "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
+                self.max_depth(), self.config.depth
+            )
+            .into());
+        }
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        Ok(())
+    }
+
+    /// The built-in `build` workflow: a planner, its workers and a reviewer.
+    pub fn run_build<F>(
+        self: &Arc<Self>,
+        goal: &str,
+        parent_tools: &[String],
+        inherited_provider: &InheritedProvider,
+        cancel: &Cancellation,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        self.may_delegate(cancel)?;
+        let goal = workflow::bounded_text(&goal.into(), "The `build` workflow needs inputs.goal: nonempty text.")?;
+        group::execute(
+            self, workflow::Request::Workflow(goal), parent_tools, inherited_provider, cancel, Arc::new(on_update), &Value::Null,
+        )
     }
 
     /// The folder a child asked to work in.

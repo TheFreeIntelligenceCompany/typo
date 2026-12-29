@@ -11,7 +11,7 @@ Coordinate parallel agents, worktrees, and local models without leaving Freepi.
 
 | Goal | Use this first | Notes |
 | --- | --- | --- |
-| Parallel research, planning, edits, or code review in this repo | **Freepi `subagent`** (`scout`, `planner`, `worker`, `reviewer`, `workflow`) or `fusion_plan` | Built in, zero setup, up to 4 parallel sessions. Always start here. |
+| Parallel research, planning, edits, or code review in this repo | **Freepi `subagent`** (`scout`, `planner`, `worker`, `reviewer`), the `build` workflow, or `fusion_plan` | Built in, zero setup, up to 4 parallel sessions. Always start here. |
 | Switch models or pull history from Claude Code / Codex / OpenCode | **Freepi `/model`** and **`/import`** | Built in. Never install an external tool just to change models in Freepi. |
 | Multiple isolated git branches/worktrees running in separate terminal panes | **Herdr** (built-in pane tracking) or **Claude Squad** (`brew install claude-squad`) | Use only when tasks need separate git worktrees side by side. |
 | Ask a local Ollama / vLLM / LM Studio model for a second opinion via MCP | **PAL MCP** (`pal-mcp-server`) via `free-pi-cli mcp` | Local/OSS models only (`CUSTOM_API_URL=http://127.0.0.1:11434/v1`). |
@@ -19,7 +19,7 @@ Coordinate parallel agents, worktrees, and local models without leaving Freepi.
 
 ## 1. Freepi built-ins (default)
 
-- **Credit-tier vs free-tier:** `subagent` and `fusion_plan` require credits. When available, fan out independent reads, tests, or module edits with **`subagent`** (roles: `scout`, `planner`, `worker`, `reviewer`, `workflow`) and coordinate with `send_message`. On free-tier sessions where `subagent` is unavailable, work sequentially in the main thread using `todo` checklists, `/undo` shadow checkpoints, and `../long-jobs/SKILL.md`.
+- **Credit-tier vs free-tier:** `subagent` and `fusion_plan` require credits. When available, fan out independent reads, tests, or module edits with **`subagent`** (roles: `scout`, `planner`, `worker`, `reviewer`) and coordinate with `send_message`. For a goal that needs planning and review, load `workflow` and run `build`. On free-tier sessions where `subagent` is unavailable, work sequentially in the main thread using `todo` checklists, `/undo` shadow checkpoints, and `../long-jobs/SKILL.md`.
 - **Long-run & git hygiene:** For multi-hundred-turn runs, write state to a file (`PROGRESS.md` or `todo`), run `/compact` proactively to avoid context bloat, check `git status` and `git branch -vv` before committing, prefer `git worktree add` for parallel branches, and keep progress updates concise in the user's language.
 - Connect any MCP server with `free-pi-cli mcp` (or `npx free-pi-cli mcp add`, which writes `~/.free-pi/agent/mcp.json`) and discover tools via `tool_search`.
 

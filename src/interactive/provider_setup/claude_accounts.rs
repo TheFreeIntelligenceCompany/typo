@@ -25,16 +25,25 @@ fn gone() -> Error {
     "That Claude account is no longer saved.".into()
 }
 
-/// The menu of account `id`. `payer` are today's entries about what pays.
-pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: &[&'static str]) -> Result<(Then, Option<String>), Error> {
+/// The menu's lines: the account's entries, then what pays; with one account and the question
+/// on what pays not answered yet, that question comes first, as before there were accounts.
+fn ordered(entries: &[Entry], payer: &[&'static str], unanswered: bool, single: bool) -> Vec<(String, Option<Entry>)> {
+    let own = entries.iter().map(|e| (e.label().to_owned(), Some(*e)));
+    let pays = payer.iter().map(|p| ((*p).to_owned(), None));
+    if unanswered && single { pays.chain(own).collect() } else { own.chain(pays).collect() }
+}
+
+/// The menu of account `id`. `payer` are today's entries about what pays; `unanswered`: the
+/// question on what pays waits for an answer.
+pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: &[&'static str], unanswered: bool) -> Result<(Then, Option<String>), Error> {
     let dir = crate::resources::agent_dir()?;
     // A damaged accounts.json is said here, before anything is offered.
     let all = accounts::try_load(&dir, PROVIDER, accounts::FIRST_NAME)?;
     let id = id.filter(|id| all.list.iter().any(|a| &a.id == id)).unwrap_or(&all.active).to_owned();
     let status = claude_code::status_of(&id);
     let entries = accounts::menu(&all, &id, status.as_ref().map(|s| s.signed_in), has_models);
-    let mut labels: Vec<String> = entries.iter().map(|e| e.label().to_owned()).collect();
-    labels.extend(payer.iter().map(|p| (*p).to_owned()));
+    let lines = ordered(&entries, payer, unanswered, all.list.len() == 1);
+    let labels: Vec<String> = lines.iter().map(|(label, _)| label.clone()).collect();
     let name = accounts::label("Claude", &all, &id);
     let words = status.as_ref().map(accounts::Status::words).filter(|w| !w.is_empty());
     let title = match words {
@@ -43,7 +52,7 @@ pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: 
     };
     let _esc = crate::modal::esc_says("back");
     let Some(picked) = crate::session_picker::select_provider(&title, &labels, "")? else { return Ok((Then::Nothing, None)) };
-    let Some(entry) = entries.get(picked).copied() else { return Ok((Then::Payer, None)) };
+    let Some(entry) = lines.get(picked).and_then(|(_, entry)| *entry) else { return Ok((Then::Payer, None)) };
     let account = all.list.iter().find(|a| a.id == id).cloned().unwrap_or_else(|| all.in_use().clone());
     let note = match entry {
         Entry::Model => return Ok((Then::Model, None)),
@@ -192,4 +201,20 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
     change(dir, |now| now.remove(id).map(|_| ()).ok_or_else(gone))?;
     claude_code::forget_status(id);
     Ok(Some(format!("Removed {name} from Typo. Its folder is still at {shown}.")))
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn with_one_account_an_unanswered_payer_question_comes_first() {
+        let entries = [Entry::Model, Entry::Rename, Entry::Add];
+        let first = |unanswered, single| ordered(&entries, &["Choose what pays for Claude Code"], unanswered, single)[0].0.clone();
+        assert_eq!(first(true, true), "Choose what pays for Claude Code", "Enter answers it, as before accounts");
+        assert_eq!(first(false, true), "Choose a model");
+        assert_eq!(first(true, false), "Choose a model", "with several, the account's own entries first");
+        let lines = ordered(&entries, &["Change what pays"], false, true);
+        assert_eq!((lines.len(), lines[3].1), (4, None));
+    }
 }

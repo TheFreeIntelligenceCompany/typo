@@ -1601,10 +1601,11 @@ fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Er
         super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
         return Ok(false);
     }
-    // What pays, as today, after the account's own entries.
+    // What pays, after the account's own entries; first with one account while unanswered.
     let payer: Vec<&'static str> = choices.iter().copied().filter(|c| *c != "Choose a model").collect();
     let account = overview::opened_account();
-    let (then, _) = claude_accounts::menu(agent.settings.fullscreen, account.as_deref(), has_models, &payer)?;
+    let unanswered = choices.first() == Some(&CHOOSE_PAYER);
+    let (then, _) = claude_accounts::menu(agent.settings.fullscreen, account.as_deref(), has_models, &payer, unanswered)?;
     match then {
         claude_accounts::Then::Nothing => Ok(false),
         claude_accounts::Then::Payer => {

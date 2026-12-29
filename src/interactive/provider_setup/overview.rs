@@ -30,6 +30,24 @@ fn plan(id: &str) -> Option<Plan> {
     crate::plan_usage::all().into_iter().find(|(p, _)| *p == id).map(|(_, plan)| plan)
 }
 
+/// A row's provider: its index in `saved`. An account's row is `<index>:<account id>`.
+fn index_of(id: &str) -> Option<usize> {
+    id.split(':').next()?.parse().ok()
+}
+
+fn account_of(id: &str) -> Option<&str> {
+    id.split_once(':').map(|(_, account)| account)
+}
+
+/// The accounts of a provider that has two or more, else none: one account keeps one row.
+fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
+    if p.id != crate::claude_code::PROVIDER {
+        return None;
+    }
+    let dir = crate::resources::agent_dir().ok()?;
+    Some(crate::accounts::load(&dir, &p.id, "first")).filter(|accounts| accounts.list.len() > 1)
+}
+
 fn short_name(p: &SavedProvider) -> String {
     match p.id.as_str() {
         crate::claude_code::PROVIDER => "Claude".to_owned(),
@@ -159,6 +177,27 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
     for name in GROUPS {
         for (i, p) in saved.iter().enumerate().filter(|(_, p)| group(p, live.claude.as_ref()) == name) {
             let account = live.accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
+            if let Some(accounts) = accounts_of(p) {
+                for each in &accounts.list {
+                    let key = crate::plan_usage::key(&p.id, &each.id);
+                    let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
+                        Some((left, value, tone)) => ((tone, value), Some(left * grow)),
+                        None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
+                        None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
+                    };
+                    let in_use = p.active && each.id == accounts.active;
+                    items.push(Item {
+                        id: format!("{i}:{}", each.id),
+                        group: name.into(),
+                        mark: if in_use { (Tone::Plain, "✓") } else { (Tone::Dim, " ") },
+                        title: crate::accounts::label(&short_name(p), &accounts, &each.id),
+                        note: (tone, value),
+                        actions: Vec::new(),
+                        meter,
+                    });
+                }
+                continue;
+            }
             let (note, meter) = note(p, account, live.claude.as_ref(), live.resolving, now);
             items.push(Item {
                 id: format!("{i}"),
@@ -266,6 +305,30 @@ fn detail(
     }
     if lines.is_empty() {
         lines.push(dim(fallback(is_claude)));
+    }
+    lines
+}
+
+/// The right side of one account's row: its limits, then its name, and whether it is used next.
+fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: u64, offset: i64, width: usize, grow: f64) -> Vec<Line> {
+    let Some(accounts) = accounts_of(p) else { return Vec::new() };
+    let Some(account) = accounts.list.iter().find(|account| account.id == id) else { return Vec::new() };
+    let width = width.min(46);
+    let mut lines = Vec::new();
+    let in_use = account.id == accounts.active;
+    match plan(&crate::plan_usage::key(&p.id, id)) {
+        Some(plan) => lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow)),
+        None if in_use && claude.is_some_and(|c| c.reading) => lines.extend([dim("Reading its limits…"), plain("")]),
+        None => lines.extend([dim("Its limits show here once Claude Code gives them."), plain("")]),
+    }
+    lines.push(plain(account.name.clone()));
+    if let Some(dir) = &account.dir {
+        lines.push(dim(crate::interactive::strip_ansi_and_controls(&dir.display().to_string(), false)));
+    }
+    match (in_use, p.active) {
+        (true, true) => lines.push(dim(match &p.model { Some(model) => format!("In use now, with {model}."), None => "In use now.".to_owned() })),
+        (true, false) => lines.push(dim(format!("Used next when you choose {}.", short_name(p)))),
+        _ => {}
     }
     lines
 }
@@ -505,7 +568,7 @@ fn found(items: &[Item], saved: &[SavedProvider], typed: &str) -> Vec<usize> {
     let labels: Vec<String> = items
         .iter()
         .map(|i| {
-            let p = i.id.parse::<usize>().ok().and_then(|n| saved.get(n));
+            let p = index_of(&i.id).and_then(|n| saved.get(n));
             let (id, status) = p.map_or(("", ""), |p| (p.id.as_str(), p.status.as_str()));
             format!("{}  {}\t{id} {status} {}", i.title, i.note.1, i.group)
         })
@@ -574,16 +637,17 @@ fn drive(
                 placed = true;
                 // `usize::MAX` stands for the row that connects more.
                 let id = at.map(|a| if a == usize::MAX { CONNECT.to_owned() } else { a.to_string() });
-                if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id)) {
+                if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id || index_of(&it.id).is_some_and(|n| Some(n) == index_of(&id)))) {
                     index = i;
                 }
             }
             index = index.min(items.len().saturating_sub(1));
             chosen = items.get(index).map(|i| i.id.clone());
-            let picked = chosen.as_deref().and_then(|id| id.parse::<usize>().ok()).and_then(|n| saved.get(n));
+            let picked = chosen.as_deref().and_then(index_of).and_then(|n| saved.get(n));
             let (inner, room) = (width.saturating_sub(2), height.saturating_sub(view::CHROME));
             let right = if inner + 2 >= 100 { inner.saturating_sub((inner * 45 / 100).min(70) + 3) } else { inner };
             let detail = match (picked, chosen.as_deref()) {
+                (Some(p), Some(id)) if account_of(id).is_some() => account_detail(p, account_of(id).unwrap_or_default(), live.claude.as_ref(), now, offset, right, grow),
                 (Some(p), _) => {
                     let account = live.accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
                     let reads = matches!(p.id.as_str(), "openrouter" | "deepseek");
@@ -624,7 +688,7 @@ fn drive(
             drawn.clear();
             continue;
         }
-        let openrouter = chosen.as_deref().and_then(|id| id.parse::<usize>().ok()).and_then(|n| saved.get(n)).is_some_and(|p| p.id == "openrouter");
+        let openrouter = chosen.as_deref().and_then(index_of).and_then(|n| saved.get(n)).is_some_and(|p| p.id == "openrouter");
         let last_row = items.len().saturating_sub(1);
         if let Key::Mouse(mouse) = key {
             match crate::interactive::panel::pointer(&hits, mouse, height, false) {
@@ -695,9 +759,9 @@ fn drive(
             }
             Key::Enter if items.is_empty() && !typed.is_empty() => return Ok(Some(Pick::Connect)),
             Key::Enter => {
-                *at = chosen.as_deref().map(|id| id.parse().unwrap_or(usize::MAX));
-                return Ok(Some(match chosen.as_deref().map(str::parse::<usize>) {
-                    Some(Ok(n)) => Pick::Provider(n),
+                *at = chosen.as_deref().map(|id| index_of(id).unwrap_or(usize::MAX));
+                return Ok(Some(match chosen.as_deref().map(index_of) {
+                    Some(Some(n)) => Pick::Provider(n),
                     _ => Pick::Connect,
                 }));
             }
@@ -720,6 +784,13 @@ fn masked(typed: &str) -> String {
 #[cfg(test)]
 mod tests {
     const KEY: &str = "sk-or-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab";
+
+    #[test]
+    fn an_account_row_belongs_to_its_provider() {
+        assert_eq!((super::index_of("3"), super::account_of("3")), (Some(3), None));
+        assert_eq!((super::index_of("3:a2"), super::account_of("3:a2")), (Some(3), Some("a2")));
+        assert_eq!(super::index_of(super::CONNECT), None);
+    }
 
     #[test]
     fn a_key_in_the_search_is_never_shown() {

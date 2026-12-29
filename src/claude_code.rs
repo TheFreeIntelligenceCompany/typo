@@ -859,6 +859,7 @@ fn refresh_account(dir: &Path, cwd: &Path, account: &crate::accounts::Account, i
 
 /// The page closed: the read stops, and the program is stopped and reaped in the background.
 pub(crate) fn stop_limits() {
+    STATUS_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
     for (stop, _) in limits().values().filter_map(|state| state.running.as_ref()) {
         stop.abort();
     }
@@ -1053,6 +1054,9 @@ fn as_message(reply: &Value) -> Value {
     object! { role: "assistant", content: content }
 }
 
+/// Set when `/provider` closes: an open `claude auth status` is stopped.
+static STATUS_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What `claude auth status` last said of each account, by id, and when it was asked.
 static STATUSES: Mutex<BTreeMap<String, (Instant, Option<crate::accounts::Status>)>> = Mutex::new(BTreeMap::new());
 
@@ -1063,6 +1067,7 @@ pub(crate) fn refresh_statuses(offline: bool) {
     if crate::resources::offline(offline) || !installed() {
         return;
     }
+    STATUS_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
     let accounts = crate::accounts::load(&dir, PROVIDER, "");
     let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
     let asking = all.values().any(|(_, status)| status.is_none());
@@ -1073,8 +1078,12 @@ pub(crate) fn refresh_statuses(offline: bool) {
     all.insert(account.id.clone(), (Instant::now(), None));
     let account = account.clone();
     std::thread::spawn(move || {
-        let status = account_status(account.dir.as_deref()).ok().or(previous).unwrap_or_default();
-        STATUSES.lock().unwrap_or_else(|e| e.into_inner()).insert(account.id, (Instant::now(), Some(status)));
+        let mut all = || STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+        match account_status(account.dir.as_deref()).ok().or(previous) {
+            Some(status) => { all().insert(account.id, (Instant::now(), Some(status))); }
+            // Stopped or not understood: asked again when the page is next open.
+            None => { all().remove(&account.id); }
+        }
     });
 }
 
@@ -1108,7 +1117,7 @@ pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::S
         let reader = std::thread::spawn(move || { let mut text = String::new(); let _ = stdout.read_to_string(&mut text); text });
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while child.try_wait()?.is_none() {
-            if std::time::Instant::now() > until {
+            if std::time::Instant::now() > until || STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("Claude Code did not answer".into());

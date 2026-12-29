@@ -319,17 +319,23 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
     let width = width.min(46);
     let mut lines = Vec::new();
     let in_use = account.id == accounts.active;
+    let status = crate::claude_code::status_of(id);
+    let signed_out = status.as_ref().is_some_and(|status| !status.signed_in);
     match plan(&crate::plan_usage::key(&p.id, id)) {
         Some(plan) => lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow)),
+        None if signed_out => {}
         None if in_use && claude.is_some_and(|c| c.reading) => lines.extend([dim("Reading its limits…"), plain("")]),
         None => lines.extend([dim("Its limits show here once Claude Code gives them."), plain("")]),
     }
-    let status = crate::claude_code::status_of(id);
-    lines.push(plain(match status.as_ref().map(crate::accounts::Status::words).filter(|words| !words.is_empty()) {
-        Some(words) => format!("{} · {words}", account.name),
-        None => account.name.clone(),
-    }));
-    if let Some(dir) = &account.dir {
+    // The title names the account: here only what Claude Code says of it.
+    match status {
+        Some(status) if !status.signed_in => lines.push(plain("Not signed in. Press Enter to sign in.")),
+        Some(status) if !status.words().is_empty() => lines.push(plain(status.words())),
+        _ => {}
+    }
+    // A folder the user had already is shown; one Typo made only in "Remove from Typo".
+    let made = crate::resources::agent_dir().ok().map(|dir| dir.join(crate::accounts::CLAUDE_FOLDERS));
+    if let Some(dir) = account.dir.as_ref().filter(|dir| made.as_ref().is_none_or(|made| !dir.starts_with(made))) {
         lines.push(dim(crate::interactive::strip_ansi_and_controls(&dir.display().to_string(), false)));
     }
     match (in_use, p.active) {

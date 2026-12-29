@@ -4595,7 +4595,8 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
             emit_notice(
                 fullscreen,
                 crate::canvas::muted(&format!(
-                    "Shared document open: \"{title}\" (Shift+↑↓/wheel to scroll, → to comment, Alt+X or `/doc close` to close)."
+                    "Shared document open: \"{title}\" (Shift+↑↓{} to scroll, → to comment, Alt+X or `/doc close` to close).",
+                    if fullscreen { "/wheel" } else { "" }
                 )),
             );
         } else if agent.doc_panel.reopen() {
@@ -4720,62 +4721,13 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                 );
             }
         }
-        "on" if rest.is_empty() => {
-            agent.aside.set_enabled(true);
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideEnabled"] = true.into();
-                Ok(())
-            });
-            let ctx = agent.aside_runtime_context(None);
-            agent.aside.narrate_async(ctx);
-            let cfg = agent.aside.config();
-            let model_note = cfg
-                .model
-                .map(|(p, m)| format!("{p}/{m}"))
-                .unwrap_or_else(|| "auto cheap/fast model".to_owned());
-            emit_notice(
-                fullscreen,
-                crate::canvas::success(&format!(
-                    "Aside live narrator: ON ({model_note}, every {}s). Ask side questions anytime with `? <question>`.",
-                    cfg.interval_secs
-                )),
-            );
-        }
-        "off" if rest.is_empty() => {
-            agent.aside.set_enabled(false);
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideEnabled"] = false.into();
-                Ok(())
-            });
-            emit_notice(fullscreen, crate::canvas::muted("Aside live narrator: OFF"));
-        }
-        "clear" if rest.is_empty() => {
-            agent.aside.clear();
-            emit_notice(fullscreen, crate::canvas::muted("Cleared Aside panel and Q&A history."));
-        }
-        "status" if rest.is_empty() => {
-            let ctx = agent.aside_runtime_context(None);
-            agent.aside.narrate_async(ctx);
-            emit_notice(fullscreen, crate::canvas::muted("Refreshing Aside status summary..."));
-        }
-        "interval" => {
-            let secs: u64 = rest
-                .parse()
-                .map_err(|_| "Usage: /aside interval <seconds> (10..=120)")?;
-            agent.aside.set_interval_secs(secs);
-            let clamped = agent.aside.config().interval_secs;
-            let _ = crate::resources::update_global_settings(|s| {
-                s["asideIntervalSecs"] = clamped.into();
-                Ok(())
-            });
-            emit_notice(
-                fullscreen,
-                crate::canvas::success(&format!("Aside update interval set to {clamped}s.")),
-            );
-        }
         _ => {
             let ctx = agent.aside_runtime_context(None);
-            agent.aside.ask_async(ctx, trimmed.to_owned());
+            match agent.aside.run_control(ctx.clone(), &low, rest) {
+                Some(Ok(said)) => emit_notice(fullscreen, said),
+                Some(Err(why)) => return Err(why.into()),
+                None => agent.aside.ask_async(ctx, trimmed.to_owned()),
+            }
         }
     }
     Ok(())
@@ -5988,6 +5940,8 @@ pub fn run(
                     editor.set_show_hardware_cursor(agent.settings.show_hardware_cursor);
                     editor.set_copy_on_select(agent.settings.fullscreen_copy_on_select);
                     editor.set_wheel_scroll_lines(agent.settings.fullscreen_wheel_scroll_lines);
+                    // /resume, /fork, /clone and /import come with a new panel.
+                    agent.doc_panel.set_markdown_theme(markdown.clone());
                     editor.markdown = Some(markdown);
                     editor.commands = crate::editor_completion::Catalog::load(&agent);
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);

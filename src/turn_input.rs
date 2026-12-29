@@ -41,6 +41,8 @@ pub(crate) struct Hooks {
     aside: Option<Arc<crate::aside::AsideManager>>,
     aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     doc_panel: Option<Arc<crate::doc_panel::DocPanelManager>>,
+    /// Where `/doc <path>` looks during a turn: the shell's folder, as between turns.
+    doc_cwd: std::path::PathBuf,
     /// What `/panel` shows while the turn runs.
     panel: Option<Arc<crate::interactive::panel::Source>>,
     hide_thinking: Arc<AtomicBool>,
@@ -69,6 +71,7 @@ impl Hooks {
             aside: None,
             aside_ctx: None,
             doc_panel: None,
+            doc_cwd: Default::default(),
             panel: None,
             hide_thinking: Arc::new(AtomicBool::new(false)),
             transcript_display: Default::default(),
@@ -932,6 +935,7 @@ pub(crate) fn run(
     hooks.stream().extend(pending);
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
+    crate::working_indicator::hide_thinking(agent.settings.hide_thinking);
     let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
     let view = hooks.clone();
     if shell {
@@ -947,6 +951,7 @@ pub(crate) fn run(
     hooks.aside = Some(Arc::clone(&aside_mgr));
     hooks.aside_ctx = Some(aside_ctx.clone());
     hooks.doc_panel = Some(agent.doc_panel.clone());
+    hooks.doc_cwd = agent.settings.shell.cwd.clone();
     let live = LiveTurn {
         active,
         commands: agent.extension_commands().clone(),
@@ -966,7 +971,9 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
-    aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
+    let mut narrator_ctx = aside_ctx;
+    narrator_ctx.cancel = sink.cancel.clone(); // Esc stops its request with the turn.
+    aside_mgr.spawn_turn_narrator(narrator_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
@@ -1134,6 +1141,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 EditorEvent::ToggleThinking => {
                     let hidden = !hooks.hide_thinking.load(Ordering::SeqCst);
                     hooks.hide_thinking.store(hidden, Ordering::SeqCst);
+                    crate::working_indicator::hide_thinking(hidden);
                     let _ = crate::resources::update_global_settings(|s| {
                         s["hideThinkingBlock"] = hidden.into();
                         Ok(())
@@ -1230,7 +1238,11 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             let (sub, rest) = arg.split_once(' ').unwrap_or((arg, ""));
                             match sub.to_ascii_lowercase().as_str() {
                                 "" => {
-                                    let _ = doc_panel.reopen();
+                                    if !doc_panel.reopen() {
+                                        editor.show_status(
+                                            "No shared document open. Use `/doc <path>` to view a file, or ask the agent to share a document.",
+                                        );
+                                    }
                                 }
                                 "close" | "clear" | "off" | "hide" => {
                                     doc_panel.close();
@@ -1253,8 +1265,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                                     doc_panel.scroll_by(n, w, h);
                                 }
                                 _ => {
-                                    let cwd = std::env::current_dir().unwrap_or_default();
-                                    if let Err(err) = doc_panel.open_file(&cwd, arg, None) {
+                                    if let Err(err) = doc_panel.open_file(&hooks.doc_cwd, arg, None) {
                                         editor.show_turn_error(&crate::canvas::warning(
                                             &err.to_string(),
                                         ));
@@ -1272,44 +1283,15 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     if cmd_name.eq_ignore_ascii_case("/aside") {
                         if let (Some(aside), Some(ctx)) = (hooks.aside.as_ref(), hooks.aside_ctx.as_ref()) {
                             let arg = cmd_arg.trim();
-                            let mut parts = arg.splitn(2, char::is_whitespace);
-                            let sub = parts.next().unwrap_or("").to_ascii_lowercase();
-                            let rest = parts.next().unwrap_or("").trim();
-                            match sub.as_str() {
-                                "on" if rest.is_empty() => {
-                                    aside.set_enabled(true);
-                                    aside.narrate_async(ctx.clone());
-                                }
-                                "off" if rest.is_empty() => {
-                                    aside.set_enabled(false);
-                                }
-                                "clear" if rest.is_empty() => {
-                                    aside.clear();
-                                }
-                                "" | "status" if rest.is_empty() => {
-                                    aside.narrate_async(ctx.clone());
-                                }
-                                "interval" => {
-                                    if let Ok(secs) = rest.parse::<u64>() {
-                                        aside.set_interval_secs(secs);
-                                        editor.show_status(&format!(
-                                            "Aside update interval set to {}s.",
-                                            aside.config().interval_secs
-                                        ));
-                                    } else {
-                                        editor.show_turn_error(&crate::canvas::warning(
-                                            "Usage: /aside interval <seconds> (10..=120)",
-                                        ));
-                                    }
-                                }
-                                "model" => {
-                                    editor.show_status(
-                                        "Run `/aside model` once this turn finishes to open the model picker.",
-                                    );
-                                }
-                                _ => {
-                                    aside.ask_async(ctx.clone(), arg.to_owned());
-                                }
+                            let (sub, rest) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
+                            let sub = if arg.is_empty() { "status" } else { sub };
+                            match aside.run_control(ctx.clone(), sub, rest.trim()) {
+                                Some(Ok(said)) => editor.show_status(&said),
+                                Some(Err(why)) => editor.show_turn_error(&crate::canvas::warning(&why)),
+                                None if sub.eq_ignore_ascii_case("model") => editor.show_status(
+                                    "Run `/aside model` once this turn finishes to open the model picker.",
+                                ),
+                                None => aside.ask_async(ctx.clone(), arg.to_owned()),
                             }
                         }
                         editor.add_history(&text);

@@ -950,3 +950,15 @@ fn custom_headers_are_not_sent_to_a_new_address_without_asking() {
         .unwrap();
     assert!(status.success());
 }
+
+#[test]
+fn document_panel_takes_pastes_and_keeps_the_theme() {
+    let status = Command::new("python3")
+        .args([
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/doc_panel.py"),
+            env!("CARGO_BIN_EXE_typo"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

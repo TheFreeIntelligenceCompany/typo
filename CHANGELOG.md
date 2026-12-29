@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+- `/keeper` and `/proof` no longer print control characters from a server, and a TIMP error with non-ASCII text before an address no longer crashes Typo.
+
+- A reply to an inline comment no longer overwrites another document opened meanwhile, or newer updates to the same one; it says the edit was not applied.
+- Control characters in a document, its title or a comment reply no longer reach the terminal.
+- Updating a large document in the panel no longer freezes Typo, and old struck-through lines are cleared at the next update.
+- Appending to a closed document panel keeps its earlier content.
+- A comment being typed stays on its block when the agent updates the document, and the agent cannot replace or close the document under it. Paste and word-delete go into the comment.
+- A comment reply that was cut off says so instead of showing `{`, and larger documents get room for the rewrite. The message shown with no model says to run `/login`.
+- An edit from a comment says the file is not saved.
+- In regular mode the document panel no longer offers the mouse wheel or a close button.
+- `/doc` accepts `~` and quoted paths, uses the same folder during a turn, and says when there is nothing to reopen.
+- The document panel keeps your theme after `/resume`, `/fork`, `/clone` and `/import`.
+- An inline comment in the document panel now stops at the session spending limit and counts in the cost, like an `/aside` question.
+- The diff pane counts removed lines that start with `--`.
+- Opening a diff no longer runs programs named by the repository's git config (filters, hooks, fsmonitor).
+- A diff of a FIFO or device no longer freezes Typo, and a long diff says how many lines are not shown.
+- Below 80 columns, clicking a `Write` or `Edit` row says to widen the window, and a pane that no longer fits closes. A click on the scrollbar beside such a row scrolls.
+- Coordinator Mode reaches the model: the profile's instructions and specialist list are in the system prompt, `implementor` and custom specialists can start, the coordinator has its search tools, and nested coordinators can delegate.
+- A coordinator's limits hold after `/reload`, inside an `/agent` mode and across `/new` and `/resume`, and `--model` beats the profile. A profile model that is not available is named.
+- A project's `.pi/coordinators.json` needs the project to be trusted.
+- `/coordinator` no longer overwrites a profile by accident or drops unsaved edits: new names must be unused, unreadable entries are reported and kept, Esc cancels, and an empty tool list stays empty.
+- `/coordinator` fits small terminals: its keys are listed below the list, long messages wrap, and the audit is shown in full before it can be applied. `/coordinator default` activates the starter profile.
+- In regular mode, and below 80 columns, a `Write` row shows the first lines of the file again instead of `click for diff`.
+- A long relative path on a `Write` or `Edit` row opens its diff.
+- `/aside` no longer runs programs named in the repository's git config, or takes git's index lock while the agent works.
+- `/aside` never picks a model from another provider on its own, and reports a configured `asideModel` that is not available instead of using a different one.
+- A failed `/aside` question shows the error instead of `Thinking...`, a long answer is marked and `/aside show` prints all of it, and `/aside on`, `off` and `interval` typed during a turn are saved.
+- `/aside` requests count in the cost, `/usage` and the spending limit, nothing is sent once the limit is reached, an unchanged turn is not summarized again, and `Esc` stops a running summary.
+- A file or tool name chosen by the model can no longer send escape codes to the terminal through the working line, and a long one no longer pushes the time and `Esc` hint off it.
+- Hidden thinking (`hideThinkingBlock`, `Ctrl+T`) is no longer shown in the live preview above the working line.
+- A long `bash` description no longer hides the command in the tool header.
+- A dropped image in a `!` command or a slash command is sent as its path, not `[image 1] (path)`. A recalled prompt or a pasted block that contains `[image 1]` is no longer rewritten to name a newer image.
+- `/feedback` redacts many more kinds of secrets, and no longer blanks ordinary words such as `skills_loader_test`.
+- `/feedback` shows the working line and `Esc` cancels it, its requests count in the cost and the spending limit, extended thinking no longer cuts the answer short, and a failed skill draft returns to the report.
+- A skill created by `/feedback` loads when its description has a backslash, and a symlinked `.pi` folder is refused.
+- `cd / && rm -rf *`, and some indirect ways of naming a folder above the agent folder for `rm -r`, `chmod -R` or `chown -R`, are refused again.
+- `typo timp setup`, `fund`, `status` and `reclaim` (and `/timp ...`) no longer ignore arguments: `--help` prints help, and `reclaim --dry-run` no longer sends a real reclaim.
+- A TIMP withdrawal that was sent but not confirmed shows its transaction hash, and the signing script is never run again with another Python.
+- A verifier download or install that fails is reported, with what to do, instead of "installer finished". The installer download, the installer inside Typo and `timp reclaim` now have time limits.
+- TIMP funding and status screens derive the address from the wallet key; a changed `wallet.addr` is no longer shown.
+- With your own TIMP proxy, registry or providers, remembered models are no longer replaced by the models of the bundled Base market.
+- A Base Sepolia node set only with `TIMP_RPC_URL` no longer starts the proxy with the Base mainnet market.
+- `timp reclaim` no longer gets the RPC URL, which can hold a key, on its command line.
+- Keeper, proof, status and node answers can no longer send control characters to the terminal, and are shortened.
+- A proxy error with non-ASCII text right before an address no longer crashes the request.
+- The TIMP guide and skill say that Base mainnet, with real money, is the default.
+
 ## 0.1.55
 
 - **Zero-curl TIMP setup & full in-TUI wallet commands.** `/timp setup` (and `typo timp setup`) now automatically installs the local `timp` verifier + SHA-256-verified NVIDIA `nvattest 2.1.0` when missing, creates your Base wallet, and displays the funding QR code with suggested amounts — without interrupting regular non-TIMP Typo users on startup.

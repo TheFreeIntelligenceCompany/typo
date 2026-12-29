@@ -216,6 +216,7 @@ pub(crate) struct Footer {
     freehand: bool,
     active_agent: Option<String>,
     subagents: Option<std::sync::Arc<crate::subagent::SubagentManager>>,
+    aside: Option<std::sync::Arc<crate::aside::AsideManager>>,
     status_line: Option<std::sync::Arc<crate::status_line::StatusLine>>,
     custom: Vec<String>,
     /// Built from a session: also count what the running turn adds.
@@ -582,6 +583,7 @@ impl Footer {
             freehand: agent.freehand.enabled,
             active_agent: agent.active_agent.as_ref().map(|m| m.name.clone()),
             subagents: Some(agent.subagents.clone()),
+            aside: Some(agent.aside.clone()),
             status_line: agent.settings.status_line.clone(),
             custom: Vec::new(),
             live: true,
@@ -684,6 +686,9 @@ impl Footer {
         totals.merge(&live.totals);
         if let Some(usage) = self.subagents.as_ref().and_then(|s| s.uncounted_usage(false)) {
             totals.add(&usage);
+        }
+        for (_, entry) in self.aside.as_ref().map(|a| a.unsaved_usage()).unwrap_or_default() {
+            totals.add(&entry["usage"]);
         }
         (live, totals)
     }
@@ -1372,6 +1377,7 @@ mod tests {
             planning: false,
             freehand: false,
             active_agent: None,
+            aside: None,
             subagents: None,
             status_line: None,
             custom: Vec::new(),

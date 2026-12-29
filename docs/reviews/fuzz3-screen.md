@@ -50,11 +50,25 @@ rows at every width 1–40.
 | Severity | Exact trigger | Location | Fixed | Test |
 |---|---|---|---|---|
 | low | A saved or live `workflow`/subagent result in a terminal narrower than 36 columns used a 36-column minimum card; at width 4 the top border was 37 columns. At width 36, the full card border was also one column too wide. Background-start rows could also exceed narrow widths. | `src/interactive/transcript.rs` (`render_subagent_card`; the fixed minimum interior width and narrow receipt) | yes | `workflow_cards_fit_narrow_terminals` |
+| low | A message containing U+202E/U+202C, `ESC[2J`, or U+009B CSI was rendered by Markdown; bidi format controls and CSI parameter debris reached terminal output. Reproduced with a saved user message in the real pty run. | `src/interactive.rs:46` (`printable`, used by Markdown rendering) | yes | `untrusted_text_drops_bidi_and_terminal_controls_before_markdown` |
+
+The Markdown regression failed before the fix with raw `U+202E`/`U+202C`, `[2J`,
+and `31mred` in its rendered value. It passed after `printable` reused the
+terminal content sanitizer. The pty run also observed U+202E from the saved
+message before the fix.
+
+The binary was run offline in a Python pty (no `tmux` binary was installed) with
+a temporary `0600` auth record and an invented saved session containing 5,000
+linked message entries (828,280 bytes). It displayed `entry 4999`; first output
+arrived in 0.152 seconds. The process stayed alive through resizes to widths
+220, 40, 1, 13, 36 and 80 and split paste, mouse and key bytes, then exited 0.
+The injected OSC title did not appear in output. The pty run did not time an
+ordinary redraw separately from initial session load.
 
 ### Round 2 not done yet
 
-- The real binary, live chat, transcript replay of 5,000 entries, saved/live
-  equivalence, footer, doc panel, completion with odd paths, image chips,
-  editor redo, resize/input interleavings, and ordinary-size redraw timing have
+- Live/saved equivalence, footer, doc panel, completion with odd paths, image
+  chips, editor redo, and a state-machine run of resize/input interleavings have
   not yet been run in Round 2.
-- `tmux` is not installed. A Python pty is available for the binary run.
+- No separate ordinary-size redraw timing has been taken; the 0.152-second
+  measurement includes loading and drawing the 5,000-entry session.

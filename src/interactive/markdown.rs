@@ -1600,6 +1600,19 @@ mod tests {
     }
 
     #[test]
+    fn untrusted_text_drops_bidi_and_terminal_controls_before_markdown() {
+        let markdown = Markdown::with_styles(false);
+        let rendered = markdown.render(
+            "safe \u{202e}reversed\u{202c} text \u{1b}[2J \u{009b}31mred",
+            80,
+            "assistant",
+            false,
+        );
+        assert!(!rendered.contains(['\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}']), "{rendered:?}");
+        assert!(!rendered.contains("[2J") && !rendered.contains("31mred"), "{rendered:?}");
+    }
+
+    #[test]
     fn a_dollar_before_code_or_a_url_with_one_leaves_the_line_formatted() {
         let theme = Markdown::with_styles(false);
         for source in ["Unlike $HOME, `$XDG_CONFIG_HOME` is **optional**.", "Costs $5 (see `$PRICE`) **now**", "Pay $5 (at http://x.io/a_$b) **now**"] {

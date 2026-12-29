@@ -44,9 +44,7 @@ use std::io::BufRead;
 use std::io::{self, Write};
 
 pub(crate) fn printable(text: &str) -> String {
-    text.chars()
-        .filter(|c| !c.is_control() || matches!(c, '\n' | '\t'))
-        .collect()
+    strip_ansi_and_controls(text, true)
 }
 
 /// The `/free` picker: its title, then the notes wrapped under it.

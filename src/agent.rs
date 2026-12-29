@@ -1124,7 +1124,7 @@ const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
 
 /// Said when those attempts run out. Some providers close the JSON of a call they cut off, so the
 /// arguments can parse and the call look whole; this says what actually happened.
-const TRUNCATED_CALL: &str =
+pub(crate) const TRUNCATED_CALL: &str =
     "The model did not finish writing a tool call three times in a row, so nothing was run. Its arguments were cut off at the output limit or were not valid JSON. Try a smaller task, or a lower thinking level if the replies are long.";
 
 impl Agent {

@@ -665,7 +665,7 @@ pub(crate) fn branch_summary(
         };
         for call in message["content"]
             .members()
-            .filter(|c| c["type"] == "toolCall")
+            .filter(|c| c["type"] == "toolCall" && calls_ran(&message))
         {
             if let Some(path) = call["arguments"]["path"].as_str() {
                 match call["name"].as_str() {
@@ -966,7 +966,7 @@ pub fn checkpoint(
     for (_, message) in &rows[..cut] {
         let calls = message["content"]
             .members()
-            .filter(|c| message["role"] == "assistant" && c["type"] == "toolCall")
+            .filter(|c| message["role"] == "assistant" && c["type"] == "toolCall" && calls_ran(message))
             .chain(
                 message["nestedCalls"]["calls"]
                     .members()
@@ -1101,6 +1101,17 @@ pub fn checkpoint(
     )
 }
 
+/// Whether a reply's tool calls actually ran.
+///
+/// A reply that stopped at the output limit keeps its tool-call blocks, and those calls are
+/// deliberately never executed (see `truncated_reply` in `src/agent.rs`); once the bound is
+/// spent the stop reason becomes an error carrying `TRUNCATED_CALL`. Either way the paths in
+/// those blocks describe nothing that happened, so listing them as read or modified tells the
+/// model a file changed when it did not (#127).
+fn calls_ran(message: &Value) -> bool {
+    message["stopReason"] != "length" && message["errorMessage"] != crate::agent::TRUNCATED_CALL
+}
+
 /// Match Pi's context-limit errors, excluding throttling messages with similar wording.
 pub fn overflow_error(error: &str, provider: &str) -> bool {
     static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
@@ -1181,6 +1192,25 @@ mod tests {
         failure.cancelled_by_extension = false;
         cancel.abort();
         assert!(failure.aborted(&cancel));
+    }
+
+    #[test]
+    fn calls_ran_is_false_only_for_replies_whose_tool_calls_were_never_executed() {
+        // A reply that stopped at the output limit keeps its tool-call blocks and the call is
+        // never run; once the bound is spent the stop reason becomes an error carrying
+        // TRUNCATED_CALL. Paths in either describe nothing that happened (#127).
+        assert!(calls_ran(&object! {role:"assistant",stopReason:"stop"}));
+        assert!(calls_ran(&object! {role:"assistant",stopReason:"aborted"}));
+        assert!(!calls_ran(
+            &object! {role:"assistant",stopReason:"length"}
+        ));
+        assert!(!calls_ran(
+            &object! {role:"assistant",stopReason:"error",errorMessage:crate::agent::TRUNCATED_CALL}
+        ));
+        // An unrelated error still ran its calls, so its paths are real.
+        assert!(calls_ran(
+            &object! {role:"assistant",stopReason:"error",errorMessage:"network unreachable"}
+        ));
     }
 
     #[test]

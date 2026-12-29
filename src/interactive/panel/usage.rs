@@ -68,7 +68,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         mark: (Tone::Dim, "·"),
         title: title.to_owned(),
         note: (Tone::Plain, note),
-        actions: vec![Action::open("open")],
+        actions: vec![Action::open("open")], meter: None
     };
     let (cached, new, output) = tokens(ctx);
     let mut items = vec![

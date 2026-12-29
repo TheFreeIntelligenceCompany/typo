@@ -56,6 +56,9 @@ pub(crate) struct Item {
     pub title: String,
     pub note: (Tone, String),
     pub actions: Vec<super::Action>,
+    /// The note is a value at the right, with a hairline of this much left (0 to 100)
+    /// before it when it is given.
+    pub meter: Option<f64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -134,8 +137,24 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
         .collect()
 }
 
-fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> String {
+fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: usize) -> String {
     let note = clean(&item.note.1);
+    if let Some(left) = item.meter {
+        let title = fit(&clean(&item.title), title_col);
+        let value = crate::session_picker::clipped_ellipsis(&note, notes);
+        let value = format!("{}{value}", " ".repeat(notes.saturating_sub(visible_width(&value))));
+        let room = width.saturating_sub(5 + title_col + 2 + notes);
+        // The hairline only where it can be read; the value always.
+        let meter = if room >= 4 { crate::balance::meter(left, room.min(24)) } else { String::new() };
+        let gap = " ".repeat(width.saturating_sub(5 + title_col + 1 + visible_width(&meter) + notes).max(1));
+        let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
+        return if selected {
+            crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {meter}{gap}{value}"), width))
+        } else {
+            let tone = item.note.0;
+            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), tone.paint(&meter), tone.paint(&value)), width)
+        };
+    }
     // Without a note the title may use the whole row.
     let title_w = if note.is_empty() { width.saturating_sub(5) } else { title_col };
     let title = fit(&clean(&item.title), title_w);
@@ -166,7 +185,7 @@ fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<us
             let size = if n > 1 { Tone::Dim.paint(&format!("  {n}")) } else { String::new() };
             rows.push((format!("{}{size}", Tone::Head.paint(group)), None));
         }
-        rows.push((item_row(item, i == list.selected, width, title_col), Some(i)));
+        rows.push((item_row(item, i == list.selected, width, title_col, notes), Some(i)));
     }
     if rows.len() <= height || height < 2 {
         rows.truncate(height);

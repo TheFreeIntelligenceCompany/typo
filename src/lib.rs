@@ -37,6 +37,7 @@ mod status_line;
 mod trigger;
 mod azure;
 pub mod background_shells;
+mod balance;
 mod bedrock;
 #[cfg(any(unix, windows))]
 mod bug_report;

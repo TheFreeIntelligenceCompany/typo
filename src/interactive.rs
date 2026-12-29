@@ -1427,6 +1427,16 @@ fn persist_model_default(agent: &mut Agent, model: &Value, extend_scope: bool) -
     Ok(())
 }
 
+/// What pays for the models of each provider that is signed in with an account and not a key:
+/// their list prices are not what such a model costs.
+fn paid_by_plan(models: &[Value], agent: &Agent) -> std::collections::HashMap<String, &'static str> {
+    let providers: std::collections::HashSet<&str> = models.iter().filter_map(|m| m["provider"].as_str()).collect();
+    providers.into_iter()
+        .filter(|provider| crate::footer::using_subscription(provider, &agent.prompt_resources.providers))
+        .map(|provider| (provider.to_owned(), if provider == "openai" { "your ChatGPT sign-in" } else { "your subscription" }))
+        .collect()
+}
+
 pub(super) fn build_model_picker_items(
     agent: &Agent,
     models: &[Value],
@@ -1452,6 +1462,7 @@ pub(super) fn build_model_picker_items(
                 .unwrap_or(other_level),
         ),
     };
+    let on_plan = paid_by_plan(models, agent);
     Ok(models
         .iter()
         .map(|m| {
@@ -1525,6 +1536,8 @@ pub(super) fn build_model_picker_items(
                     freepi_price(m)
                 } else if provider == crate::claude_code::PROVIDER {
                     crate::claude_code::paid_by().1.to_owned()
+                } else if let Some(words) = on_plan.get(provider) {
+                    (*words).to_owned()
                 } else {
                     crate::session_picker::price_label(id, &m["cost"])
                 },
@@ -1669,6 +1682,7 @@ fn select_model(
             Some(c) if m["id"] == c.model.as_str() && m["provider"] == c.provider.as_str() => c.thinking,
             _ => crate::thinking::clamp(m, saved_levels[format!("{}/{}", key(m).0, key(m).1).as_str()].as_str().unwrap_or(other_level)),
         };
+        let on_plan = paid_by_plan(&models, agent);
         let picker_items: Vec<crate::session_picker::ModelPickerItem> = models
             .iter()
             .map(|m| {
@@ -1732,6 +1746,8 @@ fn select_model(
                         freepi_price(m)
                     } else if provider == crate::claude_code::PROVIDER {
                         crate::claude_code::paid_by().1.to_owned()
+                    } else if let Some(words) = on_plan.get(provider) {
+                        (*words).to_owned()
                     } else { crate::session_picker::price_label(id, &m["cost"]) },
                     scoped: scope.contains(&key(m)),
                     thinking: level_of(m),

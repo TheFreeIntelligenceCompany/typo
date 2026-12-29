@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Typo answers its agents' routine questions.** In Ask me first and Ask when risky, a routine in-folder call from one of the session's agents is answered once by the session's own model; risky, unclear or rule-driven calls still go to you, with a line saying why. Answers are listed under "Typo answered" in the agent's details. `permission_request` gains `modeOnly`; a coordinator's `deny` carries a `reason`.
+- **Typo answers its agents' routine questions.** In Ask me first and Ask when risky, a routine in-folder call from one of the session's agents is answered once by the session's own model; risky, unclear or rule-driven calls still go to you, with a line saying why. Answers are listed under "Typo answered" in the agent's details. Shell commands are judged by per-program lists of allowed options, never by lists of bad ones. `permission_request` gains `modeOnly`; a coordinator's `deny` carries a `reason`; agent details gain `typoAnswered`.
 
 ## 0.1.55
 

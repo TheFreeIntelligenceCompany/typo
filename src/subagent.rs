@@ -1784,6 +1784,7 @@ impl SubagentManager {
     }
 
     /// The `provider/model` that answers agents' questions now, if any.
+    #[cfg(test)]
     pub(crate) fn coordinator_model(&self) -> Option<String> {
         self.coordinator.lock().unwrap().as_ref().map(|(model, _)| model.clone())
     }

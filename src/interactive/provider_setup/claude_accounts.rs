@@ -231,11 +231,14 @@ fn title_now(answers: &[Option<Option<accounts::Status>>]) -> String {
     if answers.iter().any(Option::is_none) { format!("{ADD_TITLE}\nAsking Claude Code which account each folder holds…") } else { ADD_TITLE.to_owned() }
 }
 
+/// The saved accounts' answers known so far, by id.
+type Known = Vec<(String, accounts::Status)>;
+
 /// The list of folders, shown at once by their short paths, in the same menu as every other:
 /// typing filters it. An email takes a path's place as Claude Code says it, and the selection
 /// stays on its entry. Esc works throughout. After Enter on a folder, only what the check for an
 /// account that is already here needs is waited for, and Esc still goes back.
-fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked, Vec<(String, accounts::Status)>)>, Error> {
+fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked, Known)>, Error> {
     let total = found.len();
     // Saved accounts whose answer is not known yet are asked after the folders shown.
     let mut known_saved: Vec<(String, accounts::Status)> = Vec::new();

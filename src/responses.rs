@@ -1584,16 +1584,16 @@ mod tests {
     fn a_codex_usage_limit_is_known_by_its_code_on_a_stream() {
         // The shapes Codex sends on SSE: `response.failed` and `error`, each with its own words.
         let model = object! {api:"openai-codex-responses",id:"gpt-5",provider:"openai-codex"};
-        let mut events = Events::new(false);
+        let events = Events::new(false);
         let failed = object! {"type":"response.failed",response:{error:{code:"usage_limit_reached",message:"The usage limit has been reached",plan_type:"plus"}}};
-        let error = Response::default().event(&failed, &model, &mut events).unwrap_err().to_string();
+        let error = Response::default().event(&failed, &model, &events).unwrap_err().to_string();
         assert!(crate::account_records::codex_limit(&error), "{error}");
         let event = object! {"type":"error",error:{"type":"usage_limit_reached",message:"Limit reached",plan_type:"pro",resets_at:0}};
-        let error = Response::default().event(&event, &model, &mut events).unwrap_err().to_string();
+        let error = Response::default().event(&event, &model, &events).unwrap_err().to_string();
         assert!(crate::account_records::codex_limit(&error), "{error}");
         // Another failure keeps its own words and is no limit.
         let other = object! {"type":"response.failed",response:{error:{code:"server_error",message:"provider failure"}}};
-        let error = Response::default().event(&other, &model, &mut events).unwrap_err().to_string();
+        let error = Response::default().event(&other, &model, &events).unwrap_err().to_string();
         assert_eq!(error, "provider failure");
         // The same body over HTTP, and a WebSocket's `error` message, read alike.
         let http = crate::codex_responses::limit_message(&failed["response"]["error"], Some(400)).unwrap();

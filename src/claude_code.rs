@@ -342,10 +342,10 @@ impl Known {
 /// Only one kept in this very folder is continued: an account id alone is not enough, as the
 /// first account's folder comes from the environment and can differ between runs.
 pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String, Known>, account: &str, folder: &str) {
-    if known.as_ref().is_some_and(|known| known.account != account) {
-        if let Some(previous) = known.take() {
-            earlier.insert(previous.account.clone(), previous);
-        }
+    if known.as_ref().is_some_and(|known| known.account != account)
+        && let Some(previous) = known.take()
+    {
+        earlier.insert(previous.account.clone(), previous);
     }
     if known.is_none() {
         *known = earlier.remove(account);
@@ -1369,6 +1369,7 @@ struct Claude {
 }
 
 impl Claude {
+    #[allow(clippy::too_many_arguments)] // What a `claude` process is started with, each its own.
     fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>, account: Option<&crate::accounts::Account>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
         let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;

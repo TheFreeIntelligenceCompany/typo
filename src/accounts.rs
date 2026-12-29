@@ -317,7 +317,9 @@ pub(crate) fn claude(agent_dir: &Path) -> Accounts {
 pub(crate) fn footer_account(provider: &str) -> (String, Option<String>) {
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static NOW: Mutex<BTreeMap<String, (Instant, String, Option<String>)>> = Mutex::new(BTreeMap::new());
+    /// By provider: when it was read, the id in use and its name.
+    type Read = BTreeMap<String, (Instant, String, Option<String>)>;
+    static NOW: Mutex<Read> = Mutex::new(BTreeMap::new());
     let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, id, name)) = now.get(provider).filter(|(at, ..)| at.elapsed() < Duration::from_secs(1)) {
         return (id.clone(), name.clone());
@@ -588,7 +590,7 @@ impl Status {
         Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text("email"), plan: text("subscriptionType"), org: text("orgId") }
     }
 
-    /// The email as it is shown: without control characters, at most 32 characters.
+    /// The email as it is shown: without control characters, at most 64 characters.
     pub(crate) fn email_shown(&self) -> Option<String> {
         self.email.as_deref().map(clean_name).filter(|email| !email.is_empty())
     }

@@ -736,7 +736,7 @@ mod tests {
         assert_eq!(doc[P]["refresh"], "refresh-b");
         logout(&mut doc, P, Some(&b)).unwrap();
         assert!(!doc.has_key(P));
-        assert_eq!(accounts(&doc, P).list.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), [a.clone()], "A stays reachable");
+        assert_eq!(accounts(&doc, P).list.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), vec![a.clone()], "A stays reachable");
         // Signing in as A again finds A, also with nothing in use.
         assert_eq!(add(&mut doc, P, &sign_in("w", "a", "a-new"), true).unwrap(), Added::Updated(a.clone()));
         assert_eq!((in_use(&doc, P), doc[P]["refresh"].as_str()), (Some(a), Some("refresh-a-new")));

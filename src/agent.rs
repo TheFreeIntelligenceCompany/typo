@@ -11965,7 +11965,7 @@ impl Agent {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
-                let mut shown = assistant["errorMessage"]
+                let shown = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();

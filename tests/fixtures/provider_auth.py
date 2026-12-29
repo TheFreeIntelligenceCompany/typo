@@ -73,7 +73,8 @@ printf 'data: %s\n\n' '{"choices":[{"delta":{"content":"fixture completed"},"fin
         expect(b"API key \xc2\xb7 OpenRouter")
         send("rotated-fixture-key")
         expect(b"Replaced the API key for OpenRouter.")
-        assert stat.S_IMODE(auth.stat().st_mode) == 0o660
+        # A write makes it owner-only again, whatever mode it had: a decided difference from Pi.
+        assert stat.S_IMODE(auth.stat().st_mode) == 0o600
         expect(b"\x1b[7m \x1b[0m")
         send("second call")
         expect(b"fixture completed")

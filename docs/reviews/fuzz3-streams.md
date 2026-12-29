@@ -58,7 +58,7 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 
 ### Dropped and not run
 
-- In a direct Google parser probe, numeric, string, and array `functionCall.args` were preserved as serialized arguments. The first attempt's oracle incorrectly expected null to remain `null` instead of `{}` and was not rerun after correcting that expectation; no finding is claimed.
+- A direct Google parser probe with `functionCall.args` as number, string, array, and null passed: non-null values stayed serialized and null became `{}`. No finding is claimed.
 - The earlier round's SSE chunking/retry-status findings were not repeated.
 - No WebSocket transport decoder was fuzzed: exercising the wire transport requires a live Codex account or a local server, and neither was available/allowed. No real provider request was possible without credentials.
 - `turn_input.rs`, WebSocket races, very large Bedrock payload allocation, malformed UTF-8 in provider response bodies, the 40,000-line HTML case, and the full library suite were not run in Round 2.

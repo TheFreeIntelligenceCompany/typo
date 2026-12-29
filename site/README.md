@@ -11,13 +11,14 @@ python3 -m http.server -d site/dist 8000
 | Path | Contents |
 |---|---|
 | `pages/` | Page layout, plus the overview, scale and vision pages |
+| `pages/llms.txt` | Install steps for a coding agent, published at the site's root; the home page's "Paste this into your coding agent" box points to it |
 | `docs/` | Documentation pages (a small Markdown subset) |
 | `data/` | Measured comparison numbers; charts are generated from them |
 | `shots/` | A terminal screenshot as HTML, captured from the real binary |
 | `tools/capture.py` | Regenerates `shots/` (needs `pyte` and a model API key) |
 | `tools/benchmark.py` | Regenerates `data/benchmark.json` from release binaries (macOS) |
 
-Update the pages when commands, defaults or requirements change.
+Update the pages and `llms.txt` when commands, defaults or requirements change.
 
 ## Writing pages
 

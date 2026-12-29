@@ -1,0 +1,48 @@
+# Typo
+
+> Typo is a coding agent for the terminal. It is one native program.
+> The package is named free-typo-code. The command is typo.
+
+## Install
+
+Use the first one that fits this computer.
+
+- Homebrew: brew install TheFreeIntelligenceCompany/tap/free-typo-code
+- npm, with Node.js 18 or newer (on Windows, 64-bit x64 Node.js): npm i -g free-typo-code
+- macOS or Linux, without either:
+  curl -fsSL https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.sh | sh
+- Windows, in PowerShell:
+  irm https://raw.githubusercontent.com/TheFreeIntelligenceCompany/typo/main/install.ps1 | iex
+
+There is no prebuilt program for Intel Macs. There, clone
+https://github.com/TheFreeIntelligenceCompany/typo into a new folder and build it in that folder,
+not in the person's project:
+https://github.com/TheFreeIntelligenceCompany/typo/blob/main/docs/GETTING_STARTED.md#build-from-source
+
+## Check
+
+Run: typo --version
+
+If the command is not found after the curl or PowerShell install, its folder is not on this
+shell's PATH yet. Run it by its full path instead:
+
+- macOS or Linux: ~/.local/bin/typo --version
+  Then add ~/.local/bin to PATH in the person's shell profile, if it is not there.
+- Windows: %LOCALAPPDATA%\typo\bin\typo.cmd --version
+  The installer already updated PATH. A new terminal picks it up.
+
+If npm finished but typo does not run, read its message. The download may have failed: run
+typo --version again, or use one of the other installs.
+
+## Hand over
+
+Typo is interactive, so do not start it yourself. Tell the person to open a new terminal
+in their project folder and run: typo
+Typo then asks which account to use. Leave that choice to them.
+
+## Docs
+
+- [Get started](https://thefreeintelligencecompany.github.io/typo/docs/index.html)
+- [Using Typo](https://thefreeintelligencecompany.github.io/typo/docs/using.html)
+- [Models](https://thefreeintelligencecompany.github.io/typo/docs/models.html)
+- [Scripts and editors](https://thefreeintelligencecompany.github.io/typo/docs/automation.html)

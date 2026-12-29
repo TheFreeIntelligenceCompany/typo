@@ -2,6 +2,10 @@
 
 Typo reads your code, edits files and runs commands, using the model you choose. It is one native binary written in Rust.
 
+{{askagent}}
+
+Or install it yourself with Homebrew:
+
 ```sh
 brew install TheFreeIntelligenceCompany/tap/free-typo-code
 ```

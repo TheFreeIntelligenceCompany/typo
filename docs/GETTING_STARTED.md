@@ -101,7 +101,7 @@ typo --model claude-code/opus
 
 Claude works in Typo like any other model: Typo's prompt, tools, permissions, skills, agents and `/undo` stay the same, and the footer reads `Claude subscription` instead of an amount, with how much of your 5-hour and weekly limits is left (`Claude API key` or `Claude cloud account` when Claude Code is signed in that way). Typo starts `claude` only when it is installed and you have chosen a Claude Code model: to send your message, or, while `/provider` is open, to read how much of your limits is left; it never picks Claude Code by itself. See [Claude Code as a model](CONFIGURATION.md#claude-code-as-a-model).
 
-To add a second Claude account, such as a work one, open Claude on `/provider` and choose **Add another account**. Pick a Claude Code folder you already have (`~/.claude-work`), or **Sign in to a new one**: Typo opens `claude auth login` for it. Each account then has its own row, and **Use this account** switches from your next message. ChatGPT (Codex) accounts work the same way. See [Several accounts](CONFIGURATION.md#several-accounts).
+To add a second Claude account, such as a work one, open Claude on `/provider` and choose **Add another account**. Pick a Claude Code folder you already have (`~/.claude-work`), or **Sign in to a new one**: Typo opens `claude auth login` for it. Each account then has its own row, and **Use this account** switches from your next message. Codex accounts (`/login openai-codex`) work the same way; **Sign in to ChatGPT** holds one account. See [Several accounts](CONFIGURATION.md#several-accounts).
 
 ## 3. Configure a Model Provider via CLI / Environment
 

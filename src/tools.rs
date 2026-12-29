@@ -350,27 +350,10 @@ pub(crate) fn execute_prepared(
             // The user allowed replacing what they were shown, not what is there by now.
             // ponytail: matched by path and content; an extension that rewrites the content
             // after the question is not checked. Pass the call id here if that matters.
-            let still_contains_requested_content = || {
-                if !fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()) {
-                    return false;
-                }
-                let mut options = fs::OpenOptions::new();
-                options.read(true);
-                let Ok(Some(file)) = crate::file_mutation::open_readable(&mut options, &path) else {
-                    return false;
-                };
-                if !file.metadata().is_ok_and(|metadata| metadata.is_file()) {
-                    return false;
-                }
-                let mut bytes = Vec::new();
-                let limit = u64::try_from(content.len()).unwrap_or(u64::MAX).saturating_add(1);
-                let mut limited = std::io::Read::take(file, limit);
-                std::io::Read::read_to_end(&mut limited, &mut bytes)
-                    .is_ok_and(|_| bytes == content.as_bytes())
-            };
             if let Some(before) = take_allowed(&path, content)
                 && before != stamp(&path)
-                && !still_contains_requested_content()
+                // Ordinary files only: reading what is now a FIFO would never end.
+                && !crate::resources::read_regular(&path).is_ok_and(|now| now == content.as_bytes())
             {
                 return Err(format!("Did not write {name}: it changed after the user was asked about this write. Read it again, then write from what it contains now.").into());
             }
@@ -542,7 +525,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_approved_write_does_not_block_when_the_file_becomes_a_fifo() {
-        use std::io::Write as _;
         use std::sync::mpsc;
         use std::time::Duration;
 
@@ -580,24 +562,7 @@ mod tests {
             .map_err(|error| error.to_string());
             let _ = sent.send(result);
         });
-        std::thread::sleep(Duration::from_millis(100));
-        let first = received.try_recv();
-        let blocked = matches!(first, Err(mpsc::TryRecvError::Empty));
-        let result = match first {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => {
-                let fifo = target.clone();
-                let release = std::thread::spawn(move || {
-                    let mut writer = fs::OpenOptions::new().write(true).open(fifo).unwrap();
-                    writer.write_all(b"changed while waiting").unwrap();
-                });
-                let result = received.recv_timeout(Duration::from_secs(3)).unwrap();
-                release.join().unwrap();
-                result
-            }
-            Err(mpsc::TryRecvError::Disconnected) => panic!("write worker disconnected"),
-        };
-        assert!(!blocked, "write blocked checking a file replaced by a FIFO");
+        let result = received.recv_timeout(Duration::from_secs(10)).expect("write blocked checking a file replaced by a FIFO");
         assert!(result.is_err(), "changed FIFO was written: {result:?}");
         fs::remove_dir_all(dir).unwrap();
     }

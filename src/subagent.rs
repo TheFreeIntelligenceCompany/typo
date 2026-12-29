@@ -1859,7 +1859,13 @@ impl SubagentManager {
             return (PromptChoice::Deny, None);
         }
         // Read when the question arrives: the session's model as it is now.
-        let coordinator = self.coordinator.lock().unwrap().as_ref().map(|(_, c)| c.clone());
+        // The child's own accounts, saved when it started. When the one the coordinator's provider
+        // would use is no longer saved, the question goes to the user.
+        let dir = crate::resources::agent_dir().ok();
+        let pins = dir.as_deref().map(|dir| crate::accounts::Pins::parse(&spec.accounts, dir)).unwrap_or_default();
+        let coordinator = self.coordinator.lock().unwrap().as_ref()
+            .filter(|(key, _)| dir.as_deref().is_some_and(|dir| crate::accounts::pin_saved(dir, &pins, key.split('/').next().unwrap_or(""))))
+            .map(|(_, c)| c.clone());
         // Checked when the question arrives: while a `/plan` waits, nothing that changes
         // the project is answered by the model.
         let planning = self.parent_planning.load(Ordering::Relaxed);
@@ -1898,7 +1904,7 @@ impl SubagentManager {
                     if replaces == Ok(true) {
                         prompt.push_str("\n\nThis write replaces a file that exists; the agent read or wrote it earlier.");
                     }
-                    let (verdict, usage) = answer::ask_coordinator(coordinator, &prompt, stopped);
+                    let (verdict, usage) = answer::ask_coordinator(coordinator, &pins, &prompt, stopped);
                     // The side call's cost counts in the session like the agent's own.
                     self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
                     let entry = |outcome, reason: &str| answer::Answered {

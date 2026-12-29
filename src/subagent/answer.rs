@@ -142,7 +142,9 @@ pub(crate) struct Reply {
 }
 
 /// The parent session's side call: (system, prompt, stopped) → reply.
-pub(crate) type Coordinator = std::sync::Arc<dyn Fn(&str, &str, &dyn Fn() -> bool) -> Reply + Send + Sync>;
+/// Asked with the asking agent's own accounts (`accounts::Pins`), the system text, the prompt
+/// and whether to stop.
+pub(crate) type Coordinator = std::sync::Arc<dyn Fn(&crate::accounts::Pins, &str, &str, &dyn Fn() -> bool) -> Reply + Send + Sync>;
 
 /// Whether the session may answer its agents at all: in "Ask me first" or "Ask when
 /// risky", with a person at a terminal, as a top-level session (a child sends its own
@@ -264,8 +266,10 @@ pub(crate) fn reply_parts(
 /// switched away from. The request runs on its own thread so a stop or the time limit
 /// ends the wait at once; the usage it had counted by then is still returned.
 pub(crate) fn live(conn: crate::connection::Connection) -> Coordinator {
-    std::sync::Arc::new(move |system: &str, prompt: &str, stopped: &dyn Fn() -> bool| {
-        let conn = conn.clone();
+    std::sync::Arc::new(move |accounts: &crate::accounts::Pins, system: &str, prompt: &str, stopped: &dyn Fn() -> bool| {
+        // A child's question is answered on the child's accounts, never on the session's newer ones.
+        let mut conn = conn.clone();
+        conn.accounts = accounts.clone();
         let messages = json::array![
             json::object! { role: "system", content: system },
             json::object! { role: "user", content: prompt }
@@ -440,11 +444,11 @@ pub(crate) fn parse(reply: &str) -> Result<Verdict, ()> {
 
 /// Ask the coordinator, failing closed: an error, a timeout or a bad answer is `AskUser`.
 /// The usage it cost is returned whatever the answer, so the session counts it.
-pub(crate) fn ask_coordinator(coordinator: &Coordinator, prompt: &str, stopped: &dyn Fn() -> bool) -> (Verdict, Value) {
+pub(crate) fn ask_coordinator(coordinator: &Coordinator, accounts: &crate::accounts::Pins, prompt: &str, stopped: &dyn Fn() -> bool) -> (Verdict, Value) {
     let started = std::time::Instant::now();
     let late = || started.elapsed() > ANSWER_TIMEOUT;
     let stop = || stopped() || late();
-    let reply = coordinator(SYSTEM, prompt, &stop);
+    let reply = coordinator(accounts, SYSTEM, prompt, &stop);
     (verdict(reply.text, late(), stopped()), reply.usage)
 }
 

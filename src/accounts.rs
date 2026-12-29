@@ -485,6 +485,11 @@ impl Pins {
     }
 }
 
+/// Whether the account `pins` names for `provider` is still saved; true without a pin.
+pub(crate) fn pin_saved(agent_dir: &Path, pins: &Pins, provider: &str) -> bool {
+    pins.get(provider).is_none_or(|id| of_provider(agent_dir, provider).list.iter().any(|a| a.id == id))
+}
+
 /// The sentence for a request whose account was removed while it ran: it stops, it never
 /// changes to another account by itself.
 pub(crate) fn gone(provider_label: &str, id: &str, name: &str) -> String {
@@ -603,6 +608,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_childs_pin_counts_only_while_its_account_is_saved() {
+        let dir = std::env::temp_dir().join(format!("typo-pin-saved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let codex = "openai-codex";
+        // A made-up sign-in, not due for a refresh.
+        let far = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64) + 3_600_000;
+        std::fs::write(dir.join("auth.json"), format!(r#"{{"{codex}":{{"type":"oauth","access":"made-up-access","refresh":"made-up-refresh","expires":{far}}}}}"#)).unwrap();
+        let pins = Pins::now(&dir);
+        assert!(pins.get(codex).is_some());
+        assert!(pin_saved(&dir, &pins, codex));
+        assert!(pin_saved(&dir, &Pins::default(), codex), "no pin: nothing to miss");
+        std::fs::write(dir.join("auth.json"), "{}").unwrap();
+        assert!(!pin_saved(&dir, &pins, codex), "the child's account is gone: the user is asked");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

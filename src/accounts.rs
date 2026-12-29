@@ -330,8 +330,14 @@ pub(crate) fn several(provider: &str) -> bool {
     provider == crate::claude_code::PROVIDER || provider == crate::plan_usage::CODEX
 }
 
+/// The most columns an account's name takes in the footer.
+const FOOTER_NAME: usize = 24;
+
 /// The footer's words: the account's name, only with several, before its limits.
 pub(crate) fn footer_words(name: Option<&str>, limits: Option<String>) -> Option<String> {
+    // A long name, such as an email, is shortened so that the limits after it still show.
+    let name = name.map(|name| crate::interactive::panel::view::shortened(name, FOOTER_NAME));
+    let name = name.as_deref();
     match (name, limits) {
         (Some(name), Some(limits)) => Some(format!("{name} · {limits}")),
         (Some(name), None) => Some(name.to_owned()),
@@ -746,6 +752,13 @@ mod tests {
         assert_eq!(at_limit_error(shown, "Your other Claude accounts are used up too.", false), "You've hit your limit · resets 3pm Your other Claude accounts are used up too.");
         // Still one line of plain text: a JSON string stays valid.
         assert!(!at_limit_error(shown, "x", true).contains('\n'));
+    }
+
+    #[test]
+    fn a_long_name_in_the_footer_leaves_room_for_the_limits() {
+        let words = footer_words(Some("someone.with.a.long.name@example-company.com"), Some("5h 88% left".into())).unwrap();
+        assert_eq!(words, "someone.wit….long.name@… · 5h 88% left");
+        assert_eq!(footer_words(Some("work"), Some("5h 88% left".into())).unwrap(), "work · 5h 88% left");
     }
 
     #[test]

@@ -71,6 +71,24 @@ pub(crate) fn all() -> Vec<(String, Plan)> {
     plans().iter().filter(|(_, plan)| !plan.windows.is_empty()).map(|(name, plan)| (name.clone(), plan.clone())).collect()
 }
 
+/// Signed out, or another ChatGPT account in that place: what was known of it is forgotten.
+/// `signed_in`: each saved sign-in's figures key and the workspace and user it is for. `ASKED`
+/// is taken once, and let go before the figures are cleared.
+fn drop_stale(signed_in: &[(String, String)]) {
+    let stale: Vec<String> = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        let stale: Vec<String> = asked.iter().filter(|(k, (_, account))| !signed_in.iter().any(|(key, now)| key == *k && now == account))
+            .map(|(k, _)| k.clone()).collect();
+        for k in &stale {
+            asked.remove(k);
+        }
+        stale
+    };
+    for k in stale {
+        forget(&k);
+    }
+}
+
 /// The sign-in of the account with figures key `key` changed: what is known of it belongs to
 /// another sign-in. Its figures go, its read timer too, and a read still running for it is
 /// dropped when it answers (it no longer matches [`ASKED`]).
@@ -174,14 +192,8 @@ pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, of
         let who = crate::codex_responses::identity(&token).map(|(w, u)| format!("{w}/{u}"))?;
         Some((key(CODEX, &account.id), who, token, record["expires"].as_u64().unwrap_or(0)))
     })).collect();
+    drop_stale(&signed_in.iter().map(|(key, who, ..)| (key.clone(), who.clone())).collect::<Vec<_>>());
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    // Signed out, or another ChatGPT account in that place: what was known is forgotten.
-    let stale: Vec<String> = asked.iter().filter(|(k, (_, account))| !signed_in.iter().any(|(key, now, ..)| key == *k && now == account))
-        .map(|(k, _)| k.clone()).collect();
-    for k in stale {
-        asked.remove(&k);
-        forget(&k);
-    }
     if crate::resources::offline(offline) || reading_codex() {
         return;
     }
@@ -283,6 +295,21 @@ pub(crate) fn footer(key: &str, resets: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stale_sign_in_is_forgotten_without_waiting_on_itself() {
+        let key = "openai-codex#cstale0000000";
+        ASKED.lock().unwrap().insert(key.to_owned(), (Instant::now(), "w/old".into()));
+        plans().insert(key.to_owned(), Plan::default());
+        // Within a time limit: taking the same lock twice would never return.
+        let done = std::thread::spawn(|| drop_stale(&[("openai-codex#cstale0000000".to_owned(), "w/new".to_owned())]));
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while !done.is_finished() {
+            assert!(Instant::now() < until, "drop_stale did not return");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!ASKED.lock().unwrap().contains_key(key) && !plans().contains_key(key));
+    }
 
     #[test]
     fn figures_belong_to_one_account_and_a_passed_reset_counts_as_empty() {

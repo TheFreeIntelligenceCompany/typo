@@ -60,8 +60,9 @@ I focused on UDS bus framing and reconnect churn, plus real-binary transport dri
 | UDS size/partial input | An authenticated client sent a 288 KiB unterminated frame; the server returned `payload too large` and closed. A half-written auth frame remained open beyond 1 second before the fix; afterward it received `authentication timed out` at 2 seconds. |
 | `--mode rpc`, `mcp serve`, ACP | Seed `0x20261229`, 1,500 random unknown RPC commands, 1,500 `ping`/unknown MCP methods, and 1,500 unknown ACP methods. Each process exited 0 with 1,500 unique replies whose IDs matched the input set. |
 | Real local MCP HTTP peers | Three local Python HTTP endpoints returned a 302 redirect, valid JSON under `text/plain`, or a half-closed JSON response. `typo mcp list --json` exited 1 promptly in all cases with status 302, unexpected content type, and unexpected end of JSON respectively. |
+| Local stdio MCP lifecycle | `stdio_call_after_peer_exit_reconnects_with_a_fresh_handshake` and `stdio_batch_after_peer_exit_reconnects_for_the_next_batch` passed using the real child process fixture: calls survived a peer exiting after a reply and reconnected with a new handshake. |
 | RPC client disconnect | Started real `bash` command `yes | head -c 50000000`, read one 12,345-byte update and closed RPC stdout. Typo exited 1 promptly with `Broken pipe`; no lingering command process was observed. |
-| Release soak | `cargo build --locked --release --bin typo`, then 200,000 unknown RPC commands. Exit 0; 43 `/proc` samples, peak RSS 22,424 KiB, maximum 5 file descriptors. |
+| Release soak | `cargo build --locked --release --bin typo`, then 200,000 unknown RPC commands on the rebuilt binary. Exit 0; 47 `/proc` samples, peak RSS 22,336 KiB, maximum 5 file descriptors. |
 | Other real binary modes | `--mode json` with empty stdin emitted the session event and exited 0. `typo mcp bus-bridge` was not run with a live Typo bus. |
 
 ### Findings
@@ -74,7 +75,7 @@ I focused on UDS bus framing and reconnect churn, plus real-binary transport dri
 
 - Wrong MACs, replayed envelopes, oversized frames, and 1,000 connection churn cases produced the expected errors or continued service; no issue found.
 - Redirects, non-JSON content types, and half-closed HTTP responses failed promptly; no issue found.
-- Tool calls against a misbehaving stdio MCP server were not exercised: invoking those tools through an agent turn needs a provider, and no provider/key was available. MCP HTTP was checked through `mcp list`, not an agent tool call.
+- Never-answer, wrong-ID, giant-result, exit-mid-call, notification-flood, and list-changed-during-call stdio MCP cases were not exercised. Invoking those calls through an agent turn needs a provider, and no provider/key was available. MCP HTTP was checked through `mcp list`, not an agent tool call.
 - The real `typo mcp bus-bridge` process was not attached to a live coordinator bus end-to-end. The actual UDS server/transport path was exercised in-process over Unix sockets.
 - ACP and MCP received unknown methods with valid numeric IDs; random wrong ID types and deep/huge lines were not repeated because Round 1 already covered malformed protocol IDs and framing. No sustained concurrent HTTP stream soak was run.
 - `cargo test --locked --lib`: 2,347 passed, 15 ignored.

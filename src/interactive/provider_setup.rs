@@ -1369,9 +1369,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
                 let title = "Connect";
                 let _esc = crate::modal::esc_says("back");
                 // Text that matched no provider goes to adding an address.
-                let start = (!typed.is_empty()).then_some(options.len() - 1);
-                let query = &mut typed;
-                match crate::session_picker::select_provider_or_new(title, &options, query, start, true)? {
+                match crate::session_picker::select_provider_or_new(title, &options, &mut typed, None, true)? {
                     None => continue,
                     Some(choice) => Some(saved.len() + choice),
                 }

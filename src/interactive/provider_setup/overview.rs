@@ -89,15 +89,17 @@ fn detail(p: &SavedProvider, now: u64, offset: i64, width: usize) -> Vec<Line> {
     lines
 }
 
-fn connect_lines() -> Vec<Line> {
-    vec![
+fn connect_lines(nothing: bool) -> Vec<Line> {
+    let mut lines = if nothing { vec![plain("Nothing is connected yet. Pick one of these to start."), plain("")] } else { Vec::new() };
+    lines.extend([
         plain("Connect a provider"),
         plain("Add a model by its ID"),
         plain("External coding agents"),
         plain("Add a provider by address"),
         plain(""),
         dim("Enter or C shows these. Typing an address or key in the search adds it."),
-    ]
+    ]);
+    lines
 }
 
 /// The quiet sentence beside the title, from the figures that are known.
@@ -163,7 +165,7 @@ fn drive(term: &mut Terminal, saved: &[SavedProvider], typed: &mut String, at: &
         let right = if inner + 2 >= 100 { inner - (inner * 45 / 100).min(70) - 3 } else { inner };
         let detail = match (picked, chosen.as_deref()) {
             (Some(p), _) => detail(p, now, offset, right),
-            (None, Some(CONNECT)) => connect_lines(),
+            (None, Some(CONNECT)) => connect_lines(saved.is_empty()),
             _ => Vec::new(),
         };
         let empty = if typed.is_empty() {
@@ -220,7 +222,11 @@ fn drive(term: &mut Terminal, saved: &[SavedProvider], typed: &mut String, at: &
         if filtering {
             match key {
                 Key::Enter if items.is_empty() => return Ok(Some(Pick::Connect)),
-                Key::Enter => filtering = false,
+                // As in every list: Enter opens the row the search found.
+                Key::Enter => {
+                    *at = chosen.as_deref().and_then(|id| id.parse().ok());
+                    return Ok(Some(open(chosen.as_deref())));
+                }
                 Key::Up => index = if index == 0 { last } else { index - 1 },
                 Key::Down => index = if index >= last { 0 } else { index + 1 },
                 Key::Cancel | Key::Interrupt | Key::Eof => {
@@ -262,6 +268,11 @@ fn drive(term: &mut Terminal, saved: &[SavedProvider], typed: &mut String, at: &
                 let pick = open(chosen.as_deref());
                 *at = chosen.as_deref().and_then(|id| id.parse().ok());
                 return Ok(Some(pick));
+            }
+            // Any other letter starts a search, as the old list did.
+            Key::Text(c) if !c.is_control() && c != ' ' => {
+                typed.push(c);
+                filtering = true;
             }
             Key::Paste => {
                 // Pasted text goes into the search, where an address or key can be added.

@@ -3600,13 +3600,25 @@ impl Agent {
         }
         let saved = self.session.as_ref().is_some_and(|session| session.is_saved());
         let mut host = crate::claude_code::Host::new(self.settings.shell.cwd.clone(), saved, edited);
-        // Only the newest entry says how far Claude is. A copied session starts its own.
-        host.known = self.session.as_ref().and_then(|session| {
-            let at = session.transcript.iter().rposition(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY)?;
-            let entry = &session.transcript[at];
-            (entry["data"]["typoSession"] == session.header["id"] && edits(&session.transcript[at..]) == 0)
-                .then(|| crate::claude_code::Known::from_json(&entry["data"]))?
-        });
+        // The newest entry of each account says how far its Claude is. A copied session starts its own.
+        let mut newest: Option<crate::claude_code::Known> = None;
+        if let Some(session) = self.session.as_ref() {
+            for (at, entry) in session.transcript.iter().enumerate().filter(|(_, entry)| entry["customType"] == crate::claude_code::SESSION_ENTRY) {
+                let Some(known) = (entry["data"]["typoSession"] == session.header["id"] && edits(&session.transcript[at..]) == 0)
+                    .then(|| crate::claude_code::Known::from_json(&entry["data"])).flatten() else { continue };
+                if let Some(previous) = newest.replace(known) {
+                    host.earlier.insert(previous.account.clone(), previous);
+                }
+            }
+        }
+        if let Some(known) = &newest {
+            host.earlier.remove(&known.account);
+        }
+        // A subagent keeps the account it began with, also when it is continued later.
+        let in_use = crate::resources::agent_dir().map(|dir| crate::accounts::claude_in_use(&dir).id).unwrap_or_else(|_| crate::accounts::FIRST.into());
+        let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
+        host.pinned = crate::claude_code::pinned_account(subagent, newest.as_ref().map(|known| known.account.as_str()), &in_use);
+        host.known = newest;
         let host = std::sync::Arc::new(std::sync::Mutex::new(host));
         self.claude = Some(host.clone());
         host

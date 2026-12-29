@@ -292,6 +292,8 @@ fn digest_all(messages: &[Value]) -> u64 {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Known {
     session: String,
+    /// The account whose folder holds the conversation; `accounts::FIRST` in older entries.
+    pub(crate) account: String,
     /// The messages Claude was sent.
     count: usize,
     sent: u64,
@@ -316,6 +318,7 @@ impl Known {
         object! {
             sessionId: self.session.as_str(), messages: self.count, sent: format!("{:016x}", self.sent),
             reply: self.reply.map(|reply| format!("{reply:016x}")),
+            account: self.account.as_str(),
         }
     }
 
@@ -324,8 +327,35 @@ impl Known {
         Some(Self {
             session: data["sessionId"].as_str()?.to_owned(), count: data["messages"].as_usize()?,
             sent: number(&data["sent"])?, reply: number(&data["reply"]),
+            account: data["account"].as_str().filter(|id| !id.is_empty()).unwrap_or(crate::accounts::FIRST).to_owned(),
         })
     }
+}
+
+/// The conversation to continue on `account`: only that account's own, never one from another
+/// folder. The one that was in use is kept for when its account is chosen again.
+pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String, Known>, account: &str) {
+    if known.as_ref().is_some_and(|known| known.account != account) {
+        if let Some(previous) = known.take() {
+            earlier.insert(previous.account.clone(), previous);
+        }
+    }
+    if known.is_none() {
+        *known = earlier.remove(account);
+    }
+}
+
+/// Whether a conversation may be continued with `new`, what came after what it had: only when
+/// nothing but the user has spoken since. A reply through another account or model is handed over
+/// with everything before it instead.
+fn may_resume(new: &[Value]) -> bool {
+    new.iter().all(|m| m["role"] == "user" && !m["content"].members().any(|b| b["type"] == "tool_result"))
+}
+
+/// The account a Host keeps: a subagent keeps the one it began with, the account of its newest
+/// conversation or else the one in use when it starts; the main session follows the choice.
+pub(crate) fn pinned_account(subagent: bool, newest: Option<&str>, in_use: &str) -> Option<String> {
+    subagent.then(|| newest.unwrap_or(in_use).to_owned())
 }
 
 /// Messages Claude Code never had, as one message: what was said, then what the user says now.
@@ -478,6 +508,10 @@ pub(crate) struct Host {
     cwd: PathBuf,
     claude: Option<Claude>,
     pub(crate) known: Option<Known>,
+    /// Conversations of other accounts, for when one of them is chosen again.
+    pub(crate) earlier: BTreeMap<String, Known>,
+    /// A subagent's own account; `None` follows the account in use.
+    pub(crate) pinned: Option<String>,
     /// Claude Code keeps the conversation too, so that it can be continued after a restart.
     saved: bool,
     /// The last request came to an end that Claude Code reported itself.
@@ -490,13 +524,14 @@ pub(crate) type Shared = Arc<Mutex<Host>>;
 
 impl Host {
     pub(crate) fn new(cwd: PathBuf, saved: bool, edits: usize) -> Self {
-        Self { cwd, claude: None, known: None, saved, settled: false, edits }
+        Self { cwd, claude: None, known: None, earlier: BTreeMap::new(), pinned: None, saved, settled: false, edits }
     }
 
     /// After an edit of an earlier message, Claude is given the conversation again.
     pub(crate) fn edited(&mut self, edits: usize) {
         if std::mem::replace(&mut self.edits, edits) != edits {
             self.known = None;
+            self.earlier.clear();
             self.claude = None;
         }
     }
@@ -512,7 +547,11 @@ impl Host {
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
         let use_key = billing()?;
-        let config = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?);
+        let accounts = crate::accounts::claude(&crate::resources::agent_dir()?);
+        // A pinned account that was removed since gives way to the one in use.
+        let account = self.pinned.as_ref().and_then(|id| accounts.list.iter().find(|a| &a.id == id)).unwrap_or(accounts.in_use()).clone();
+        let config = account.dir.clone();
+        known_for(&mut self.known, &mut self.earlier, &account.id);
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -539,12 +578,12 @@ impl Host {
         self.claude = None;
         // A resumed conversation says that a call without a result was interrupted, and Claude runs
         // it again. Typo's own record has the call and its result.
-        if start.is_none() || !results.is_empty() {
+        if start.is_none() || !results.is_empty() || !may_resume(new) {
             self.known = None;
         }
         let new = if self.known.is_none() { messages } else { new };
         let resume = self.known.as_ref().map(|known| known.session.as_str());
-        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume, None)?;
+        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume, Some(&account))?;
         claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
@@ -988,7 +1027,8 @@ fn follow(
     let mut limit = Value::Null;
     let reached = |host: &mut Host, reply: Option<u64>| {
         if let Some(session) = host.claude.as_ref().and_then(|claude| claude.session.clone()) {
-            host.known = Some(Known { session, count: messages.len(), sent: digest_all(messages), reply });
+            let account = host.claude.as_ref().map(|claude| claude.account_id.clone()).unwrap_or_else(|| crate::accounts::FIRST.into());
+            host.known = Some(Known { session, account, count: messages.len(), sent: digest_all(messages), reply });
             host.settled = true;
         }
     };
@@ -1209,6 +1249,8 @@ struct Claude {
     config: Option<PathBuf>,
     /// Where its figures are kept: `plan_usage::key` of its account.
     account: String,
+    /// Its account's id.
+    account_id: String,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -1251,6 +1293,7 @@ impl Claude {
             command.env("CLAUDE_CONFIG_DIR", dir);
         }
         let account = crate::plan_usage::key(PROVIDER, &chosen.id);
+        let account_id = chosen.id.clone();
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
         let mut child = command.spawn().map_err(|error| match error.kind() {
@@ -1284,7 +1327,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, account_id, prompt, tools,
             listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
@@ -1672,6 +1715,44 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_belongs_to_its_account() {
+        let first = crate::accounts::FIRST;
+        let on = |account: &str, session: &str| Known { session: session.into(), account: account.into(), count: 1, sent: 0, reply: None };
+        // An entry of an older Typo has no account: it is the first account's.
+        let old = object! {sessionId:"s",messages:1,sent:"0000000000000000"};
+        assert_eq!(Known::from_json(&old).unwrap().account, first);
+        assert_eq!(Known::from_json(&on("a2", "w").to_json()).unwrap(), on("a2", "w"));
+        // Switching to work: personal's conversation is kept, work has none to resume.
+        let (mut known, mut earlier) = (Some(on(first, "p")), BTreeMap::new());
+        known_for(&mut known, &mut earlier, "a2");
+        assert_eq!((known.clone(), earlier.len()), (None, 1));
+        known = Some(on("a2", "w"));
+        // Back to personal: its own conversation, never work's.
+        known_for(&mut known, &mut earlier, first);
+        assert_eq!(known.as_ref().map(|k| k.session.as_str()), Some("p"));
+        assert_eq!(earlier[&"a2".to_owned()].session, "w");
+        known_for(&mut known, &mut earlier, first);
+        assert_eq!(known.as_ref().map(|k| k.session.as_str()), Some("p"));
+    }
+
+    #[test]
+    fn only_a_conversation_nobody_else_spoke_in_is_resumed() {
+        let user = object! {role:"user",content:[{"type":"text",text:"hi"}]};
+        let reply = object! {role:"assistant",content:[{"type":"text",text:"from work"}]};
+        let result = object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t"}]};
+        assert!(may_resume(&[user.clone()]));
+        assert!(!may_resume(&[reply, user.clone()]), "another account or model replied in between");
+        assert!(!may_resume(&[result, user]));
+    }
+
+    #[test]
+    fn a_subagent_keeps_the_account_it_began_with() {
+        assert_eq!(pinned_account(false, Some("a2"), "first"), None, "the main session follows the choice");
+        assert_eq!(pinned_account(true, None, "a2").as_deref(), Some("a2"), "a new one takes the account in use");
+        assert_eq!(pinned_account(true, Some("first"), "a2").as_deref(), Some("first"), "a continued one keeps its own");
+    }
+
+    #[test]
     fn an_empty_account_folder_is_not_signed_in() {
         // The real `claude` when installed; it reads only its own folder.
         if on_path("claude", std::env::var_os("PATH").as_deref()).is_none() || crate::process_env::offline_enabled() {
@@ -1731,7 +1812,7 @@ mod tests {
         let call = object! {role:"assistant",content:[{"type":"text",text:"Looking."},{"type":"tool_use",id:"t1",name:"read",input:{path:"a"}}]};
         let result = |text: &str| object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t1",content:[{"type":"text",text:text}],is_error:false}]};
         let mut messages = vec![said("user", "one"), call, result("whole file"), said("assistant", "Done."), said("user", "two")];
-        let known = Known { session: "s".into(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
+        let known = Known { session: "s".into(), account: crate::accounts::FIRST.into(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
         assert_eq!(known.unseen(&messages), Some(4));
         assert_eq!(Known::from_json(&known.to_json()), Some(known.clone()));
         // A shortened old result is the same conversation; other words are not.
@@ -1743,7 +1824,7 @@ mod tests {
         messages[0] = said("user", "other");
         assert_eq!(known.unseen(&messages), None);
         // A stopped reply was never kept: what follows is new.
-        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into() };
+        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into(), account: crate::accounts::FIRST.into() };
         assert_eq!(stopped.unseen(&[said("user", "one"), said("user", "again")]), Some(1));
     }
 

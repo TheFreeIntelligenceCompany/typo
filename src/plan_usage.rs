@@ -261,7 +261,9 @@ impl Window {
         let length = match self.key.0 {
             WEEK => "Week".to_owned(),
             43_200.. => "Month".to_owned(),
+            1440 => "1 day".to_owned(),
             minutes if minutes % 1440 == 0 => format!("{} days", minutes / 1440),
+            ..=60 => "1 hour".to_owned(),
             minutes => format!("{} hours", minutes.div_ceil(60)),
         };
         if self.key.1.is_empty() { length } else { format!("{length}, {} only", self.key.1) }
@@ -296,6 +298,13 @@ pub(crate) fn footer(key: &str, resets: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_of_one_hour_or_one_day_is_named_in_the_singular() {
+        let name = |minutes| Window { key: (minutes, String::new()), used: 0.0, resets: 0 }.name();
+        assert_eq!((name(60).as_str(), name(1440).as_str()), ("1 hour", "1 day"));
+        assert_eq!((name(300).as_str(), name(2880).as_str()), ("5 hours", "2 days"));
+    }
 
     #[test]
     fn a_stale_sign_in_is_forgotten_without_waiting_on_itself() {

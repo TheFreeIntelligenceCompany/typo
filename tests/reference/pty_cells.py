@@ -23,6 +23,19 @@ import time
 import unicodedata
 from dataclasses import dataclass, field
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 def cluster_width(ch):
     if not ch: return 0
     if ch == '\t': return 3
@@ -409,7 +422,7 @@ class Pty:
         except Exception: pass
 
 def base_env(root, extra=None):
-    env=dict(os.environ,HOME=str(root),PI_CODING_AGENT_DIR=str(root),TERM='xterm-256color',COLORTERM='truecolor',PI_TRUE_COLOR='1',PI_OFFLINE='1',PI_SKIP_VERSION_CHECK='1')
+    env=dict(_inherited(),HOME=str(root),PI_CODING_AGENT_DIR=str(root),TERM='xterm-256color',COLORTERM='truecolor',PI_TRUE_COLOR='1',PI_OFFLINE='1',PI_SKIP_VERSION_CHECK='1')
     for k in ('TMUX','TMUX_PANE','TERM_PROGRAM','TERM_PROGRAM_VERSION','WT_SESSION','SSH_CONNECTION','SSH_CLIENT','SSH_TTY','NO_COLOR'): env.pop(k,None)
     bindir=os.path.join(str(root),'bin'); os.makedirs(bindir,exist_ok=True)
     fd=os.path.join(bindir,'fd'); open(fd,'w').write('#!/bin/sh\necho "fd 10.0.0"\n'); os.chmod(fd,0o755)

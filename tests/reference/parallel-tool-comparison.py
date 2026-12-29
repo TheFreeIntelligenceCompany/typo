@@ -20,6 +20,19 @@ import threading
 import time
 
 
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
 def run(binary, scenario):
     with tempfile.TemporaryDirectory() as temporary:
         root = pathlib.Path(temporary)
@@ -664,7 +677,7 @@ export default pi => { %s pi.registerTool({
   }
 }); };''' % (hooks, mode))
                 extension_args = ["--extension", str(extension)]
-            env = dict(os.environ, HOME=temporary, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+            env = dict(_inherited(), HOME=temporary, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
             process = subprocess.run(
                 [binary, "--mode", "json", "--no-session", "--provider", "local", "--model", "test", *extension_args, "hello"],
                 cwd=root, env=env, capture_output=True, text=True, timeout=20, check=True,

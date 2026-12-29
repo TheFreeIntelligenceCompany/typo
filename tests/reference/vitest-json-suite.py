@@ -22,6 +22,19 @@ import subprocess
 import tempfile
 import time
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 SHIM = HERE / "vitest-json-shim.mjs"
@@ -192,7 +205,7 @@ def replay(parser, args, backend):
         # Phase 1: the pinned suite against Pi records every adapter call.
         write_shim(shim, exports, (source.parents[0] / args.module).resolve(strict=True))
         write_config(config, base, package, source, args.module, shim, cache)
-        pi_env = dict(os.environ)
+        pi_env = dict(_inherited())
         pi_env["PI_SUITE_CONFIG"] = json.dumps(
             {
                 "phase": "pi",
@@ -217,7 +230,7 @@ def replay(parser, args, backend):
         inputs.write_text(json.dumps(list(batches.values())))
 
         # Phase 2: answer every recorded call from production Rust in one process.
-        rust_env = dict(os.environ, PI_UPSTREAM_INPUTS=str(inputs), PI_UPSTREAM_OUTPUTS=str(outputs))
+        rust_env = dict(_inherited(), PI_UPSTREAM_INPUTS=str(inputs), PI_UPSTREAM_OUTPUTS=str(outputs))
         rust = oracle
         for round_number in range(32):
             began = time.monotonic()

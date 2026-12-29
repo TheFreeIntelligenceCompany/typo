@@ -12,6 +12,19 @@ import tempfile
 import threading
 
 
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
 def run_rpc(command, root, env, action, tool_started, release_tool, summary_started, release_summary):
     abort = action in ("abort", "overflow-abort", "http-overflow-abort")
     frames = queue.Queue()
@@ -168,7 +181,7 @@ def run(binary, tool_response_tokens, action=None):
                 "compaction": {"keepRecentTokens": 3, "reserveTokens": 10},
             }))
             env = dict(
-                os.environ, HOME=tmp, PI_CODING_AGENT_DIR=str(agent),
+                _inherited(), HOME=tmp, PI_CODING_AGENT_DIR=str(agent),
                 PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1",
             )
             command = [

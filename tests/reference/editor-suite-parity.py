@@ -27,6 +27,19 @@ import sys
 import tempfile
 import time
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
 CASE = re.compile(r"^\s*(?:it|test)\(\s*([\"'])(.*?)\1")
 def literal_lines(suite: Path):
@@ -360,7 +373,7 @@ def main():
         exported_path = directory / "exported.json"
         cases_path = directory / "cases.json"
         adapter_path = directory / "adapter.json"
-        env = os.environ.copy()
+        env = _inherited()
         env.update({
             "PI_EDITOR_SUITE_UPSTREAM": str(upstream),
             "PI_EDITOR_SUITE_FILE": str(suite),
@@ -383,7 +396,7 @@ def main():
             "output": str(adapter_path),
         }
         cases_path.write_text(json.dumps(payload))
-        env = os.environ.copy()
+        env = _inherited()
         env["PI_EDITOR_SUITE_CASES"] = str(cases_path)
         code, output, rust_seconds = run(
             [args.rust_tests, "editor_suite_adapter", "--", "--nocapture"],

@@ -12,6 +12,19 @@ import os
 import subprocess
 import sys
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 CASES = [
     ["--version"],
     ["--help"],
@@ -32,7 +45,7 @@ def normalize(text: str) -> str:
 
 
 def run(binary: str, args: list[str]) -> tuple[int, str, str]:
-    env = dict(os.environ, PI_CODING_AGENT_DIR="/tmp/b20-cli-diff-agent", PI_OFFLINE="1")
+    env = dict(_inherited(), PI_CODING_AGENT_DIR="/tmp/b20-cli-diff-agent", PI_OFFLINE="1")
     p = subprocess.run([binary, *args], capture_output=True, text=True, env=env, timeout=30)
     return p.returncode, p.stdout, p.stderr
 

@@ -18,6 +18,19 @@ import tempfile
 import threading
 import time
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FIXTURE = ROOT / "tests/fixtures/mcp_session_fixture.py"
@@ -202,7 +215,7 @@ def run(binary, spec, *, rpc=False, save_session=False, resume=None, cwd=None):
         (agent / "mcp.json").write_text(json.dumps(mcp))
         if spec["settings"]:
             (agent / "settings.json").write_text(json.dumps(spec["settings"]))
-        env = dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(agent),
+        env = dict(_inherited(), HOME=str(root), PI_CODING_AGENT_DIR=str(agent),
                    PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1", MCP_OBSERVE=str(observe))
         if spec["phase_steps"]:
             env.update(MCP_PHASE=str(phase), MCP_PHASE_STEPS=",".join(spec["phase_steps"]))

@@ -27,6 +27,19 @@ import argparse, hashlib, http.server, json, os, platform, re, shutil
 import subprocess, sys, tarfile, tempfile, threading, time, zipfile
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 MANAGED_TITLES = [
     "updates installer-managed Pi through a staged immutable release",
     "rejects a concurrent managed update",
@@ -125,7 +138,7 @@ class Checks:
 
 
 def command_env(root: Path, server: Server, agent: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
-    env = dict(os.environ)
+    env = dict(_inherited())
     for key in list(env):
         if key.upper() in {
             "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "PI_MANAGED_INSTALL_ROOT",
@@ -846,7 +859,7 @@ def main() -> int:
                 node = shutil.which("node")
                 if not node:
                     raise RuntimeError("node not found on PATH")
-                env = {key: value for key, value in os.environ.items()
+                env = {key: value for key, value in _inherited().items()
                        if not key.startswith("PI_S9AD_")}
                 for key in ("PI_CODING_AGENT_DIR", "PI_CODING_AGENT_SESSION_DIR",
                             "PI_PACKAGE_DIR", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK",

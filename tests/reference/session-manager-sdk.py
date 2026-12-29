@@ -26,6 +26,19 @@ import tempfile
 import time
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("pi", type=Path)
 parser.add_argument("rust", type=Path)
@@ -137,7 +150,7 @@ def scenario(binary: Path) -> dict:
     root = Path(tempfile.mkdtemp(prefix="smsdk-"))
     report_path = root / "report.json"
     work = stage(root)
-    env = os.environ.copy()
+    env = _inherited()
     env.update({
         "HOME": str(root / "home"),
         "TMPDIR": str(root / "tmp"),

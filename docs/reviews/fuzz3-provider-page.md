@@ -37,8 +37,6 @@ The real binary in tmux; provider setup screens (`provider_setup/*`), `session_p
 
 Started `CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --lib --no-run`; it completed successfully in 1m 40s. On 2026-12-29, `interactive::panel::usage::tests::plan_rows_do_not_round_partial_availability_to_full` first failed against the old formatter: 99.5% and 99.99% remaining both rendered as `100% left`. The formatter now says `over 99% left` for partial values above 99% and below 100%, while exactly 100% remains `100% left`. The same test passed after the change.
 
-Round 2 is still in progress; additional runs and findings will be appended below.
-
 | Severity | Trigger | Where | Status | Test |
 | --- | --- | --- | --- | --- |
 | low | A partially used limit with 99.5% or 99.99% remaining rounded to `100% left`, making it read as exactly full. | `src/interactive/panel/usage.rs:29` | fixed: values over 99% and below 100% read `over 99% left` | `plan_rows_do_not_round_partial_availability_to_full` (failed before, passes) |
@@ -47,3 +45,9 @@ Round 2 is still in progress; additional runs and findings will be appended belo
 The model-list temporary loop used seed `0x6d6f64656c`: 3,000 generated lists (0, 1 or 200 items) and 145,636 returned rows checked against an independent two-field score calculation, across global, provider and missing tabs and scoped/unscoped modes. It included Unicode, emoji, RTL, combining marks, escape and tab text, phrase and regex queries, malformed regex and empty results. It checked clipping at all 220 widths for each generated sample (660,000 checks). It passed and was removed.
 
 The price temporary loop used seed `0x7072696365`: 10,000 generated positive finite values plus zero, minimum normal, 1e-7, 0.0004, 0.0005, 0.0009, 0.001, 0.075, 1, 1e100 and `f64::MAX`. All retained a parseable price field and did not panic. Its diagnostic output exposed the tiny and huge formatting issue above. The loop was removed after the run.
+
+`CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --lib` first ran 2,346 passed, 1 failed, 15 ignored: the new price formatter removed a significant trailing zero from `$0.60`. After preserving a two-decimal minimum, the full run passed: 2,347 passed, 0 failed, 15 ignored. `cargo build --locked` also passed. The focused `prices_are_per_million_and_unknown_is_blank` and `model_prices_keep_tiny_and_huge_costs_distinguishable` tests passed in that full run.
+
+The built binary ran with `--offline` in a Python PTY (tmux was not installed). Temporary `auth.json` used `invented-offline-token`; `models-store.json` was `{}`; `models.json` named an `.invalid` address; `accounts.json` contained 200 Claude account records. A short capture showed `/provider` with those rows and `180 more`; separate captures showed the `/model` selector, `/usage` and `/panel usage`. A seeded PTY run (`0x7074793202`) stayed alive for 180 seconds while sending 4,462 key events, making 300 resizes across widths 1–220 and heights 1–80, and rewriting `models.json` 37 times. No panic or early exit was observed. No provider request was made.
+
+DST/year-boundary balance dates and a live refresh key race were not specifically reached.

@@ -1344,7 +1344,11 @@ fn price_amount(value: f64) -> String {
         format!("{value:.3e}")
     } else {
         let precision = if value > 0.0 && value < 0.001 { 6 } else { 3 };
-        format!("{value:.precision$}").trim_end_matches('0').trim_end_matches('.').to_owned()
+        let mut text = format!("{value:.precision$}");
+        while text.ends_with('0') && text.split_once('.').is_some_and(|(_, fraction)| fraction.len() > 2) {
+            text.pop();
+        }
+        text
     };
     format!("${text}")
 }

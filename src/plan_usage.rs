@@ -1,4 +1,4 @@
-//! How much of a subscription's 5-hour and weekly limits is used, for the footer and `/usage`.
+//! How much of a subscription's 5-hour and weekly limits is left, for the footer and `/usage`.
 //! Claude's figures come from the running Claude Code, Codex's from the address its own
 //! `/status` reads.
 use crate::{Error, provider::Cancellation};
@@ -196,7 +196,7 @@ impl Window {
     }
 }
 
-/// `5h 12%, resets in 3h · week 13%, resets in 6d`
+/// `5h 88% left, resets in 3h · week 87% left, resets in 6d`
 pub(crate) fn short(plan: &Plan) -> String {
     line(plan, true)
 }
@@ -210,7 +210,7 @@ fn line(plan: &Plan, resets: bool) -> String {
             minutes => format!("{}h", minutes.div_ceil(60)),
         };
         let resets = until(window.resets, now()).filter(|_| resets).map(|left| format!(", resets in {left}")).unwrap_or_default();
-        format!("{name} {:.0}%{resets}", window.percent())
+        format!("{name} {:.0}% left{resets}", 100.0 - window.percent())
     }).collect::<Vec<_>>().join(" · ")
 }
 
@@ -229,18 +229,18 @@ mod tests {
         let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");
         claude_report(&json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
             limits:[{kind:"weekly_all",percent:13},{kind:"weekly_scoped",percent:2,resets_at:at(60),scope:{model:{display_name:"Fable"}}}]}});
-        assert_eq!(footer("claude-code", true).unwrap(), "week 13%, resets in 6d");
+        assert_eq!(footer("claude-code", true).unwrap(), "week 87% left, resets in 6d");
         // A reply names both, and the limit for one model stays.
         claude_event(&json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
-        assert_eq!(footer("claude-code", true).unwrap(), "5h 50%, resets in 3h · week 0%");
-        assert_eq!(footer("claude-code", false).unwrap(), "5h 50% · week 0%");
+        assert_eq!(footer("claude-code", true).unwrap(), "5h 50% left, resets in 3h · week 100% left");
+        assert_eq!(footer("claude-code", false).unwrap(), "5h 50% left · week 100% left");
         let plan = plans()["claude-code"].clone();
         assert_eq!(plan.windows.iter().map(Window::name).collect::<Vec<_>>(), ["5 hours", "Week", "Week, Fable only"]);
 
         // The fields of Codex's own client.
         let plan = codex_plan(&json::object! {rate_limit:{secondary_window:{used_percent:40,limit_window_seconds:604800,reset_at:now()+86400*3-60},
             primary_window:{used_percent:7,limit_window_seconds:18000,reset_at:now()+1740}},rate_limit_reset_credits:{available_count:2}});
-        assert_eq!((short(&plan).as_str(), plan.reset_credits), ("5h 7%, resets in 29m · week 40%, resets in 3d", 2));
+        assert_eq!((short(&plan).as_str(), plan.reset_credits), ("5h 93% left, resets in 29m · week 60% left, resets in 3d", 2));
         assert_eq!(codex_plan(&json::object! {}), Plan::default());
     }
 }

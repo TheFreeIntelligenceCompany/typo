@@ -357,7 +357,7 @@ pub(crate) fn rename(doc: &mut Value, provider: &str, id: &str, name: &str) -> R
     // Two accounts never share a name, as when one is added: "work", then "work 2".
     let others: Vec<String> = accounts(doc, provider).list.into_iter().filter(|account| account.id != id).map(|account| account.name).collect();
     let taken = |name: &str| others.iter().any(|other| other == name);
-    let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
+    let name = crate::accounts::distinct_name(name, taken);
     let target = if in_use(doc, provider).as_deref() == Some(id) { &mut store(doc, provider)[IN_USE] } else { &mut store(doc, provider)[OTHERS][id] };
     if !target.is_object() || name.is_empty() {
         tidy(doc, provider);

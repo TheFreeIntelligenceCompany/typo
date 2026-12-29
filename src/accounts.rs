@@ -50,6 +50,24 @@ pub(crate) fn clean_name(typed: &str) -> String {
     words.chars().take(if email { EMAIL_NAME_LIMIT } else { NAME_LIMIT }).collect::<String>().trim_end().to_owned()
 }
 
+/// Keep the number when the saved name is read back. The space before it makes
+/// even a numbered email subject to the ordinary name length limit.
+pub(crate) fn distinct_name(name: String, taken: impl Fn(&str) -> bool) -> String {
+    if !taken(&name) {
+        return name;
+    }
+    let mut n = 2usize;
+    loop {
+        let suffix = format!(" {n}");
+        let stem: String = name.chars().take(NAME_LIMIT - suffix.len()).collect();
+        let candidate = format!("{}{suffix}", stem.trim_end());
+        if !taken(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 /// What a row on `/provider` and the footer say: the provider alone with one account, the
 /// provider and the account's name with two or more.
 pub(crate) fn label(provider_label: &str, accounts: &Accounts, id: &str) -> String {
@@ -92,7 +110,7 @@ impl Accounts {
             name => name,
         };
         let taken = |name: &str| self.list.iter().any(|account| account.name == name);
-        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
+        let name = distinct_name(name, taken);
         self.list.push(Account { id: id.to_owned(), name, dir });
     }
 
@@ -102,14 +120,7 @@ impl Accounts {
             return known.id.clone();
         }
         let id = self.new_id();
-        let name = match clean_name(name) {
-            name if name.is_empty() => format!("account {}", self.list.len() + 1),
-            name => name,
-        };
-        // Two accounts never share a name: "work", then "work 2".
-        let taken = |name: &str| self.list.iter().any(|account| account.name == name);
-        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
-        self.list.push(Account { id: id.clone(), name, dir });
+        self.add_as(&id, name, dir);
         id
     }
 
@@ -117,7 +128,7 @@ impl Accounts {
         let name = clean_name(name);
         // Two accounts never share a name, as when one is added: "work", then "work 2".
         let taken = |name: &str| self.list.iter().any(|account| account.id != id && account.name == name);
-        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
+        let name = distinct_name(name, taken);
         match self.list.iter_mut().find(|account| account.id == id) {
             Some(account) if !name.is_empty() => { account.name = name; true }
             _ => false,
@@ -737,6 +748,26 @@ mod tests {
         assert!(odd.starts_with('a') && odd.chars().all(|c| c.is_ascii_alphanumeric()));
         accounts.add("work", None);
         assert_eq!(accounts.list.last().unwrap().name, "work 2");
+    }
+
+    #[test]
+    fn numbered_names_stay_distinct_after_reloading_a_full_length_name() {
+        let dir = temp();
+        let name = "木".repeat(NAME_LIMIT);
+        let saved = change(&dir, crate::claude_code::PROVIDER, |accounts| {
+            assert!(accounts.rename(FIRST, &name));
+            for _ in 2..=9 {
+                accounts.add(&name, None);
+            }
+            let last = accounts.add("work", None);
+            assert!(accounts.rename(&last, &name));
+            Ok(accounts.clone())
+        }).unwrap();
+        let loaded = claude(&dir);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(loaded.list[1].name, format!("{} 2", "木".repeat(NAME_LIMIT - 2)));
+        assert_eq!(loaded.list[9].name, format!("{} 10", "木".repeat(NAME_LIMIT - 3)));
+        assert_eq!(loaded, saved);
     }
 
     #[test]

@@ -87,8 +87,40 @@ fn running() -> MutexGuard<'static, Vec<u32>> {
     RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// List or unlist a long-running program that leads its own process group, so that a forced exit
-/// ends it too.
+/// Start `command` and list it under the same lock, so that leaving Typo cannot miss it.
+pub(crate) fn spawn_listed(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut pids = running();
+    let child = command.spawn()?;
+    pids.push(child.id());
+    Ok(child)
+}
+
+/// `try_wait` for a listed child, unlisting it as it is reaped: a PID that is listed is
+/// still this command's, so a group that is killed on exit is never another's.
+pub(crate) fn try_reap(child: &mut std::process::Child) -> std::io::Result<Option<std::process::ExitStatus>> {
+    let mut pids = running();
+    let status = child.try_wait();
+    if !matches!(status, Ok(None)) {
+        pids.retain(|&listed| listed != child.id());
+    }
+    status
+}
+
+/// `wait` for a listed child that was killed, unlisting it as it is reaped.
+pub(crate) fn reap(child: &mut std::process::Child) -> std::io::Result<std::process::ExitStatus> {
+    let mut pids = running();
+    let status = child.wait();
+    pids.retain(|&listed| listed != child.id());
+    status
+}
+
+#[cfg(test)]
+pub(crate) fn is_listed(id: u32) -> bool {
+    running().contains(&id)
+}
+
+/// List or unlist a long-running program that leads its own process group, so that leaving
+/// Typo ends it too.
 pub(crate) fn listed(id: u32, on: bool) {
     let mut pids = running();
     pids.retain(|&listed| listed != id);
@@ -97,18 +129,29 @@ pub(crate) fn listed(id: u32, on: bool) {
     }
 }
 
-/// For a forced exit only: kill the process group of every command still being waited
-/// for, which would otherwise outlive this process. The list stays locked, so nothing
-/// else starts or is reaped before the exit.
+/// Kill the process group of every command still being waited for, which would otherwise
+/// outlive this process.
+#[cfg(unix)]
+pub(crate) fn end_running() {
+    end(&running());
+}
+
+/// `end_running` for a forced exit: the list stays locked, so nothing else starts or is
+/// reaped before the exit.
 #[cfg(unix)]
 pub(crate) fn kill_running() {
     let pids = running();
-    for &id in pids.iter() {
+    end(&pids);
+    std::mem::forget(pids);
+}
+
+#[cfg(unix)]
+fn end(pids: &[u32]) {
+    for &id in pids {
         if let Some(group) = i32::try_from(id).ok().and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
     }
-    std::mem::forget(pids);
 }
 
 /// Run `cmd` with `stdin`, at most `timeout`, keeping the first `limit` bytes of each output.

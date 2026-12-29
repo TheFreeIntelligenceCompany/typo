@@ -34,6 +34,13 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
     truncate_error_body(body)
 }
 
+fn redact_provider_key<'a>(text: &'a str, key: &str) -> std::borrow::Cow<'a, str> {
+    if key.is_empty() || !text.contains(key) {
+        return text.into();
+    }
+    text.replace(key, "[redacted]").into()
+}
+
 pub(crate) fn error_value_present(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -89,6 +96,15 @@ mod error_body_tests {
         }
         assert!(crate::codex_responses::http_error(502, "Bad Gateway", &body).to_string().len() < 4100);
         assert_eq!(cut_error_page(&"a".repeat(4001)).len(), 4001);
+    }
+
+    #[test]
+    fn a_provider_key_echoed_by_an_http_error_is_not_shown() {
+        let key = "provider-secret-key-98431";
+        let body = format!(r#"{{"error":{{"message":"invalid key {key}"}}}}"#);
+        let safe_body = redact_provider_key(&body, key);
+        let error = native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", &safe_body);
+        assert!(!error.to_string().contains(key), "{error}");
     }
 }
 
@@ -1466,6 +1482,7 @@ fn complete_inner(
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let body = String::from_utf8_lossy(&body);
+                        let body = redact_provider_key(&body, &key);
                         if let Some(paid) = &paid {
                             may_be_paid = headers["x-should-retry"] == "false";
                             if status == 409 {

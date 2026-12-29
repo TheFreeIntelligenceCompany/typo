@@ -50,6 +50,7 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 | # | Severity | Exact trigger | Where | Status | Test |
 | --- | --- | --- | --- | --- | --- |
 | 2 | critical | Pi-messages `toolcall_start`, partial argument delta, then `done` with reason `toolUse` and no `toolcall_end`; the reply had a runnable call and the cutoff flag remained false | `src/pi_messages.rs` | fixed: open calls now mark the reply cut off at a terminal event | `pi_messages::tests::a_terminal_event_cannot_run_a_tool_whose_end_never_arrived` |
+| 3 | critical | HTTP 401 JSON error message repeats the configured provider key verbatim | `src/provider.rs` | fixed: redact the key before API-specific error parsing and diagnostics | `provider::error_body_tests::a_provider_key_echoed_by_an_http_error_is_not_shown` |
 
 ### Dropped and not run
 

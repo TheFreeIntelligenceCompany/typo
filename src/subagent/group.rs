@@ -804,6 +804,18 @@ mod tests {
     }
 
     #[test]
+    fn a_planner_cannot_submit_two_successful_plans() {
+        let args = object! {tasks: [{title: "Inspect", task: "Read the source."}]};
+        let result = choice::execute(choice::SUBMIT_PLAN_TOOL, &args, false).unwrap();
+        let event = object! {toolName: choice::SUBMIT_PLAN_TOOL, isError: false, result: result};
+        let capture = Some(PlanCapture::default());
+        observe_plan(&capture, &event);
+        assert!(matches!(&*capture.as_ref().unwrap().lock().unwrap(), Some(Ok(_))));
+        observe_plan(&capture, &event);
+        assert!(matches!(&*capture.as_ref().unwrap().lock().unwrap(), Some(Err(message)) if message.contains("more than one plan")));
+    }
+
+    #[test]
     fn reviewer_receives_the_complete_plan_when_it_exceeds_display_limit() {
         let first = format!("{}first-end", "a".repeat(9 * 1024));
         let second = format!("{}second-end", "b".repeat(9 * 1024));

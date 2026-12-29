@@ -1190,11 +1190,16 @@ pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
 /// What Claude Code reads instead of a folder's own sign-in, from Anthropic's authentication
 /// precedence (code.claude.com/docs/en/authentication, env-vars): an OAuth token or the
 /// refresh token `claude auth login` would exchange, a bearer token or an API key, a named
-/// Anthropic profile or federation, and the address a key or token is meant for.
+/// Anthropic profile or federation, the address a key or token is meant for, and the switches
+/// to a cloud provider (Bedrock, Mantle, Agent Platform, Foundry, Claude Platform on AWS, Claude
+/// on Google Cloud), which come before every sign-in.
 const SIGN_IN_ENV: &[&str] = &[
     "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
     "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE",
     "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_BASE_URL",
+    // First in that order: a cloud provider, which would bill the cloud under this account's name.
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE",
 ];
 
 /// The one place that decides the environment of every `claude` Typo starts: a request, a
@@ -1760,7 +1765,8 @@ mod tests {
         let removed = |env: &HashMap<String, Option<String>>, name: &str| env.get(name) == Some(&None);
         let folder = env(Some(Path::new("/f/work")), Some(true));
         // Every variable Anthropic documents as replacing a stored sign-in, whatever was answered.
-        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL"] {
+        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE"] {
             assert!(removed(&folder, name), "{name}");
         }
         assert_eq!(folder.get("CLAUDE_CONFIG_DIR"), Some(&Some("/f/work".to_owned())));

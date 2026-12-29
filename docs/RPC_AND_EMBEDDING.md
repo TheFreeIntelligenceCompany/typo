@@ -199,7 +199,7 @@ For a group, streamed tool updates include the child's usual details plus `group
 
 For a native RPC child to succeed, Typo must receive a final `agent_end` with no retry pending, then `agent_settled`, and the process must exit successfully. If a child exits mid-reply, the chain stops before the next step. Calling `SubagentManager::abort_all()` cancels running and queued members of active groups. Subsequent groups can run normally.
 
-A native RPC child of an interactive parent asks before a call that needs approval. It writes `{"type":"permission_request","id","toolName","args","reason"}` to its stdout and waits for `{"type":"permission_response","id","choice"}` on stdin, where `choice` is `allow`, `session` (that child only) or `deny`. Any other value, or a closed stdin, denies the call. The parent enables this with `TYPO_SUBAGENT_ASK`; ordinary RPC sessions do not send these requests.
+A native RPC child of an interactive parent asks before a call that needs approval. It writes `{"type":"permission_request","id","toolName","args","reason","modeOnly"}` to its stdout and waits for `{"type":"permission_response","id","choice","reason"?}` on stdin, where `choice` is `allow`, `session` (that child only) or `deny`. `modeOnly` is `true` only when nothing but the permission mode asked (no `ask` rule, hook or plan step); then the parent session's own model may answer a routine call. A missing or `false` `modeOnly` means the parent asks its user. A `deny` from that model carries a short `reason`, which the child gives its model. Any other value, or a closed stdin, denies the call. The parent enables this with `TYPO_SUBAGENT_ASK`; ordinary RPC sessions do not send these requests.
 
 ## Background shell results
 

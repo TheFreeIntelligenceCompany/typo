@@ -58,7 +58,7 @@ Repeated the uncovered workflow and agent cases with no provider credentials or 
 | Repeated successful planner submission event | `a_planner_cannot_submit_two_successful_plans` passed |
 | Project workflow symlink save and untrusted project scan | Real temporary filesystem; save refused without changing link target, untrusted workflow stayed hidden |
 | Group result size with 100 agents and 16 KiB outputs | Existing `a_large_group_does_not_flood_the_conversation` test passed in the full library suite |
-| Locked library suite | 2,348 passed, 15 ignored, 0 failed |
+| Locked library suite | 2,349 passed, 15 ignored, 0 failed |
 
 ### Findings
 

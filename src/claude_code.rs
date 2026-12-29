@@ -1186,8 +1186,28 @@ fn as_message(reply: &Value) -> Value {
 /// Set when `/provider` closes: an open `claude auth status` is stopped.
 static STATUS_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// What `claude auth status` last said of each account, by id, and when it was asked.
-static STATUSES: Mutex<BTreeMap<String, (Instant, Option<crate::accounts::Status>)>> = Mutex::new(BTreeMap::new());
+/// What `claude auth status` last said of an account, and when it was last asked.
+struct Asked {
+    at: Instant,
+    /// Still waiting for the answer.
+    open: bool,
+    /// The last answer; it stays while asking again, and when that fails.
+    status: Option<crate::accounts::Status>,
+}
+
+/// By account id.
+static STATUSES: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
+
+/// The account to ask next: one at a time, each at most once a minute, also after a failure, so
+/// that an account that never answers does not keep the others waiting.
+fn next_to_ask<'a>(accounts: &'a [crate::accounts::Account], asked: &BTreeMap<String, Asked>) -> Option<&'a crate::accounts::Account> {
+    if asked.values().any(|asked| asked.open) {
+        return None;
+    }
+    // The first account too once there are several: each row says whether it is signed in.
+    accounts.iter().filter(|account| account.dir.is_some() || accounts.len() > 1)
+        .find(|account| asked.get(&account.id).is_none_or(|asked| asked.at.elapsed() >= LIMITS_EVERY))
+}
 
 /// While `/provider` is open: asks each account added in Typo whether it is signed in, in the
 /// background, at most once a minute and one account at a time. Never offline.
@@ -1199,27 +1219,29 @@ pub(crate) fn refresh_statuses(offline: bool) {
     STATUS_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
     let accounts = crate::accounts::claude(&dir);
     let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
-    let asking = all.values().any(|(_, status)| status.is_none());
-    // The first account too once there are several: each row says whether it is signed in.
-    let due = accounts.list.iter().filter(|account| account.dir.is_some() || accounts.list.len() > 1)
-        .find(|account| all.get(&account.id).is_none_or(|(at, _)| at.elapsed() >= LIMITS_EVERY));
-    let (Some(account), false) = (due, asking) else { return };
-    let previous = all.get(&account.id).and_then(|(_, status)| status.clone());
-    all.insert(account.id.clone(), (Instant::now(), None));
-    let account = account.clone();
+    let Some(account) = next_to_ask(&accounts.list, &all).cloned() else { return };
+    let started = Instant::now();
+    let status = all.remove(&account.id).and_then(|asked| asked.status);
+    all.insert(account.id.clone(), Asked { at: started, open: true, status });
     std::thread::spawn(move || {
-        let all = || STATUSES.lock().unwrap_or_else(|e| e.into_inner());
-        match account_status(account.dir.as_deref(), true).ok().or(previous) {
-            Some(status) => { all().insert(account.id, (Instant::now(), Some(status))); }
-            // Stopped or not understood: asked again when the page is next open.
-            None => { all().remove(&account.id); }
+        let answer = account_status(account.dir.as_deref(), true);
+        let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+        // Forgotten meanwhile, as its sign-in changed: this answer is of the one before.
+        let Some(asked) = all.get_mut(&account.id).filter(|asked| asked.open && asked.at == started) else { return };
+        asked.open = false;
+        asked.at = Instant::now();
+        match answer {
+            Ok(status) => asked.status = Some(status),
+            // Stopped as the page closed: asked again as soon as it is next open.
+            Err(_) if asked.status.is_none() && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) => { all.remove(&account.id); }
+            Err(_) => {}
         }
     });
 }
 
 /// What is known of an account's sign-in.
 pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
-    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|(_, status)| status.clone())
+    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|asked| asked.status.clone())
 }
 
 /// What Claude Code reads instead of a folder's own sign-in, from Anthropic's authentication
@@ -1648,6 +1670,22 @@ impl Drop for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_account_that_never_answers_does_not_keep_the_others_waiting() {
+        let account = |id: &str| crate::accounts::Account { id: id.into(), name: id.into(), dir: Some(id.into()) };
+        let list = [account("a"), account("b")];
+        let next = |asked: &BTreeMap<String, Asked>| next_to_ask(&list, asked).map(|account| account.id.clone());
+        let mut asked = BTreeMap::new();
+        assert_eq!(next(&asked).as_deref(), Some("a"));
+        asked.insert("a".to_owned(), Asked { at: Instant::now(), open: true, status: None });
+        assert_eq!(next(&asked), None, "one at a time");
+        // It failed: the other one is next, and it is not asked again before its time.
+        asked.get_mut("a").unwrap().open = false;
+        assert_eq!(next(&asked).as_deref(), Some("b"));
+        asked.insert("b".to_owned(), Asked { at: Instant::now(), open: false, status: Some(Default::default()) });
+        assert_eq!(next(&asked), None);
+    }
 
     #[test]
     fn claude_is_started_for_its_limits_only_when_the_user_chose_it() {

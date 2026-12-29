@@ -175,23 +175,24 @@ fn read_codex(key: &str, token: &str, account: &str, cancel: &Cancellation) -> R
     Ok(())
 }
 
+/// Every saved Codex sign-in, the one in use and those parked beside it, also with none in use:
+/// its figures key, the workspace and user it is for, its token and when that runs out.
+fn codex_sign_ins(auth: &Value) -> Vec<(String, String, String, u64)> {
+    crate::account_records::accounts(auth, CODEX).list.iter().filter_map(|account| {
+        let record = crate::account_records::record(auth, CODEX, &account.id);
+        let token = record["access"].as_str()?.to_owned();
+        let who = crate::codex_responses::identity(&token).map(|(w, u)| format!("{w}/{u}"))?;
+        Some((key(CODEX, &account.id), who, token, record["expires"].as_u64().unwrap_or(0)))
+    }).collect()
+}
+
 /// Ask Codex in the background, when its subscription is signed in. What was known stays when it fails.
 /// The sign-in is used as it is: renewing it here could be cut off by the end of Typo and lose it.
 pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, offline: bool) {
     let Ok(dir) = crate::resources::agent_dir() else { return };
     // An extension's own Codex sign-in is not for ChatGPT's address.
-    let auth = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
-        .then(|| crate::account_records::read(&dir, CODEX).ok())
-        .flatten();
-    let accounts = auth.as_ref().map(|auth| crate::account_records::accounts(auth, CODEX));
-    // Every saved sign-in, the one in use and those parked beside it, by its account's id. The
-    // workspace and user it is for decide whether figures still belong to it.
-    let signed_in: Vec<(String, String, String, u64)> = auth.iter().zip(accounts.iter()).flat_map(|(auth, accounts)| accounts.list.iter().filter_map(move |account| {
-        let record = crate::account_records::record(auth, CODEX, &account.id);
-        let token = record["access"].as_str()?.to_owned();
-        let who = crate::codex_responses::identity(&token).map(|(w, u)| format!("{w}/{u}"))?;
-        Some((key(CODEX, &account.id), who, token, record["expires"].as_u64().unwrap_or(0)))
-    })).collect();
+    let auth = (!registry.has_extension_oauth(CODEX)).then(|| crate::account_records::read(&dir, CODEX).ok()).flatten();
+    let signed_in = auth.as_ref().map(codex_sign_ins).unwrap_or_default();
     drop_stale(&signed_in.iter().map(|(key, who, ..)| (key.clone(), who.clone())).collect::<Vec<_>>());
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     if crate::resources::offline(offline) || reading_codex() {
@@ -309,6 +310,27 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!ASKED.lock().unwrap().contains_key(key) && !plans().contains_key(key));
+    }
+
+    #[test]
+    fn a_codex_account_left_after_signing_out_of_the_other_still_has_its_limits_read() {
+        use base64::Engine;
+        let sign_in = |user: &str| {
+            let claims = json::object! {"https://api.openai.com/auth":{chatgpt_account_id:"w",chatgpt_user_id:user}};
+            let token = format!("made-up.{}.made-up", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.dump()));
+            json::object! {"type":"oauth",access:token,refresh:user,expires:1}
+        };
+        let mut auth = json::object! {"openai-codex":sign_in("a")};
+        crate::account_records::add(&mut auth, CODEX, &sign_in("b"), true).unwrap();
+        let both = codex_sign_ins(&auth);
+        assert_eq!(both.len(), 2);
+        let b = crate::account_records::in_use(&auth, CODEX);
+        crate::account_records::logout(&mut auth, CODEX, b.as_deref()).unwrap();
+        // None is in use now; the other keeps its figures, under the same key.
+        assert!(!auth.has_key(CODEX));
+        let left = codex_sign_ins(&auth);
+        assert_eq!((left.len(), left[0].1.as_str()), (1, "w/a"));
+        assert!(both.contains(&left[0]));
     }
 
     #[test]

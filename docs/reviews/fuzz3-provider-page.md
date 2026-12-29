@@ -41,6 +41,7 @@ Started `CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locke
 | --- | --- | --- | --- | --- |
 | low | A partially used limit with 99.5% or 99.99% remaining rounded to `100% left`, making it read as exactly full. | `src/interactive/panel/usage.rs:29` | fixed: values over 99% and below 100% read `over 99% left` | `plan_rows_do_not_round_partial_availability_to_full` (failed before, passes) |
 | low | A positive per-million-token price of 0.0004 rendered as `$0.00`; a price of 1e100 expanded to a 300+ character fixed-point amount. | `src/session_picker.rs:1331` | fixed: sub-micro values and values at least 1e9 use scientific notation; other sub-milli values use up to six decimals | `model_prices_keep_tiny_and_huge_costs_distinguishable` (failed before, passes) |
+| low | Two valid non-email account names, `Claude · Alex Work Account` and `Claude · Alex Home Account`, both shorten to `Claude…Account` at a 14-column title width. | `src/interactive/panel/view.rs:190` | not fixed: retaining the differing middle text needs list-aware disambiguation | `fuzz_round2_long_account_names_keep_their_distinction` (temporary test failed; removed, as no small local fix was clear) |
 
 The model-list temporary loop used seed `0x6d6f64656c`: 3,000 generated lists (0, 1 or 200 items) and 145,636 returned rows checked against an independent two-field score calculation, across global, provider and missing tabs and scoped/unscoped modes. It included Unicode, emoji, RTL, combining marks, escape and tab text, phrase and regex queries, malformed regex and empty results. It checked clipping at all 220 widths for each generated sample (660,000 checks). It passed and was removed.
 
@@ -51,3 +52,5 @@ The price temporary loop used seed `0x7072696365`: 10,000 generated positive fin
 The built binary ran with `--offline` in a Python PTY (tmux was not installed). Temporary `auth.json` used `invented-offline-token`; `models-store.json` was `{}`; `models.json` named an `.invalid` address; `accounts.json` contained 200 Claude account records. A short capture showed `/provider` with those rows and `180 more`; separate captures showed the `/model` selector, `/usage` and `/panel usage`. A seeded PTY run (`0x7074793202`) stayed alive for 180 seconds while sending 4,462 key events, making 300 resizes across widths 1–220 and heights 1–80, and rewriting `models.json` 37 times. No panic or early exit was observed. No provider request was made.
 
 DST/year-boundary balance dates and a live refresh key race were not specifically reached.
+
+The 14-column account-name collision was reproduced by the temporary panel test above; both shortened results were `Claude…Account`. It was removed and not committed.

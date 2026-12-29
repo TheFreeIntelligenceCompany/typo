@@ -3617,7 +3617,9 @@ impl Agent {
         // A subagent keeps the account it began with, also when it is continued later.
         let in_use = crate::resources::agent_dir().map(|dir| crate::accounts::claude_in_use(&dir).id).unwrap_or_else(|_| crate::accounts::FIRST.into());
         let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
-        host.pinned = crate::claude_code::pinned_account(subagent, newest.as_ref().map(|known| known.account.as_str()), &in_use);
+        // The account its parent started it with comes first; then that of its conversation.
+        let from_parent = crate::resources::agent_dir().ok().and_then(|dir| crate::accounts::pinned_here(&dir, crate::claude_code::PROVIDER));
+        host.pinned = crate::claude_code::pinned_account(subagent, from_parent.as_deref().or(newest.as_ref().map(|known| known.account.as_str())), &in_use);
         host.known = newest;
         let host = std::sync::Arc::new(std::sync::Mutex::new(host));
         self.claude = Some(host.clone());

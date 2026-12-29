@@ -360,6 +360,28 @@ pub(crate) fn same_as<'a>(known: &'a [(String, Status)], new: &Status) -> Option
     known.iter().find(|(_, status)| status.signed_in && status.email.as_deref() == Some(email) && status.org == new.org).map(|(id, _)| id.as_str())
 }
 
+/// The accounts a subagent was started with, from its parent: `claude-code=a2;openai-codex=first`.
+pub(crate) const ENV_PINS: &str = "TYPO_SUBAGENT_ACCOUNTS";
+
+/// The accounts in use now, for a subagent that starts now.
+pub(crate) fn pins_now() -> String {
+    let Ok(dir) = crate::resources::agent_dir() else { return String::new() };
+    [crate::claude_code::PROVIDER, crate::plan_usage::CODEX].iter()
+        .map(|provider| format!("{provider}={}", in_use_id(&dir, provider))).collect::<Vec<_>>().join(";")
+}
+
+/// The account `pins` names for `provider`, when it is still saved; else none.
+pub(crate) fn pinned(pins: &str, provider: &str, accounts: &Accounts) -> Option<String> {
+    let id = pins.split(';').find_map(|pin| pin.strip_prefix(provider)?.strip_prefix('='))?;
+    accounts.list.iter().any(|account| account.id == id).then(|| id.to_owned())
+}
+
+/// This process's own pin for `provider`, when it is a subagent its parent gave accounts to.
+pub(crate) fn pinned_here(agent_dir: &Path, provider: &str) -> Option<String> {
+    let pins = std::env::var(ENV_PINS).ok().filter(|pins| !pins.is_empty())?;
+    pinned(&pins, provider, &load(agent_dir, provider, FIRST_NAME))
+}
+
 /// What an account's menu offers, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Entry {
@@ -517,6 +539,18 @@ mod tests {
         assert_eq!(same_as(&known, &status("me@example.com", "o1")), Some(FIRST), "the first account counts");
         assert_eq!(same_as(&known, &status("me@example.com", "o2")), None, "another organisation is another account");
         assert_eq!(same_as(&known, &Status { email: None, ..status("x", "o1") }), None);
+    }
+
+    #[test]
+    fn a_subagent_keeps_the_accounts_it_started_with_while_they_exist() {
+        let mut accounts = Accounts::first("personal");
+        let work = accounts.add("work", None);
+        let pins = format!("claude-code={work};openai-codex=first");
+        assert_eq!(pinned(&pins, "claude-code", &accounts), Some(work.clone()));
+        assert_eq!(pinned(&pins, "openai-codex", &accounts).as_deref(), Some(FIRST));
+        accounts.remove(&work);
+        assert_eq!(pinned(&pins, "claude-code", &accounts), None, "gone: the one in use");
+        assert_eq!(pinned("", "claude-code", &accounts), None);
     }
 
     #[test]

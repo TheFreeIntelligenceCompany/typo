@@ -3588,6 +3588,7 @@ impl SubagentManager {
             .flatten();
 
         let spawn_spec = ChildLaunchSpec {
+            accounts: crate::accounts::pins_now(),
             policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
@@ -4652,6 +4653,7 @@ impl SubagentManager {
             .env(ENV_BUS_TOKEN, &bus_token)
             .env(ENV_SUBAGENT_RULE_ANCHOR, self.rule_anchor())
             .env(ENV_SUBAGENT_ID, &spec.id)
+            .env(crate::accounts::ENV_PINS, &spec.accounts)
             .env(ENV_SUBAGENT_HANDLE, &spec.handle)
             .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
             .env(ENV_SUBAGENT_ROOT, &self.config.root_id)
@@ -5462,6 +5464,9 @@ pub(crate) struct ChildLaunchSpec {
     pub result_file: Option<PathBuf>,
     /// Session file that lets `send_message` continue this child after it finishes.
     conversation: Option<PathBuf>,
+    /// The subscription accounts in use when it started (`accounts::pins`): a continued agent
+    /// keeps them.
+    accounts: String,
     pub coordinator_profile: Option<String>,
 }
 
@@ -6265,7 +6270,7 @@ mod tests {
                 provider: provider.into(), model: "m".into(), thinking: None, service_tier: None, api_key: None,
                 custom_base_url: None, custom_api: None, known_providers: vec![], custom_providers: vec![],
             },
-            background: false, persistent_session_id: Some("keep-1".into()), result_file: None, conversation: None,
+            background: false, persistent_session_id: Some("keep-1".into()), result_file: None, conversation: None, accounts: String::new(),
             coordinator_profile: None,
         };
         mgr.resumable.lock().unwrap().insert("sa-1".into(), spec);

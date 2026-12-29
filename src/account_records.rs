@@ -127,8 +127,11 @@ pub(crate) fn account_for_request(dir: &std::path::Path, provider: &str) -> Stri
     if !subagent || !crate::accounts::several(provider) {
         return in_use;
     }
+    // The account its parent started it with, also when it is continued; else the one in use at
+    // its first request.
     let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
-    pinned.entry(provider.to_owned()).or_insert(in_use).clone()
+    let from_parent = crate::accounts::pinned_here(dir, provider);
+    pinned.entry(provider.to_owned()).or_insert_with(|| from_parent.unwrap_or(in_use)).clone()
 }
 
 /// A sign-in from `/login` for `provider`. The same vendor account as the one in use updates it

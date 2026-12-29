@@ -79,11 +79,17 @@ fn figures_key(provider: &str, active: &str) -> String {
     if !crate::accounts::several(provider) || active.is_empty() { provider.to_owned() } else { crate::plan_usage::key(provider, active) }
 }
 
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn stamp(path: &std::path::Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 /// auth.json for the page, read again only when its file stamp changed: the page draws often.
 fn auth_now(dir: &std::path::Path) -> Option<std::sync::Arc<json::JsonValue>> {
-    type Stamp = Option<(std::time::SystemTime, u64)>;
     static READ: std::sync::Mutex<Option<(Stamp, std::sync::Arc<json::JsonValue>)>> = std::sync::Mutex::new(None);
-    let stamp: Stamp = std::fs::metadata(dir.join("auth.json")).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let stamp = stamp(&dir.join("auth.json"));
     let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, auth)) = read.as_ref().filter(|(known, _)| *known == stamp && stamp.is_some()) {
         return Some(auth.clone());
@@ -187,6 +193,8 @@ fn claude_billed_words(unanswered: bool) -> &'static str {
 /// What the background gave since the last tick.
 #[derive(Default, PartialEq)]
 struct Live {
+    // Rows and details can change in another window without any new usage figures.
+    account_files: [Stamp; 2],
     accounts: Vec<(String, Account)>,
     claude: Option<ClaudeNow>,
     plans: Vec<(String, Plan)>,
@@ -556,7 +564,7 @@ fn files() -> Vec<Option<(std::time::SystemTime, u64)>> {
     let Ok(dir) = crate::resources::agent_dir() else { return Vec::new() };
     ["auth.json", "models.json"]
         .iter()
-        .map(|name| std::fs::metadata(dir.join(name)).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
+        .map(|name| stamp(&dir.join(name)))
         .collect()
 }
 
@@ -640,6 +648,7 @@ pub(super) fn show(
     let mut claude_now: Option<ClaudeNow> = None;
     // Files are looked at once a second; what came from the background, on every tick.
     let mut looked: Option<Instant> = None;
+    let mut account_files = [None; 2];
     // Dropped on the way out, which cancels what is still being read.
     let mut reader = crate::balance::Reader::default();
     let mut term = Terminal::open(Mode::TreeSelector)?;
@@ -649,6 +658,9 @@ pub(super) fn show(
         let second = looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         if second {
             looked = Some(Instant::now());
+            if let Ok(dir) = crate::resources::agent_dir() {
+                account_files = ["accounts.json", "auth.json"].map(|name| stamp(&dir.join(name)));
+            }
             crate::plan_usage::refresh_codex(registry, offline);
             if !ids.is_empty() && !offline {
                 look_up(&ids, registry);
@@ -689,7 +701,7 @@ pub(super) fn show(
             || crate::plan_usage::reading_codex()
             || claude.as_ref().is_some_and(|c| c.reading);
         settled = settled || show_sentence(running, opened.elapsed());
-        Live { accounts, claude, plans: crate::plan_usage::all(), resolving, settled }
+        Live { account_files, accounts, claude, plans: crate::plan_usage::all(), resolving, settled }
     });
     // A read of Claude's limits stops with the page; it is reaped in the background.
     crate::claude_code::stop_limits();

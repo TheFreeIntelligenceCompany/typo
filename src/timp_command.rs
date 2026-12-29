@@ -1935,7 +1935,14 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
         Some((head, tail)) => (head.to_ascii_lowercase(), tail.trim()),
         None => (trimmed.to_ascii_lowercase(), ""),
     };
-    match cmd.as_str() {
+    // When the user types bare `/timp` and no wallet exists yet, jump straight to setup
+    // instead of showing a status page that just says "not initialized".
+    let cmd = if cmd.is_empty() && wallet_key_path().ok().is_none_or(|p| !p.is_file()) {
+        "setup"
+    } else {
+        &cmd
+    };
+    match cmd {
         "" | "status" => {
             let rpc_url = timp::rpc_url();
             let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
@@ -2123,6 +2130,11 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                 "  Suggested:    $1-$5 USDC + ~$0.05 {} ETH for gas, then switch models with {}",
                 network.name,
                 crate::canvas::accent("/model")
+            );
+            let _ = writeln!(
+                out,
+                "  {}",
+                crate::canvas::muted("Unused USDC is reclaimable via /timp withdraw")
             );
             out.trim_end().to_owned()
         }

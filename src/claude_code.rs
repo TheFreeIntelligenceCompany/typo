@@ -1228,6 +1228,18 @@ fn sign_in_env(command: &mut Command, config: Option<&Path>, use_key: Option<boo
     }
 }
 
+/// The external Claude harness's sign-in: the account the child's turn fixed (`pins`, as a
+/// parent passes them on), by its folder alone through [`sign_in_env`]; the first account keeps
+/// the terminal's, with the saved answer on what pays. A pinned account that is gone stops it
+/// with the sentence a request gets.
+pub(crate) fn harness_sign_in(command: &mut Command, agent_dir: &Path, pins: &str) -> Result<(), Error> {
+    let pins = crate::accounts::Pins::parse(pins, agent_dir);
+    let account = crate::accounts::claude_account(agent_dir, pins.pin(PROVIDER))?;
+    let use_key = if account.dir.is_some() { None } else { use_key()? };
+    sign_in_env(command, account.dir.as_deref(), use_key);
+    Ok(())
+}
+
 /// `claude auth <what>` for the account in `config`, with Typo's secrets kept out.
 pub(crate) fn auth_command(config: Option<&Path>, what: &str) -> Result<Command, Error> {
     let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
@@ -1749,6 +1761,26 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn the_external_harness_runs_on_the_pinned_folder_and_stops_when_it_is_gone() {
+        let dir = std::env::temp_dir().join(format!("typo-harness-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let work = crate::accounts::change(&dir, PROVIDER, |now| Ok(now.add("work", Some(dir.join("work"))))).unwrap();
+        let pins = format!("{PROVIDER}={work}");
+        let mut command = Command::new("claude");
+        command.env("ANTHROPIC_API_KEY", "made-up-key");
+        harness_sign_in(&mut command, &dir, &pins).unwrap();
+        let env: HashMap<_, _> = command.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+        assert_eq!(env["CLAUDE_CONFIG_DIR"].as_deref(), Some(dir.join("work").to_string_lossy().as_ref()));
+        assert_eq!(env["ANTHROPIC_API_KEY"], None, "the terminal's key is left out for an added folder");
+        crate::accounts::change(&dir, PROVIDER, |now| { now.remove(&work); Ok(()) }).unwrap();
+        let error = harness_sign_in(&mut Command::new("claude"), &dir, &pins).unwrap_err().to_string();
+        // The child got the id alone; its name went with the account.
+        assert_eq!(error, crate::accounts::gone("Claude", &work, ""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

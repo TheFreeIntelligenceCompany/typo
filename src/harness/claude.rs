@@ -207,6 +207,8 @@ pub(crate) fn run(
         cmd.arg("--permission-mode").arg(perm);
     }
 
+    // The account the child's turn fixed, signed in by its folder alone, as Typo's own requests are.
+    crate::claude_code::harness_sign_in(&mut cmd, &crate::resources::agent_dir()?, &ctx.spec.accounts)?;
     scrub_typo_secrets(&mut cmd);
     configure_isolated_process_group(&mut cmd);
     cmd.stdin(Stdio::piped())

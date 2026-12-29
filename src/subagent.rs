@@ -5658,7 +5658,7 @@ pub(crate) struct ChildLaunchSpec {
     conversation: Option<PathBuf>,
     /// The subscription accounts in use when it started (`accounts::pins`): a continued agent
     /// keeps them.
-    accounts: String,
+    pub(crate) accounts: String,
     pub coordinator_profile: Option<String>,
 }
 

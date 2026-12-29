@@ -806,7 +806,12 @@ mod tests {
         for path in ["build.rs", "member/build.rs", "BUILD.RS", "rust-toolchain", "rust-toolchain.toml", "other/Cargo.toml"] {
             assert!(ask(path).is_some(), "{path}");
         }
-        assert_eq!(ask("Cargo.toml"), None, "the tracked manifest itself");
+        // `build = "any.rs"` in the manifest would get past the build.rs rule; the lock
+        // file picks which published crates (and their build scripts) run.
+        for path in ["Cargo.toml", "member/Cargo.toml", "Cargo.lock"] {
+            assert!(ask(path).is_some(), "{path}");
+            assert!(must_ask_user("edit", &object! { path: path, edits: [{ oldText: "a", newText: "b" }] }, &cwd, true).is_some(), "{path}");
+        }
         asks(&cwd, &["touch build.rs", "cp src/lib.rs build.rs", "mkdir -p x && touch x/Cargo.toml"]);
         let bare = std::env::temp_dir().join(format!("typo-answer-nomanifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&bare);

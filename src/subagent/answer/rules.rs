@@ -225,7 +225,7 @@ fn instruction_file(name: &str) -> bool {
 const BARE_PARTS: [&str; 4] = ["HEAD", "config", "objects", "refs"];
 
 /// A file or folder a permitted command would later run or read as settings: instruction
-/// files, cargo's build script and toolchain, a new `Cargo.toml`, and the parts of a
+/// files, cargo's build script, toolchain, manifest and lock file, and the parts of a
 /// repository beside the others. `path` is where it would be created or changed.
 pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().into_owned();
@@ -236,8 +236,10 @@ pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
     if matches!(lower.as_str(), "build.rs" | "rust-toolchain" | "rust-toolchain.toml") {
         return Some("It changes how cargo builds the project.".into());
     }
-    if lower == "cargo.toml" && std::fs::symlink_metadata(path).is_err() {
-        return Some("A new Cargo.toml changes what cargo builds.".into());
+    // A manifest can name any file as its build script (`build = "x.rs"`), and the lock
+    // file picks which published crates, with their build scripts, are used.
+    if matches!(lower.as_str(), "cargo.toml" | "cargo.lock") {
+        return Some("It changes what cargo builds and runs.".into());
     }
     if let Some(part) = BARE_PARTS.iter().find(|p| p.eq_ignore_ascii_case(&name)) {
         let parent = path.parent()?;

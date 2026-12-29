@@ -26,6 +26,29 @@ pub(crate) struct Plan {
     pub reset_credits: u64,
 }
 
+impl Plan {
+    /// The highest share used now of its limits, 0 to 100: a limit whose reset time has passed
+    /// counts as empty, as the footer shows it.
+    pub(crate) fn used_now(&self) -> Option<f64> {
+        self.windows.iter().map(Window::percent).reduce(f64::max)
+    }
+
+    /// When the limits that are used up now are back (seconds since 1970), 0 when not said.
+    pub(crate) fn back(&self) -> u64 {
+        self.windows.iter().filter(|w| w.percent() >= 100.0).map(|w| w.resets).max().unwrap_or(0)
+    }
+}
+
+/// The figures of one account, by its figures key; never another account's.
+pub(crate) fn of(key: &str) -> Option<Plan> {
+    plans().get(key).filter(|plan| !plan.windows.is_empty()).cloned()
+}
+
+#[cfg(test)]
+pub(crate) fn put(key: &str, plan: Plan) {
+    plans().insert(key.to_owned(), plan);
+}
+
 static PLANS: Mutex<BTreeMap<String, Plan>> = Mutex::new(BTreeMap::new());
 static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 /// When a provider's figures last came in.
@@ -48,10 +71,13 @@ pub(crate) fn all() -> Vec<(String, Plan)> {
     plans().iter().filter(|(_, plan)| !plan.windows.is_empty()).map(|(name, plan)| (name.clone(), plan.clone())).collect()
 }
 
-/// The sign-in changed: what is known belongs to another account.
-pub(crate) fn forget(provider: &str) {
-    plans().remove(provider);
-    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).remove(provider);
+/// The sign-in of the account with figures key `key` changed: what is known of it belongs to
+/// another sign-in. Its figures go, its read timer too, and a read still running for it is
+/// dropped when it answers (it no longer matches [`ASKED`]).
+pub(crate) fn forget(key: &str) {
+    plans().remove(key);
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    ASKED.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
 }
 
 fn updated_now(key: &str) {
@@ -248,14 +274,36 @@ fn line(plan: &Plan, resets: bool) -> String {
     }).collect::<Vec<_>>().join(" · ")
 }
 
-/// For the footer of a chat on `provider`; without the reset times where it is narrow.
-pub(crate) fn footer(provider: &str, resets: bool) -> Option<String> {
-    plans().get(provider).map(|plan| line(plan, resets)).filter(|text| !text.is_empty())
+/// For the footer of a chat, by the figures key of its account; without the reset times where
+/// it is narrow.
+pub(crate) fn footer(key: &str, resets: bool) -> Option<String> {
+    plans().get(key).map(|plan| line(plan, resets)).filter(|text| !text.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn figures_belong_to_one_account_and_a_passed_reset_counts_as_empty() {
+        let full = |resets: u64| Window { key: (300, String::new()), used: 100.0, resets };
+        let gone_by = Plan { windows: vec![full(now() - 5)], reset_credits: 0 };
+        assert_eq!((gone_by.used_now(), gone_by.back()), (Some(0.0), 0));
+        let later = Plan { windows: vec![full(now() + 600), Window { key: (WEEK, String::new()), used: 40.0, resets: now() + 9000 }], reset_credits: 0 };
+        assert_eq!((later.used_now(), later.back()), (Some(100.0), now() + 600));
+        // Kept by account; another account's are never found in its place.
+        let first = "test-figures";
+        let second = key(first, "c0123456789ab");
+        plans().insert(first.to_owned(), later.clone());
+        assert!(of(&second).is_none());
+        // A sign-in that changed forgets its own figures, timer and pending read alone.
+        plans().insert(second.clone(), later.clone());
+        ASKED.lock().unwrap().insert(second.clone(), (Instant::now(), "w/u".into()));
+        forget(&second);
+        assert!(of(&second).is_none() && !ASKED.lock().unwrap().contains_key(&second));
+        assert_eq!(of(first), Some(later));
+        forget(first);
+    }
 
     #[test]
     fn both_subscriptions_are_read_and_shown_alike() {

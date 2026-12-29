@@ -382,13 +382,10 @@ pub(crate) fn at_limit(accounts: &Accounts, left: impl Fn(&str) -> Option<Left>,
 /// Another account of `provider` to offer when the one in use is at its limit: words naming it,
 /// and its id when there is one to switch to. Nothing is switched here.
 pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, accounts: &Accounts, signed_out: impl Fn(&str) -> bool) -> Option<(String, Option<String>)> {
-    let plans = crate::plan_usage::all();
+    // Reset-aware: a limit whose reset time has passed is available again.
     let left = |id: &str| {
-        let key = crate::plan_usage::key(provider, id);
-        let (_, plan) = plans.iter().find(|(k, _)| *k == key)?;
-        let used = plan.windows.iter().map(|w| w.used).reduce(f64::max)?;
-        let back = plan.windows.iter().filter(|w| w.used >= 100.0).map(|w| w.resets).max().unwrap_or(0);
-        Some(Left { used, back })
+        let plan = crate::plan_usage::of(&crate::plan_usage::key(provider, id))?;
+        Some(Left { used: plan.used_now()?, back: plan.back() })
     };
     let name = |id: &str| label(provider_label, accounts, id);
     match at_limit(accounts, left, signed_out) {
@@ -710,6 +707,26 @@ mod tests {
         assert!(accounts.better(&used(80.0, 0.0)).is_none(), "not low yet");
         assert!(accounts.better(&used(95.0, 70.0)).is_none(), "not clearly more");
         assert!(accounts.better(&|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
+    }
+
+    #[test]
+    fn an_account_whose_limit_has_reset_is_offered_at_the_limit() {
+        use crate::plan_usage::{Plan, Window};
+        let now = crate::session::millis() / 1000;
+        let provider = "test-offer";
+        let accounts = Accounts::of(vec![
+            Account { id: FIRST.into(), name: "personal".into(), dir: None },
+            Account { id: "a1".into(), name: "work".into(), dir: None },
+        ], FIRST.into());
+        // "work" was used up, but its reset time has passed: it is full again, as the footer says.
+        let full = |resets| Plan { windows: vec![Window { key: (300, String::new()), used: 100.0, resets }], reset_credits: 0 };
+        crate::plan_usage::put(&crate::plan_usage::key(provider, "a1"), full(now - 5));
+        let (words, id) = other_account_at_limit(provider, "Claude", &accounts, |_| false).unwrap();
+        assert_eq!((words.as_str(), id.as_deref()), ("Claude · work has 100% left.", Some("a1")));
+        // Still before its reset: used up, and when it is back is said.
+        crate::plan_usage::put(&crate::plan_usage::key(provider, "a1"), full(now + 7200));
+        let (words, id) = other_account_at_limit(provider, "Claude", &accounts, |_| false).unwrap();
+        assert!(id.is_none() && words.contains("used up too"), "{words}");
     }
 
     #[test]

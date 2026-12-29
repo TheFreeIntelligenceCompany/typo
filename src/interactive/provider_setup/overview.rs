@@ -56,6 +56,16 @@ fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
     Some(crate::accounts::of_provider(&dir, &p.id)).filter(|accounts| accounts.list.len() > 1)
 }
 
+/// The figures key of a provider's row with one account: that account's, also when it is not
+/// the first (a Codex sign-in has an id of its own).
+fn own_key(p: &SavedProvider) -> String {
+    if !crate::accounts::several(&p.id) {
+        return p.id.clone();
+    }
+    let id = crate::resources::agent_dir().map(|dir| crate::accounts::of_provider(&dir, &p.id).active).unwrap_or_default();
+    if id.is_empty() { p.id.clone() } else { crate::plan_usage::key(&p.id, &id) }
+}
+
 /// auth.json for the page, read again only when its file stamp changed: the page draws often.
 fn auth_now(dir: &std::path::Path) -> Option<std::sync::Arc<json::JsonValue>> {
     type Stamp = Option<(std::time::SystemTime, u64)>;
@@ -175,8 +185,9 @@ fn fallback(claude: bool) -> &'static str {
 }
 
 /// The value at the right of a row: a subscription's tightest limit, a balance, or a status.
-fn note(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, resolving: bool, now: u64) -> ((Tone, String), Option<f64>) {
-    if let Some((left, value, tone)) = plan(&p.id).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
+/// `key`: the figures key of the account the row is for, never another account's.
+fn note(p: &SavedProvider, key: &str, account: Option<&Account>, claude: Option<&ClaudeNow>, resolving: bool, now: u64) -> ((Tone, String), Option<f64>) {
+    if let Some((left, value, tone)) = plan(key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
         return ((tone, value), Some(left));
     }
     if p.id == crate::claude_code::PROVIDER {
@@ -220,7 +231,7 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
                         None if sign_in_of(&p.id, &each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
                         None if p.id == crate::claude_code::PROVIDER && crate::claude_code::no_limits_given(&each.id) => ((Tone::Dim, "no limits given".to_owned()), Some(-1.0)),
-                        None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
+                        None if each.id == accounts.active => note(p, &key, None, live.claude.as_ref(), live.resolving, now),
                         None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
                     };
                     let in_use = p.active && each.id == accounts.active;
@@ -236,7 +247,7 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                 }
                 continue;
             }
-            let (note, meter) = note(p, account, live.claude.as_ref(), live.resolving, now);
+            let (note, meter) = note(p, &own_key(p), account, live.claude.as_ref(), live.resolving, now);
             items.push(Item {
                 id: format!("{i}"),
                 group: name.into(),
@@ -331,7 +342,7 @@ fn detail(
         Some(c) if is_claude => c.status.as_str(),
         _ => p.status.as_str(),
     };
-    let ((_, title_note), _) = note(p, account, claude, resolving, now);
+    let ((_, title_note), _) = note(p, &own_key(p), account, claude, resolving, now);
     if let Some(line) = status_line(status, p.model.as_deref(), &title_note) {
         lines.push(dim(line));
     }
@@ -407,8 +418,7 @@ fn said(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, offse
     // The account in use speaks first: low, with another of the same provider clearly fuller.
     for p in saved {
         let Some(several) = accounts_of(p) else { continue };
-        let used = |id: &str| plan(&crate::plan_usage::key(&p.id, id))
-            .and_then(|plan| plan.windows.iter().map(|window| window.used).reduce(f64::max));
+        let used = |id: &str| plan(&crate::plan_usage::key(&p.id, id)).and_then(|plan| plan.used_now());
         if let Some(sentence) = crate::accounts::better_sentence(&short_name(p), &several, used) {
             return Some(sentence);
         }
@@ -419,7 +429,7 @@ fn said(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, offse
             // The figures and the name of the account in use.
             let (key, name) = match accounts_of(p) {
                 Some(several) => (crate::plan_usage::key(&p.id, &several.active), crate::accounts::label(&short_name(p), &several, &several.active)),
-                None => (p.id.clone(), short_name(p)),
+                None => (own_key(p), short_name(p)),
             };
             let plan = plan(&key)?;
             let window = crate::balance::tightest(&plan.windows, now)?;

@@ -99,8 +99,24 @@ fn tokens(ctx: &Ctx) -> (u64, u64, u64) {
     (n("cacheRead"), n("input").saturating_add(n("cacheWrite")), n("output"))
 }
 
-fn plan_name(provider: &str) -> &'static str {
-    if provider == crate::plan_usage::CODEX { "Codex" } else { "Claude" }
+/// The title of a figures key (`provider` or `provider#account`): the provider, and the
+/// account's saved name when it has several. None for an account that is no longer saved.
+fn plan_name(key: &str) -> Option<String> {
+    let dir = crate::resources::agent_dir().ok();
+    plan_title(key, |provider| dir.as_ref().map(|dir| crate::accounts::of_provider(dir, provider)))
+}
+
+fn plan_title(key: &str, accounts_of: impl Fn(&str) -> Option<crate::accounts::Accounts>) -> Option<String> {
+    let (provider, id) = key.split_once('#').unwrap_or((key, crate::accounts::FIRST));
+    let label = match provider {
+        crate::plan_usage::CODEX => "Codex",
+        crate::claude_code::PROVIDER => "Claude",
+        other => other,
+    };
+    match accounts_of(provider).filter(|_| crate::accounts::several(provider)) {
+        Some(accounts) => accounts.list.iter().any(|a| a.id == id).then(|| crate::accounts::label(label, &accounts, id)),
+        None => Some(label.to_owned()),
+    }
 }
 
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
@@ -123,7 +139,8 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let now = crate::session::millis() / 1000;
     items.extend(crate::plan_usage::all().into_iter().filter_map(|(provider, plan)| {
         let (left, value, tone) = plan_row(&plan, now)?;
-        Some(Item { note: (tone, format!("{value} left")), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", plan_name(&provider), String::new()) })
+        let title = plan_name(&provider)?;
+        Some(Item { note: (tone, format!("{value} left")), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", &title, String::new()) })
     }));
     if let Some(credits) = &ctx.credits {
         let note = match credits {
@@ -273,5 +290,24 @@ mod tests {
         assert_eq!(super::plan_lines(&fast, 40, 2 * day, 0, 1.0)[2].1, "Runs out around Tuesday, back on Thursday");
         let today = crate::plan_usage::Plan { windows: vec![window(10_080, 90.0, 7 * day)], reset_credits: 0 };
         assert_eq!(super::plan_lines(&today, 40, 4 * day, 0, 1.0)[2].1, "Runs out around 10:40, back on Thursday");
+    }
+}
+
+#[cfg(test)]
+mod plan_title_tests {
+    use crate::accounts::{Account, Accounts, FIRST};
+
+    #[test]
+    fn a_subscription_row_names_its_provider_and_account() {
+        let codex = Accounts::of(vec![
+            Account { id: "c1".into(), name: "personal".into(), dir: None },
+            Account { id: "c2".into(), name: "work".into(), dir: None },
+        ], "c1".into());
+        let claude = Accounts::of(vec![Account { id: FIRST.into(), name: "main".into(), dir: None }], FIRST.into());
+        let of = |provider: &str| Some(if provider == "openai-codex" { codex.clone() } else { claude.clone() });
+        assert_eq!(super::plan_title("openai-codex#c2", of).as_deref(), Some("Codex · work"));
+        assert_eq!(super::plan_title("openai-codex#c1", of).as_deref(), Some("Codex · personal"));
+        assert_eq!(super::plan_title("claude-code", of).as_deref(), Some("Claude"));
+        assert_eq!(super::plan_title("openai-codex#gone", of), None, "a removed account has no row");
     }
 }

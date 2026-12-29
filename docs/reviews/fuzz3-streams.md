@@ -42,7 +42,7 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 - Seed `0xbad020261229`: 20,000 random Bedrock header/frame byte inputs, each up to 95 bytes, through `Headers::parse` and `frame`; no panic observed.
 - Seed `0xa0720261229`: 10,000 arbitrary byte sequences, up to 255 bytes, through `oauth_http::callback_request`; no panic or over-read observed.
 - Seed `0x7e7a20261229`: 10,000 generated signed/scientific `Retry-After` values across exponents -40 through 215; results were finite or absent after the overflow fix.
-- Seed `0xe77020261229`: 10,000 generated HTTP error bodies (HTML, nested JSON, empty, and arbitrary text), six API identifiers, odd model names, and periodic key echoes; no panic, oversized formatted error, or key echo observed.
+- Seed `0xe77020261229`: 10,000 generated HTTP error bodies (HTML, nested JSON, empty, and arbitrary text), six API identifiers, odd provider identifiers, and periodic key echoes; no panic, oversized formatted error, or key echo observed.
 - Direct HTTP error body probes: JSON 401 messages echoing the sentinel key verbatim and as a JSON Unicode escape. The raw case failed before the first fix; the escaped case failed before the follow-up and passed after it.
 - A direct Pi-messages state sequence with a started tool call and terminal `done` but no `toolcall_end` failed before the fix and passed after it.
 - `bedrock::stream::tests`: 6 passed. No provider key or sign-in was available; no external service was contacted.

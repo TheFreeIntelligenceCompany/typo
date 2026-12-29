@@ -1315,8 +1315,8 @@
         if (entry.type === 'compaction') {
           return `<div class="compaction" id="${entryDomId}" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
             <div class="compaction-label">[compaction]</div>
-            <div class="compaction-collapsed">Compacted from ${entry.tokensBefore.toLocaleString()} tokens</div>
-            <div class="compaction-content"><strong>Compacted from ${entry.tokensBefore.toLocaleString()} tokens</strong>\n\n${escapeHtml(entry.summary)}</div>
+            <div class="compaction-collapsed">Compacted from ${escapeHtml(Number(entry.tokensBefore).toLocaleString())} tokens</div>
+            <div class="compaction-content"><strong>Compacted from ${escapeHtml(Number(entry.tokensBefore).toLocaleString())} tokens</strong>\n\n${escapeHtml(entry.summary)}</div>
           </div>`;
         }
 

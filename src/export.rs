@@ -828,4 +828,29 @@ mod may_replace_tests {
         let Ok(output) = output else { return };
         assert_eq!(String::from_utf8_lossy(&output.stdout), "100000 e99999\n", "{}", String::from_utf8_lossy(&output.stderr));
     }
+
+    /// The viewer renders what the file says: a foreign session may hold text where a number belongs.
+    #[test]
+    fn a_compaction_with_text_for_its_token_count_stays_text_in_the_viewer() {
+        let script = include_str!("../assets/export/template.js");
+        let cut = |a: &str, b: &str| {
+            let from = script.find(a).unwrap();
+            &script[from..from + script[from..].find(b).unwrap()]
+        };
+        let program = format!(
+            "{}\n{}\n{}\n{}\n\
+             const html = renderEntry({{ id: 'c1', type: 'compaction', timestamp: 1, summary: 's', tokensBefore: '<img src=x onerror=alert(1)>' }});\n\
+             console.log(html.includes('<img') ? 'INJECTED' : 'ok');",
+            cut("      function escapeHtml(", "      function sanitizeMarkdownUrl("),
+            cut("      function formatTimestamp(", "      function replaceTabs("),
+            cut("      function renderCopyLinkButton(", "      function renderEntry("),
+            cut("      function renderEntry(", "      function computeStats("),
+        );
+        let path = std::env::temp_dir().join(format!("typo-viewer-text-{}.js", std::process::id()));
+        std::fs::write(&path, program).unwrap();
+        let output = std::process::Command::new("node").arg(&path).output();
+        std::fs::remove_file(&path).unwrap();
+        let Ok(output) = output else { return };
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "ok\n", "{}", String::from_utf8_lossy(&output.stderr));
+    }
 }

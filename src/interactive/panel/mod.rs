@@ -23,6 +23,7 @@ mod usage;
 pub(crate) mod view;
 
 pub(crate) use source::{Cost, Source};
+pub(crate) use usage::{plan_lines as usage_lines, plan_row as usage_row};
 pub(crate) use open::{idle, kept, live, open_first, parse, asked, take_asked, tell_kept};
 
 use crate::Error;

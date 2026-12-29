@@ -2,6 +2,7 @@
 mod endpoint;
 pub(crate) use endpoint::{crosses_internet_in_clear, is_local_host};
 mod keys;
+mod overview;
 mod save;
 mod setup;
 
@@ -1351,38 +1352,33 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     let mut typed = String::new();
     loop {
         let saved = saved_providers(agent)?;
-        let width = saved.iter().map(|p| crate::width::visible_width(&p.name)).max().unwrap_or(0).min(28);
-        let mut options: Vec<_> = saved
-            .iter()
-            .map(|p| {
-                let name = crate::session_picker::clipped_ellipsis(&p.name, width);
-                let pad = " ".repeat(width - crate::width::visible_width(&name));
-                let mark = if p.active { "✓" } else { " " };
-                format!("{mark} {name}{pad}  {}\t{}", p.status, p.id)
-            })
-            .collect();
+        let mut options: Vec<String> = Vec::new();
         options.push(format!("+ Connect a provider\tadd new login sign in key url address local {}", known_provider_words()));
         options.push("+ Add a model by its ID\tmanual custom".into());
         options.push("External coding agents\tclaude code codex opencode gemini cli harness".into());
         // As in `/login`: text that matches nothing goes to the last row, which can be an address.
         options.push("+ Add a provider by address\tanother url custom local server endpoint".into());
-        let title = "Your providers";
-        let title = if crate::freepi::tools::has_web_account() {
-            title.to_owned()
-        } else {
-            format!("{title}\nSigning in to FreePi with /login adds web search to any model.")
+        let mut said = std::mem::take(&mut note);
+        if said.is_empty() && !crate::freepi::tools::has_web_account() {
+            said = "Signing in to FreePi with /login adds web search to any model.".to_owned();
+        }
+        let picked = match overview::show(&saved, &mut typed, &mut at, &said)? {
+            None => return Ok(false),
+            Some(overview::Pick::Provider(index)) => Some(index),
+            Some(overview::Pick::Connect) => {
+                let title = "Connect";
+                let _esc = crate::modal::esc_says("back");
+                // Text that matched no provider goes to adding an address.
+                let start = (!typed.is_empty()).then_some(options.len() - 1);
+                let query = &mut typed;
+                match crate::session_picker::select_provider_or_new(title, &options, query, start, true)? {
+                    None => continue,
+                    Some(choice) => Some(saved.len() + choice),
+                }
+            }
         };
-        let title = match std::mem::take(&mut note) {
-            done if done.is_empty() => title,
-            done => format!("{title}\n{done}"),
-        };
-        let picked = {
-            let _esc = crate::modal::esc_says("close");
-            crate::session_picker::select_provider_or_new(&title, &options, &mut typed, at, true)?
-        };
-        at = picked;
         // A search that found its row is done; an address that is being added stays.
-        if picked.is_some_and(|index| index + 1 < options.len()) {
+        if picked.is_some_and(|index| index + 1 < saved.len() + options.len()) {
             typed.clear();
         }
         let _esc = crate::modal::esc_says("back");

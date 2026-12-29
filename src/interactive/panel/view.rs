@@ -385,14 +385,35 @@ pub(crate) fn screen(
     height: usize,
 ) -> (Vec<String>, Vec<Hit>) {
     if width < MIN.0 || height < MIN.1 {
-        let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc close")], width.max(8));
-        rows.resize(height, String::new());
-        rows.truncate(height);
-        return (rows, Vec::new());
+        return small(width, height);
+    }
+    let (tabs, hits) = header(open, waiting, width - 2);
+    chrome(tabs, hits, body, notice, search, width, height)
+}
+
+/// A screen with a title instead of the tabs, such as `/provider`: the title, then a
+/// quiet sentence when there is one.
+pub(crate) fn titled(title: &str, said: Option<&str>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    if width < MIN.0 || height < MIN.1 {
+        return small(width, height);
     }
     let inner = width - 2;
-    let (tabs, mut hits) = header(open, waiting, inner);
-    let mut rows = vec![tabs, Tone::Dim.paint(&"─".repeat(inner))];
+    let title = clean(title);
+    let said = said.map(clean).map(|s| crate::session_picker::clipped_ellipsis(&s, inner.saturating_sub(visible_width(&title) + 3))).unwrap_or_default();
+    let top = if said.is_empty() { Tone::Head.paint(&title) } else { format!("{}   {}", Tone::Head.paint(&title), Tone::Dim.paint(&said)) };
+    chrome(top, Vec::new(), body, notice, search, width, height)
+}
+
+fn small(width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc close")], width.max(8));
+    rows.resize(height, String::new());
+    rows.truncate(height);
+    (rows, Vec::new())
+}
+
+fn chrome(top: String, mut hits: Vec<Hit>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    let inner = width - 2;
+    let mut rows = vec![top, Tone::Dim.paint(&"─".repeat(inner))];
     rows.extend([search.row(inner), String::new()]);
     if !search.typing {
         hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });

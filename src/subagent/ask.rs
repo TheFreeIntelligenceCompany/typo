@@ -135,7 +135,7 @@ mod tests {
         let (answer, answered) = channel();
         waiting().as_mut().unwrap().push(("q2".into(), answer));
         assert!(deliver(r#"{"type":"permission_response","id":"q2","choice":"deny","reason":"Pushing was not part of the task.\u001b[2J"}"#));
-        assert_eq!(answered.recv().unwrap(), (PromptChoice::Deny, Some("Pushing was not part of the task.[2J".into())));
+        assert_eq!(answered.recv().unwrap(), (PromptChoice::Deny, Some("Pushing was not part of the task.".into())));
         let (answer, answered) = channel();
         waiting().as_mut().unwrap().push(("q3".into(), answer));
         assert!(deliver(r#"{"type":"permission_response","id":"q3","choice":"allow","reason":"ignored"}"#));

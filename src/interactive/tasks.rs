@@ -1115,10 +1115,15 @@ fn detail_lines(
     // People open an agent to see what it is doing or found, not what it was told. The open
     // view of a working agent follows its newest output, so there the output comes last.
     let following = full && is_working(r.status);
+    let answered: Vec<String> = crate::subagent::answer::detail_lines(&r.answered)
+        .iter()
+        .map(|line| crate::footer::truncate(line, width, "…"))
+        .collect();
     if following {
         section("Task", task.clone());
         section("Messages", messages.clone());
         section(steps_title, steps.clone());
+        section(crate::subagent::answer::HEADING, answered.clone());
     }
 
     if r.status == SubagentStatus::Failed {
@@ -1150,6 +1155,7 @@ fn detail_lines(
     section(title, body);
     if !following {
         section(steps_title, steps);
+        section(crate::subagent::answer::HEADING, answered);
         section("Messages", messages);
         section("Task", task);
     }

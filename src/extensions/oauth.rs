@@ -278,14 +278,6 @@ pub(crate) fn token_for(
 
 const CANCELLED: &str = "Request cancelled";
 
-/// Runs a token exchange: not at all when `cancel` already stopped the request, else to its end,
-/// with a cancellation of its own that nothing aborts, so that a rotated token is never lost.
-fn refresh_once_sent<T>(cancel: &Cancellation, exchange: impl FnOnce(&Cancellation) -> T) -> Result<T, Error> {
-    if cancel.aborted() {
-        return Err(CANCELLED.into());
-    }
-    Ok(exchange(&Cancellation::default()))
-}
 
 pub(crate) fn credential_with_validity(
     provider: &str,
@@ -348,10 +340,15 @@ pub(crate) fn credential_with_validity(
     // handed to the provider's toAuth unchanged. Only refreshed credentials
     // (which this process received from a provider) are validated.
     if expires_soon(&credential, validity.trigger()) {
-        // Once the exchange is sent, the old refresh token may be spent: Typo's own exchanges
-        // run to their time limit (curl `--max-time`) whatever the request does meanwhile, and
-        // a new token is saved before a cancellation counts. An extension's runs as it did.
-        let refreshed = refresh_once_sent(cancel, |cancel| if let Some(gateway) = gateway {
+        // Once an exchange is sent, the old refresh token may be spent: each of Typo's own runs to
+        // its time limit (curl `--max-time`) whatever the request does meanwhile, and its new token
+        // is saved before a cancellation counts (`oauth_http::until_sent`). Before every further
+        // attempt, retry, delay or discovery request the request's cancellation counts. An
+        // extension's refresh runs as it did.
+        if cancel.aborted() {
+            return Err(CANCELLED.into());
+        }
+        let refreshed = if let Some(gateway) = gateway {
             crate::radius_oauth::refresh(gateway, &credential, cancel)
         } else if openrouter {
             Ok(credential.clone())
@@ -369,27 +366,12 @@ pub(crate) fn credential_with_validity(
             crate::codex_oauth::refresh(&credential, cancel)
         } else {
             operation("oauth_refresh", &credential)
-        })?;
-        let next = refreshed.map_err(|error| sign_in_again(error, provider))?;
-        let latest = resources::update_json_if_locked(
-            &lock,
-            &path,
-            "auth.json",
-            || resources::auth_config(dir),
-            |doc| {
-                // Preserve a new login or logout which completed during the provider callback,
-                // and every other account's sign-in: only the record it came from is written.
-                if !accounts {
-                    if doc[provider] != credential {
-                        return Ok(false);
-                    }
-                    doc[provider] = next;
-                    return Ok(true);
-                }
-                crate::account_records::reconcile(doc, provider);
-                Ok(crate::account_records::write_back(doc, provider, account.as_deref(), &credential, &next))
-            },
-        )?;
+        };
+        let next = match refreshed {
+            Err(_) if cancel.aborted() => return Err(CANCELLED.into()),
+            refreshed => refreshed.map_err(|error| sign_in_again(error, provider))?,
+        };
+        let latest = save_refreshed(dir, &path, &lock, provider, account.as_deref(), &credential, next)?;
         credential = match &account {
             Some(id) => crate::account_records::record(&latest, provider, id).clone(),
             None => latest[provider].clone(),
@@ -405,6 +387,40 @@ pub(crate) fn credential_with_validity(
         }
     }
     Ok(credential)
+}
+
+/// Saves the answer of a refresh that was sent, under the auth lock the refresh holds: only the
+/// record it came from is written (Codex: the pinned account's, parked or in use), and a login
+/// or logout that happened meanwhile is kept. Returns the file as it is then.
+pub(crate) fn save_refreshed(
+    dir: &Path,
+    path: &Path,
+    lock: &resources::JsonLock,
+    provider: &str,
+    account: Option<&str>,
+    credential: &Value,
+    next: Value,
+) -> Result<Value, Error> {
+    let accounts = provider == crate::plan_usage::CODEX;
+    resources::update_json_if_locked(
+        lock,
+        path,
+        "auth.json",
+        || resources::auth_config(dir),
+        |doc| {
+            // Preserve a new login or logout which completed during the provider callback,
+            // and every other account's sign-in: only the record it came from is written.
+            if !accounts {
+                if doc[provider] != *credential {
+                    return Ok(false);
+                }
+                doc[provider] = next.clone();
+                return Ok(true);
+            }
+            crate::account_records::reconcile(doc, provider);
+            Ok(crate::account_records::write_back(doc, provider, account, credential, &next))
+        },
+    )
 }
 
 pub(crate) fn token_with_validity(
@@ -482,21 +498,18 @@ mod refresh_hint_tests {
     }
 
     #[test]
-    fn a_sent_refresh_runs_to_its_end_whatever_the_request_does() {
-        // Stopped before: nothing is sent, so nothing can be spent.
+    fn a_stopped_request_sends_no_refresh_of_any_built_in_provider() {
+        // Stopped before: nothing is sent, so nothing can be spent, and it says so at once.
         let stopped = Cancellation::default();
         stopped.abort();
-        let mut ran = false;
-        assert!(super::refresh_once_sent(&stopped, |_| ran = true).is_err());
-        assert!(!ran);
-        // Stopped while it runs: the exchange keeps going and its answer comes back to be saved.
-        let request = Cancellation::default();
-        let answer = super::refresh_once_sent(&request, |own| {
-            request.abort();
-            (own.aborted(), "rotated")
-        }).unwrap();
-        assert_eq!(answer, (false, "rotated"));
-        assert!(request.aborted(), "and the request still counts as cancelled after the save");
+        let record = json::object! {"type":"oauth",access:"made-up-access",refresh:"made-up-refresh",expires:1,clientId:"made-up-client"};
+        let started = std::time::Instant::now();
+        for refresh in [crate::kimi_oauth::refresh, crate::copilot_oauth::refresh, crate::xai_oauth::refresh,
+            crate::meta_oauth::refresh, crate::chatgpt_oauth::refresh, crate::codex_oauth::refresh] {
+            assert!(refresh(&record, &stopped).is_err());
+        }
+        assert!(crate::radius_oauth::refresh("127.0.0.1:9", &record, &stopped).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "no request was started");
     }
 
     #[test]

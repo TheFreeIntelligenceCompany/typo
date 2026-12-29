@@ -528,10 +528,10 @@ mod tests {
         // A refresh written back, as the refresh does it, then read again with the same pin.
         let mut next = sign_in("w", "u1", "two");
         next["expires"] = (crate::session::millis() + 7_200_000).into();
-        crate::resources::update_auth_json(&dir, |doc| {
-            reconcile(doc, P);
-            Ok(write_back(doc, P, pin.map(|(id, _)| id), &due, &next))
-        }).unwrap();
+        // The same code the refresh runs after its answer, under the lock it holds.
+        let (path, lock) = crate::resources::lock_auth_json(&dir, || false).unwrap();
+        crate::extensions::oauth::save_refreshed(&dir, &path, &lock, P, pin.map(|(id, _)| id), &due, next.clone()).unwrap();
+        drop(lock);
         let file = json::parse(&std::fs::read_to_string(dir.join("auth.json")).unwrap()).unwrap();
         assert_eq!(file, object! {"openai-codex":next.clone(),xai:written["xai"].clone()}, "replaced as Pi replaces it");
         let again = crate::extensions::oauth::credential_with_validity(P, &Default::default(), &dir, &Default::default(), crate::extensions::oauth::Validity::new(0), pin).unwrap();
@@ -543,6 +543,27 @@ mod tests {
         let file = json::parse(&std::fs::read_to_string(dir.join("auth.json")).unwrap()).unwrap();
         assert_eq!(file, object! {xai:written["xai"].clone()});
         assert!(!std::fs::read_to_string(dir.join("auth.json")).unwrap().contains(PARKED));
+    }
+
+    #[test]
+    fn a_rotated_token_of_a_pinned_parked_account_is_saved_in_its_place() {
+        let dir = temp("parked-refresh");
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};
+        let first = in_use(&doc, P).unwrap();
+        let Added::New(second) = add(&mut doc, P, &sign_in("w", "u2", "two"), true).unwrap() else { panic!() };
+        std::fs::write(dir.join("auth.json"), doc.dump()).unwrap();
+        // The turn pinned the first, now parked; its refresh came back with a rotated token.
+        let before = record(&doc, P, &first).clone();
+        let next = sign_in("w", "u1", "one-rotated");
+        let (path, lock) = crate::resources::lock_auth_json(&dir, || false).unwrap();
+        let latest = crate::extensions::oauth::save_refreshed(&dir, &path, &lock, P, Some(&first), &before, next.clone()).unwrap();
+        drop(lock);
+        let file = json::parse(&std::fs::read_to_string(dir.join("auth.json")).unwrap()).unwrap();
+        assert_eq!(file, latest);
+        assert_eq!(record(&file, P, &first)["refresh"], "refresh-one-rotated", "saved in its place");
+        assert_eq!(file[P]["refresh"], "refresh-two", "the one in use is untouched");
+        assert_eq!(in_use(&file, P).as_deref(), Some(second.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

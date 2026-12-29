@@ -93,7 +93,7 @@ pub(crate) fn refresh(
             ("client_id", CLIENT),
             ("refresh_token", &refresh),
         ],
-        || cancel.aborted(),
+        crate::oauth_http::until_sent(|| cancel.aborted()),
     )?)
 }
 

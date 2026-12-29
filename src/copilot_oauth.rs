@@ -273,9 +273,10 @@ pub(crate) fn refresh(record: &Value, cancel: &Cancellation) -> Result<Value, Er
         .as_str()
         .ok_or("Missing GitHub refresh token")?;
     let enterprise = record["enterpriseUrl"].as_str().and_then(domain);
-    let mut cancelled = || cancel.aborted();
-    let mut next = exchange(github, enterprise.as_deref(), &mut cancelled)?;
-    next["availableModelIds"] = discover(&next, false, || Ok(()), &mut cancelled)?.into();
+    // The exchange is one request (no retry): once sent it runs to its end. The discovery after
+    // it is a further request, which the request's cancellation stops.
+    let mut next = exchange(github, enterprise.as_deref(), &mut oauth_http::until_sent(|| cancel.aborted()))?;
+    next["availableModelIds"] = discover(&next, false, || Ok(()), &mut || cancel.aborted())?.into();
     Ok(next)
 }
 

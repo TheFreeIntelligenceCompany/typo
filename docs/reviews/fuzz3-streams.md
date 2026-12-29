@@ -51,6 +51,7 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 | --- | --- | --- | --- | --- | --- |
 | 2 | critical | Pi-messages `toolcall_start`, partial argument delta, then `done` with reason `toolUse` and no `toolcall_end`; the reply had a runnable call and the cutoff flag remained false | `src/pi_messages.rs` | fixed: open calls now mark the reply cut off at a terminal event | `pi_messages::tests::a_terminal_event_cannot_run_a_tool_whose_end_never_arrived` |
 | 3 | critical | HTTP 401 JSON error message repeats the configured provider key verbatim | `src/provider.rs` | fixed: redact the key before API-specific error parsing and diagnostics | `provider::error_body_tests::a_provider_key_echoed_by_an_http_error_is_not_shown` |
+| 4 | low | `Retry-After: 1e308`; seconds parsed as finite, but converting to milliseconds overflowed to infinity | `src/provider/classifier_http.rs` | fixed: ignore a non-finite converted delay | `provider::classifier_http::tests::honors_fractional_delays_milliseconds_precedence_and_http_dates` |
 
 ### Dropped and not run
 

@@ -26,7 +26,10 @@ pub(crate) fn server_delay_at(headers: &Value, now: u64) -> Option<f64> {
     }
     let value = headers["retry-after"].as_str()?;
     number(value)
-        .map(|seconds| seconds * 1000.)
+        .and_then(|seconds| {
+            let milliseconds = seconds * 1000.;
+            milliseconds.is_finite().then_some(milliseconds)
+        })
         .or_else(|| date_delay(value, now))
 }
 
@@ -121,6 +124,7 @@ mod tests {
             Some(0.)
         );
         assert_eq!(server_delay(&object! {"retry-after":"bad"}), None);
+        assert_eq!(server_delay_at(&object! {"retry-after":"1e308"}, 0), None);
         let target = crate::session::parse_timestamp("2026-11-25T16:00:00Z").unwrap();
         assert_eq!(
             date_delay("Wed, 25 Nov 2026 16:00:00 GMT", target - 2000),

@@ -1476,6 +1476,10 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
         .filter(|(_, record)| matches!(record["type"].as_str(), Some("api_key" | "oauth")))
         .map(|(id, _)| id)
         .collect();
+    // Codex accounts parked beside no sign-in in use (after /logout) stay reachable here.
+    if !ids.contains(&crate::plan_usage::CODEX) && auth[crate::account_records::PARKED][crate::plan_usage::CODEX].is_object() {
+        ids.push(crate::plan_usage::CODEX);
+    }
     for (id, provider) in disk["providers"].entries() {
         if !ids.contains(&id) && provider["baseUrl"].is_string() {
             ids.push(id);

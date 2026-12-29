@@ -1351,8 +1351,14 @@ fn complete_inner(
     };
     if codex && connection.transport != "sse" {
         use crate::codex_responses::websocket;
-        let account = crate::codex_responses::account_id(&key)
+        // A cached connection belongs to one ChatGPT workspace and user: two users of one
+        // workspace never share it.
+        let workspace = crate::codex_responses::account_id(&key)
             .ok_or("Failed to extract accountId from token")?;
+        let account = match crate::codex_responses::identity(&key) {
+            Some((workspace, user)) => format!("{workspace}/{user}"),
+            None => workspace,
+        };
         let ws = websocket::Options::new(connection, options.cache_session(), &headers, &account)?;
         if let Some(result) = websocket::complete(
             ws,

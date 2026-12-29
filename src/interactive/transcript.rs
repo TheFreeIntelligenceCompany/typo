@@ -767,12 +767,13 @@ pub(crate) fn render_subagent_card(
                     (None, Some("prior")) => format!("{who} was started in a prior session"),
                     (None, _) => format!("{who} is running in the background · /panel"),
                 };
-                crate::canvas::muted(&format!("   ↳ {text}"))
+                let text = format!("   ↳ {text}");
+                crate::canvas::muted(&crate::session_picker::clipped_ellipsis(&text, width))
             })
             .collect();
         return lines.join("\n");
     }
-    let box_w = width.saturating_sub(2).max(36);
+    let box_w = width.saturating_sub(2).max(35);
     let inner_w = box_w.saturating_sub(2);
     let handle = super::strip_ansi_and_controls(
         details["handle"].as_str().unwrap_or("agent"),
@@ -801,6 +802,21 @@ pub(crate) fn render_subagent_card(
     let id = id.unwrap_or(if handle.starts_with("sa-") { &handle } else { "" });
     let is_group = details["runs"].is_array();
     let who = if is_group { handle.clone() } else { numbered(id, &agent_name(id, &handle, &role, "")) };
+
+    // The full card needs at least 36 columns for its border and contents.
+    // Keep an honest one-line receipt in narrower terminals instead of letting
+    // the card erase neighboring UI during a resize.
+    if width < 36 {
+        let state = match status {
+            "completed" => "finished",
+            "running" | "queued" => "running",
+            "launched" => "launched",
+            "aborted" => "stopped",
+            _ => "failed",
+        };
+        let line = crate::session_picker::clipped_ellipsis(&format!("{who} {state}"), width);
+        return crate::canvas::muted(&line);
+    }
 
     // Compact single-line receipt when a background subagent is first launched
     // (avoid repeating an empty 3-line box right beneath the launch header;
@@ -3722,6 +3738,26 @@ mod tests {
     }
     use crate::terminal_image::ImageProtocol;
     use json::{JsonValue, object};
+
+    #[test]
+    fn workflow_cards_fit_narrow_terminals() {
+        let details = object! {
+            kind:"freepi_subagent", handle:"reviewer👩‍💻", role:"2/2 completed", task:"Build the thing\u{202e} safely",
+            status:"completed", elapsedMs: 41_000, messagesCount: 2,
+            runs:[{agent:"reviewer", name:"reviewer", preview:"Finished with 東京 and a\u{301}", status:"completed", elapsedMs:41_000}],
+            review:"Review: accepted after 1 review.",
+        };
+        for width in 1..=40 {
+            for expanded in [false, true] {
+            let text = super::render_bus_tool_result("workflow", &details, false, "", expanded, width).unwrap();
+            for line in text.lines() {
+                let clean = super::super::strip_ansi_and_controls(line, true);
+                let actual = crate::width::visible_width(&clean);
+                assert!(actual <= width, "width={width} expanded={expanded} actual={actual} line={line:?}");
+            }
+            }
+        }
+    }
 
     const IMAGE_20X20: &str = "iVBORw0KGgoAAAANSUhEUgAAABQAAAAUCAYAAACNiR0NAAAAHklEQVR4nGP4z8Dwn5qYYdTAUQNHDRw1cNTAkWogAPbLHQ6m4Q56AAAAAElFTkSuQmCC";
 

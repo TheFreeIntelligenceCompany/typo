@@ -31,3 +31,30 @@ None survived. No test was added and no code was changed.
 - The pty run stopped at the first-start provider chooser (no sign-in), so the chat screen, transcript and footer in the live binary were not driven. `transcript.rs`, `footer.rs`, `doc_panel.rs`, the completion menu with odd paths and the terminal decoder were not fuzzed this round (earlier rounds covered the decoder and footer; the footer's several-account naming and the document panel are newer and were not run).
 - Redo (none seen in `EditKey`), `[image N]` chips, bracketed paste in the editor key loop and mouse selection were not fuzzed.
 - No release-speed timing: all timings were from a debug build (none over 50 ms).
+
+## Round 2
+
+Run on `cloudy-cloud/eac7683a`. The locked lib test build completed. The first
+throwaway xorshift loop used seed `0x5eedcafe` and stopped on its first card:
+workflow result at width 4 emitted a 37-column top border. The same test, after
+the fix, checked expanded and collapsed workflow cards and background-start
+rows at every width 1–40.
+
+| Target | Input | Count | Result |
+|---|---|---:|---|
+| Workflow/subagent card row-width and control invariant | Seeded xorshift (`0x726f756e6432`), Unicode, bidi, CSI/C1, variable handles/results/status/tool-call and run shapes, widths 1–40, expanded/collapsed | 10,000 details | Passed; no content control codes or over-width lines. Throwaway loop removed. |
+| Permanent regression `workflow_cards_fit_narrow_terminals` | A workflow build with long Unicode/bidi fields and result, plus started rows with terminal controls; widths 1–40 and both card states | 80 workflow renders plus 40 started-row renders | Passed after the fix. Before the fix the first failure was width 4 / 37 columns; after correcting the full-card border width, width 36 exposed 37 columns and passed after the second adjustment. |
+
+### Round 2 finding
+
+| Severity | Exact trigger | Location | Fixed | Test |
+|---|---|---|---|---|
+| low | A saved or live `workflow`/subagent result in a terminal narrower than 36 columns used a 36-column minimum card; at width 4 the top border was 37 columns. At width 36, the full card border was also one column too wide. Background-start rows could also exceed narrow widths. | `src/interactive/transcript.rs` (`render_subagent_card`; the fixed minimum interior width and narrow receipt) | yes | `workflow_cards_fit_narrow_terminals` |
+
+### Round 2 not done yet
+
+- The real binary, live chat, transcript replay of 5,000 entries, saved/live
+  equivalence, footer, doc panel, completion with odd paths, image chips,
+  editor redo, resize/input interleavings, and ordinary-size redraw timing have
+  not yet been run in Round 2.
+- `tmux` is not installed. A Python pty is available for the binary run.

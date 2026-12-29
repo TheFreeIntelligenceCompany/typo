@@ -185,13 +185,15 @@ pub(crate) fn middle(text: &str, width: usize) -> String {
     format!("{head}…{}", tail.into_iter().rev().collect::<String>())
 }
 
-/// A name that does not fit: an email loses its domain first, then the middle goes, so that
+/// A name that does not fit: an email loses the end of its domain first, then the middle goes, so that
 /// two accounts still differ where they differ. The right side of the page shows it whole.
 pub(crate) fn shortened(name: &str, width: usize) -> String {
     if visible_width(name) <= width {
         return name.to_owned();
     }
     let name = match name.rsplit_once('@') {
+        // Enough of the domain to tell `me@work.com` from `me@home.com`.
+        Some((local, _)) if visible_width(local) + 5 <= width => return crate::session_picker::clipped_ellipsis(name, width),
         Some((local, _)) => format!("{local}@…"),
         None => name.to_owned(),
     };
@@ -331,7 +333,9 @@ mod meter_tests {
         assert!(page.split_whitespace().collect::<String>().contains("someone.with.a.long.name@example-company.com"), "{page}");
         assert_eq!(middle("someone@example.com", 12), "someo…le.com");
         assert_eq!(middle("short", 12), "short");
-        assert_eq!(shortened("Codex · me@example.com", 16), "Codex · me@…");
+        assert_eq!(shortened("Codex · me@example.com", 14), "Codex · me@…");
+        // The same name at two companies.
+        assert_ne!(shortened("Codex · me@work.com", 16), shortened("Codex · me@home.com", 16));
     }
 
     fn row(left: f64, width: usize) -> String {

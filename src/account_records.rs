@@ -131,6 +131,36 @@ pub(crate) fn account_for_request(dir: &std::path::Path, provider: &str) -> Stri
     pinned.entry(provider.to_owned()).or_insert(in_use).clone()
 }
 
+/// A sign-in from `/login` for `provider`. The same vendor account as the one in use updates it
+/// in place, as always; one of the parked accounts is updated and becomes the one in use; a new
+/// one is added as another account and used, with the previous one parked. A record in use that
+/// does not say which account it is is replaced, as before.
+pub(crate) fn login(doc: &mut Value, provider: &str, accounts: &mut crate::accounts::Accounts, mut sign_in: Value) {
+    let active = accounts.active.clone();
+    crate::connection::keep_extra_keys(&doc[provider], &mut sign_in);
+    let says_who = doc[provider]["accountId"].as_str().is_some_and(|id| !id.is_empty()) && sign_in["accountId"].is_string();
+    if !doc[provider].is_object() || !says_who {
+        doc[provider] = sign_in;
+        return;
+    }
+    match same_account(doc, provider, &active, &sign_in) {
+        Some(id) if id == active => doc[provider] = sign_in,
+        Some(id) => {
+            doc[PARKED][provider][id.as_str()] = sign_in;
+            if switch(doc, provider, &active, &id).is_ok() {
+                accounts.choose(&id);
+            }
+        }
+        None => {
+            let id = accounts.add("", None);
+            let previous = doc.remove(provider);
+            parked(doc, provider)[active.as_str()] = previous;
+            doc[provider] = sign_in;
+            accounts.choose(&id);
+        }
+    }
+}
+
 /// Whether account `id` of `provider` has a sign-in saved.
 pub(crate) fn signed_in(dir: &std::path::Path, provider: &str, id: &str) -> bool {
     let active = crate::accounts::in_use_id(dir, provider);
@@ -267,6 +297,35 @@ mod tests {
         remove_account(&dir, "openai-codex", crate::accounts::FIRST).unwrap();
         assert!(!file(&dir).has_key("openai-codex") && file(&dir)["openai"]["key"] == "k");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn login_never_replaces_another_account_silently() {
+        let mut doc = object! {"openai-codex":sign_in("one")};
+        let mut accounts = crate::accounts::Accounts::first_for_tests();
+        // The same person: nothing visible changes.
+        let mut again = sign_in("one");
+        again["access"] = "access-one-new".into();
+        login(&mut doc, "openai-codex", &mut accounts, again);
+        assert_eq!((doc["openai-codex"]["access"].as_str(), accounts.list.len()), (Some("access-one-new"), 1));
+        assert!(!doc.has_key(PARKED));
+        // Someone new: added and used, the previous one parked.
+        login(&mut doc, "openai-codex", &mut accounts, sign_in("two"));
+        assert_eq!((accounts.list.len(), accounts.active.as_str()), (2, "a2"));
+        assert_eq!(doc["openai-codex"]["accountId"], "acct-two");
+        assert_eq!(doc[PARKED]["openai-codex"]["first"]["access"], "access-one-new");
+        // A parked one: updated and used.
+        let mut first = sign_in("one");
+        first["access"] = "access-one-newer".into();
+        login(&mut doc, "openai-codex", &mut accounts, first);
+        assert_eq!((accounts.list.len(), accounts.active.as_str()), (2, "first"));
+        assert_eq!(doc["openai-codex"]["access"], "access-one-newer");
+        assert_eq!(doc[PARKED]["openai-codex"]["a2"]["accountId"], "acct-two");
+        // A record that does not say who it is, as very old ones: replaced as before.
+        let mut old = object! {"openai-codex":{"type":"oauth",access:"x",refresh:"y",expires:1}};
+        let mut one = crate::accounts::Accounts::first_for_tests();
+        login(&mut old, "openai-codex", &mut one, sign_in("three"));
+        assert_eq!((old["openai-codex"]["accountId"].as_str(), one.list.len()), (Some("acct-three"), 1));
     }
 
     #[test]

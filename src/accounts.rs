@@ -57,6 +57,11 @@ impl Accounts {
         Self { list: vec![Account { id: FIRST.into(), name: name.into(), dir: None }], active: FIRST.into() }
     }
 
+    #[cfg(test)]
+    pub(crate) fn first_for_tests() -> Self {
+        Self::first(FIRST_NAME)
+    }
+
     pub(crate) fn in_use(&self) -> &Account {
         self.list.iter().find(|account| account.id == self.active).unwrap_or(&self.list[0])
     }

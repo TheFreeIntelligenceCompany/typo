@@ -13,10 +13,12 @@ use std::time::Duration;
 pub(crate) const ENV_SUBAGENT_ASK: &str = "TYPO_SUBAGENT_ASK";
 
 /// Child side: questions waiting for an answer; `None` once the parent is gone.
+/// A choice, and the coordinator's reason when it refused.
 type Answer = (PromptChoice, Option<String>);
-static WAITING: Mutex<Option<Vec<(String, Sender<Answer>)>>> = Mutex::new(Some(Vec::new()));
+type Waiting = Option<Vec<(String, Sender<Answer>)>>;
+static WAITING: Mutex<Waiting> = Mutex::new(Some(Vec::new()));
 
-fn waiting() -> std::sync::MutexGuard<'static, Option<Vec<(String, Sender<Answer>)>>> {
+fn waiting() -> std::sync::MutexGuard<'static, Waiting> {
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 

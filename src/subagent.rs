@@ -1815,7 +1815,7 @@ impl SubagentManager {
                         (Some(choice), answer::Verdict::Allow(why) | answer::Verdict::Deny(why)) => {
                             let entry = answer::Answered {
                                 tool: tool.to_owned(),
-                                summary: answer::summary(tool, args),
+                                summary: answer::summary(args),
                                 allowed: choice != PromptChoice::Deny,
                                 reason: why.clone(),
                             };
@@ -4828,12 +4828,11 @@ impl SubagentManager {
                         on_update,
                     );
                     asking.store(false, Ordering::Relaxed);
-                    let reply = object! {
+                    let mut reply = object! {
                         "type": "permission_response",
                         id: event["id"].clone(),
                         choice: ask::choice_word(choice),
                     };
-                    let mut reply = reply;
                     if let Some(why) = refusal {
                         reply["reason"] = why.into();
                     }

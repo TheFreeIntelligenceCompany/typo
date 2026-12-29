@@ -114,10 +114,8 @@ pub(crate) fn must_ask_user(tool: &str, args: &Value, cwd: &Path, mode_only: boo
     match tool {
         "read" | "ls" | "grep" | "find" | "edit" | "write" => {
             let path = args["path"].as_str().unwrap_or(".");
-            if tool == "write" || tool == "edit" {
-                if args["path"].as_str().is_none() {
-                    return Some("The call names no file.".into());
-                }
+            if matches!(tool, "write" | "edit") && args["path"].as_str().is_none() {
+                return Some("The call names no file.".into());
             }
             path_problem(path, cwd, &root)
         }
@@ -354,7 +352,7 @@ pub(crate) fn choice(verdict: &Verdict) -> Option<PromptChoice> {
 }
 
 /// One line for the agent's details.
-pub(crate) fn summary(tool: &str, args: &Value) -> String {
+pub(crate) fn summary(args: &Value) -> String {
     let text = args["command"].as_str().or(args["path"].as_str()).map(str::to_owned).unwrap_or_else(|| args.dump());
     short(&text.replace(['\n', '\r'], " "), 80)
 }

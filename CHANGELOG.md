@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Typo answers its agents' routine questions.** In Ask me first and Ask when risky, a routine in-folder call from one of the session's agents is answered once by the session's own model; risky, unclear or rule-driven calls still go to you, with a line saying why. Answers are listed under "Typo answered" in the agent's details. `permission_request` gains `modeOnly`; a coordinator's `deny` carries a `reason`.
+
 ## 0.1.55
 
 - **Zero-curl TIMP setup & full in-TUI wallet commands.** `/timp setup` (and `typo timp setup`) now automatically installs the local `timp` verifier + SHA-256-verified NVIDIA `nvattest 2.1.0` when missing, creates your Base wallet, and displays the funding QR code with suggested amounts — without interrupting regular non-TIMP Typo users on startup.

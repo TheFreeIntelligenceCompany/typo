@@ -8635,6 +8635,8 @@ impl Agent {
                 let intent = crate::tasks_loop::lifts_goal_pause(&text).then(|| text.clone());
                 self.user(text, images, sink, new_messages)?;
                 if let Some(intent) = intent {
+                    // The coordinator judges agents' calls against what the user said last.
+                    self.subagents.set_user_said(vec![intent.clone()]);
                     self.human_intent = Some((self.session_key(), intent));
                 }
                 Ok(())

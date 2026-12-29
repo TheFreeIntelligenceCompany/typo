@@ -16,7 +16,8 @@ mod shell;
 
 use crate::permissions::PromptChoice;
 use json::JsonValue as Value;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 pub(crate) use rules::must_ask_user;
 
@@ -151,6 +152,28 @@ pub(crate) type Coordinator = std::sync::Arc<dyn Fn(&str, &str, &dyn Fn() -> boo
 pub(crate) fn may_coordinate(mode: crate::permissions::PermissionMode, interactive: bool, is_child: bool, descriptor: &Value) -> bool {
     use crate::permissions::PermissionMode;
     matches!(mode, PermissionMode::Ask | PermissionMode::Auto) && interactive && !is_child && descriptor["api"] != "pi-virtual"
+}
+
+/// The file a `read` or `write` opens, as the tool resolves it, with links followed.
+pub(crate) fn file_key(tool: &str, args: &Value, cwd: &Path) -> Option<PathBuf> {
+    let raw = args["path"].as_str()?;
+    let opened = match tool {
+        "read" => crate::tools::read_path(cwd, raw).ok()?,
+        "write" => crate::tools::resolve_path(cwd, raw).ok()?,
+        _ => return None,
+    };
+    Some(std::fs::canonicalize(&opened).unwrap_or(opened))
+}
+
+/// A `write` over a file that exists: allowed to reach the coordinator only when this
+/// agent read or wrote that file earlier in the run (`known`, successful calls). `Ok(true)`
+/// means the call replaces an existing file.
+pub(crate) fn replace_problem(tool: &str, args: &Value, cwd: &Path, known: &HashSet<PathBuf>) -> Result<bool, String> {
+    let Some(key) = file_key(tool, args, cwd).filter(|_| tool == "write") else { return Ok(false) };
+    if std::fs::symlink_metadata(&key).is_err() {
+        return Ok(false);
+    }
+    if known.contains(&key) { Ok(true) } else { Err("It replaces an existing file the agent has not read.".into()) }
 }
 
 /// A copy, move, new folder, touched file or branch switch: steps whose effect depends on
@@ -764,6 +787,23 @@ mod tests {
         }
         assert!(!moves_files("bash", &object! { command: "git status" }));
         assert!(!moves_files("write", &object! { path: "a", content: "x" }));
+    }
+
+    /// Round 4, point 8: replacing a file the agent never read goes to the user.
+    #[test]
+    fn a_write_over_an_unread_file_goes_to_the_user() {
+        let cwd = project("replace");
+        let args = object! { path: "README", content: "new" };
+        let mut known = HashSet::new();
+        assert!(replace_problem("write", &args, &cwd, &known).is_err(), "never read");
+        assert_eq!(replace_problem("write", &object! { path: "src/new.rs", content: "x" }, &cwd, &known), Ok(false));
+        known.insert(file_key("read", &object! { path: "./README" }, &cwd).unwrap());
+        assert_eq!(replace_problem("write", &args, &cwd, &known), Ok(true), "read earlier, by the same resolved path");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("README", cwd.join("readme-alias")).unwrap();
+            assert_eq!(replace_problem("write", &object! { path: "readme-alias", content: "x" }, &cwd, &known), Ok(true));
+        }
     }
 
     /// Round 4, point 9: a word that starts with `=` expands in zsh.

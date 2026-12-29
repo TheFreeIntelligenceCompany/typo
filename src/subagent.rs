@@ -1837,6 +1837,8 @@ impl SubagentManager {
         mode_only: bool,
         // True: other calls that can change files were sent with this one.
         batch_changes: bool,
+        // Files this agent read or wrote earlier in the run, by resolved path.
+        known: &std::collections::HashSet<PathBuf>,
         stopped: &dyn Fn() -> bool,
         // Set only while the user is asked: time spent with the model counts toward the
         // agent's time limit, time waiting for a person does not.
@@ -1852,7 +1854,8 @@ impl SubagentManager {
         // Checked when the question arrives: while a `/plan` waits, nothing that changes
         // the project is answered by the model.
         let planning = self.parent_planning.load(Ordering::Relaxed);
-        let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only) {
+        let replaces = answer::replace_problem(tool, args, &spec.cwd, known);
+        let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only).or_else(|| replaces.clone().err()) {
             Some(why) => why,
             None if answer::blocked_by_plan(planning, tool) => "You asked for a plan first.".into(),
             None if batch_changes && answer::moves_files(tool, args) => {
@@ -1885,7 +1888,10 @@ impl SubagentManager {
                             },
                         })
                         .collect();
-                    let prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &calls, &spec.cwd, tool, args);
+                    let mut prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &calls, &spec.cwd, tool, args);
+                    if replaces == Ok(true) {
+                        prompt.push_str("\n\nThis write replaces a file that exists; the agent read or wrote it earlier.");
+                    }
                     let (verdict, usage) = answer::ask_coordinator(coordinator, &prompt, stopped);
                     // The side call's cost counts in the session like the agent's own.
                     self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
@@ -4553,7 +4559,7 @@ impl SubagentManager {
             }
             // An outside harness says only that it wants approval, not why: never a
             // routine mode question, so the hard rules send it to the user.
-            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, &|| cancel.aborted(), &asking, on_update);
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, &Default::default(), &|| cancel.aborted(), &asking, on_update);
             if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
@@ -4998,6 +5004,9 @@ impl SubagentManager {
         let mut final_text = String::new();
         let mut turn_error: Option<String> = None;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
+        // `read` and `write` calls by id, and the files they opened once they succeeded.
+        let mut file_starts: HashMap<String, PathBuf> = HashMap::new();
+        let mut known_files: std::collections::HashSet<PathBuf> = Default::default();
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut over_limit = false;
@@ -5055,6 +5064,7 @@ impl SubagentManager {
                         event["reason"].as_str().unwrap_or(""),
                         event["modeOnly"] == true,
                         event["batchChanges"] == true,
+                        &known_files,
                         &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
                         &asking,
                         on_update,
@@ -5160,6 +5170,9 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
+                    if let Some(key) = answer::file_key(&tname, &event["args"], &spec.cwd) {
+                        file_starts.insert(call_id.clone(), key);
+                    }
                     tool_starts.insert(call_id, Instant::now());
                     self.update_record_and_emit(
                         &spec.id,
@@ -5186,6 +5199,11 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
+                    if let Some(key) = file_starts.remove(call_id)
+                        && !is_err
+                    {
+                        known_files.insert(key);
+                    }
                     let dur = tool_starts
                         .remove(call_id)
                         .map(|t| t.elapsed().as_millis() as u64);

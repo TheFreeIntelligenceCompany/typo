@@ -16,9 +16,10 @@ use std::{
 const NOT_RUNNING: &str = "Typo starts it when you use the TIMP provider.";
 
 const HELP: &str = "Usage:
-  typo timp setup                     Create/show wallet, QR code, and balances
+  typo timp setup                     Install verifier (if needed), create/show wallet, QR code, and balances
   typo timp fund                      Alias for `typo timp setup`
-  typo timp status                    Show wallet address, balances, and local TIMP proxy health
+  typo timp status                    Show wallet address, balances, verifier, and local TIMP proxy health
+  typo timp reclaim                   Reclaim expired TIMP payment channels back to your wallet
   typo timp withdraw <0xDestination>  Reclaim open channels and transfer USDC to <0xDestination>.
                                       Asks for a confirmation in the terminal
   typo timp withdraw <0xDestination> --dry-run
@@ -45,6 +46,7 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         }
         "setup" | "fund" => run_setup(),
         "status" => run_status(),
+        "reclaim" => run_reclaim(),
         "withdraw" => run_withdraw(&args[1..]),
         other => Err(format!(
             "Unknown timp subcommand \"{other}\". Run `typo timp --help` for usage."
@@ -340,6 +342,14 @@ fn candidate_pythons() -> Vec<String> {
         }
     }
     if let Ok(home) = home_dir() {
+        let demo_py = if cfg!(windows) {
+            home.join(".timp-demo/protocol/.venv/Scripts/python.exe")
+        } else {
+            home.join(".timp-demo/protocol/.venv/bin/python")
+        };
+        if demo_py.exists() {
+            candidates.push(demo_py.to_string_lossy().into_owned());
+        }
         let p = home.join("develop/tee-inference-marketplace-protocol/protocol/.venv/bin/python3");
         if p.exists() {
             candidates.push(p.to_string_lossy().into_owned());
@@ -703,6 +713,11 @@ fn run_setup() -> Result<ExitCode, Error> {
     }
 
     println!();
+    match crate::timp_proxy::ensure_installed() {
+        Ok(bin) => println!("Verifier:     installed ({})", bin.display()),
+        Err(why) => println!("Verifier:     not installed ({why})"),
+    }
+    println!();
     println!("Next steps:");
     println!("  1. Fund {address} with a little ETH (gas) + USDC{chain}");
     if let Some(network) = net {
@@ -715,6 +730,211 @@ fn run_setup() -> Result<ExitCode, Error> {
     println!("     typo --provider timp");
     println!("     typo --provider timp --model {}", timp::default_model());
     Ok(ExitCode::SUCCESS)
+}
+
+fn run_reclaim() -> Result<ExitCode, Error> {
+    let report = reclaim_wallet_text()?;
+    println!("{report}");
+    Ok(ExitCode::SUCCESS)
+}
+
+fn reclaim_wallet_text() -> Result<String, Error> {
+    let Some((_, key_bytes)) = load_existing_wallet_key_bytes()? else {
+        return Err("No TIMP wallet found at ~/.typo/timp/wallet.key. Run `/timp setup` first.".into());
+    };
+    let key = normalize_private_key_bytes(&key_bytes)?;
+    let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
+    let network = network().map_err(|why| format!("Refusing to reclaim: {why}."))?;
+    let chain_id = rpc_chain_id(&rpc_url)?;
+    network
+        .check_chain(chain_id, &rpc_display)
+        .map_err(|why| format!("Refusing to reclaim: {why}."))?;
+    let contract = contract(network)?;
+    let expected_chain_str = network.chain_id.to_string();
+    let reclaim_script = r#"
+import os, subprocess, sys
+try:
+    import timp  # noqa: F401
+except Exception:
+    print("ERR:timp package not installed (run /timp setup)")
+    sys.exit(0)
+key = sys.stdin.read().strip()
+env = os.environ.copy()
+env["TIMP_BUYER_PRIVATE_KEY"] = key
+cmd = [
+    sys.executable, "-I", "-m", "timp", "reclaim",
+    "--rpc-url", os.environ["TIMP_RPC_URL"],
+    "--contract", os.environ["TIMP_CONTRACT"],
+]
+proc = subprocess.run(cmd, capture_output=True, text=True, cwd="/", env=env)
+out = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+if proc.returncode == 0:
+    print("OK:" + (out if out else "no expired channels to reclaim"))
+else:
+    print("ERR:" + (out if out else f"exit code {proc.returncode}"))
+"#;
+    let out = run_python_helper_with_env(
+        reclaim_script,
+        &key,
+        &[
+            ("TIMP_RPC_URL", &rpc_url),
+            ("TIMP_CONTRACT", &contract),
+            ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
+        ],
+    )?;
+    if let Some(msg) = out.strip_prefix("OK:") {
+        Ok(format!("TIMP Reclaim ({})\n  {}", network.name, redact_in_text(msg, &rpc_url)))
+    } else if let Some(msg) = out.strip_prefix("ERR:") {
+        Err(redact_in_text(msg, &rpc_url).into())
+    } else {
+        Ok(redact_in_text(&out, &rpc_url))
+    }
+}
+
+fn tui_withdraw_text(rest: &str) -> Result<String, Error> {
+    use std::fmt::Write as _;
+    let mut destination: Option<String> = None;
+    let mut confirmed = false;
+    for tok in rest.split_whitespace() {
+        match tok {
+            "--confirm" => confirmed = true,
+            "--dry-run" => confirmed = false,
+            value if !value.starts_with('-') && destination.is_none() => destination = Some(value.to_owned()),
+            other => {
+                return Err(format!(
+                    "Unexpected argument \"{other}\". Usage: /timp withdraw <0xDestination> [--confirm]"
+                )
+                .into());
+            }
+        }
+    }
+    let Some(destination) = destination else {
+        return Err("Usage: /timp withdraw <0xDestination> [--confirm]".into());
+    };
+    if !is_valid_eth_address(&destination) {
+        return Err(format!(
+            "Invalid destination address \"{destination}\" (expected 0x followed by 40 hex characters)"
+        )
+        .into());
+    }
+    let Some((key_path, key_bytes)) = load_existing_wallet_key_bytes()? else {
+        return Err("No TIMP wallet found. Run `/timp setup` first.".into());
+    };
+    let key = normalize_private_key_bytes(&key_bytes)?;
+    let source = derive_address_from_key_bytes(&key_bytes)?;
+    let rpc_url = timp::rpc_url();
+    let rpc_display = timp::redact_rpc_url(&rpc_url);
+    let network = network().map_err(|why| format!("Refusing to withdraw: {why}."))?;
+    let chain_id = rpc_chain_id(&rpc_url)?;
+    network
+        .check_chain(chain_id, &rpc_display)
+        .map_err(|why| format!("Refusing to withdraw: {why}."))?;
+    let balances = fetch_balances(&rpc_url, &source, network)?;
+    let mut out = String::new();
+    let _ = writeln!(out, "{}", crate::canvas::bold_accent(&format!("TIMP Withdraw ({})", network.name)));
+    let _ = writeln!(out, "  From:        {source} ({})", key_path.display());
+    let _ = writeln!(out, "  Destination: {destination}");
+    let _ = writeln!(
+        out,
+        "  Balances:    {} ETH  |  {} USDC",
+        format_units(balances.eth_wei, 18, 6),
+        format_units(balances.usdc_units, 6, 6),
+    );
+    if !confirmed {
+        let _ = writeln!(out, "  Mode:        preview (no transaction sent)");
+        let _ = writeln!(
+            out,
+            "  To reclaim expired channels and send {} USDC, run:",
+            format_units(balances.usdc_units, 6, 6)
+        );
+        let _ = writeln!(out, "    /timp withdraw {destination} --confirm");
+        return Ok(out.trim_end().to_owned());
+    }
+    if balances.eth_wei == 0 {
+        return Err(format!("Cannot withdraw: wallet {source} has 0 {} ETH for gas.", network.name).into());
+    }
+    match reclaim_wallet_text() {
+        Ok(msg) => {
+            let _ = writeln!(out, "  Reclaim:     {}", msg.replace('\n', " "));
+        }
+        Err(why) => {
+            let _ = writeln!(out, "  Reclaim:     {}", crate::canvas::warning(&why.to_string()));
+        }
+    }
+    let balances = fetch_balances(&rpc_url, &source, network)?;
+    if balances.usdc_units == 0 {
+        let _ = writeln!(out, "  No free USDC to send.");
+        return Ok(out.trim_end().to_owned());
+    }
+    let expected_chain_str = network.chain_id.to_string();
+    let amount_str = balances.usdc_units.to_string();
+    let transfer_script = r#"
+import os, sys
+from web3 import Web3
+from eth_account import Account
+key = sys.stdin.read().strip()
+rpc = os.environ["TIMP_RPC_URL"]
+usdc_addr = Web3.to_checksum_address(os.environ["TIMP_USDC_ADDR"])
+dest = Web3.to_checksum_address(os.environ["TIMP_DEST"])
+amount = int(os.environ["TIMP_AMOUNT"])
+expected_chain_id = int(os.environ["TIMP_EXPECTED_CHAIN_ID"])
+w3 = Web3(Web3.HTTPProvider(rpc))
+if w3.eth.chain_id != expected_chain_id:
+    raise RuntimeError(f"RPC chain_id {w3.eth.chain_id} != {expected_chain_id}")
+acct = Account.from_key(key)
+abi = [{"name":"transfer","type":"function","stateMutability":"nonpayable","inputs":[{"name":"to","type":"address"},{"name":"amount","type":"uint256"}],"outputs":[{"name":"","type":"bool"}]}]
+contract = w3.eth.contract(address=usdc_addr, abi=abi)
+tx = contract.functions.transfer(dest, amount).build_transaction({
+    "from": acct.address,
+    "nonce": w3.eth.get_transaction_count(acct.address),
+    "chainId": expected_chain_id,
+    "gas": 100000,
+    "gasPrice": w3.eth.gas_price,
+})
+signed = acct.sign_transaction(tx)
+raw = getattr(signed, "raw_transaction", None) or signed.rawTransaction
+tx_hash = w3.eth.send_raw_transaction(raw)
+tx_hex = tx_hash.hex()
+if not tx_hex.startswith("0x"):
+    tx_hex = "0x" + tx_hex
+receipt = w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+status = receipt.get("status", None) if isinstance(receipt, dict) else getattr(receipt, "status", None)
+block = receipt.get("blockNumber", "") if isinstance(receipt, dict) else getattr(receipt, "blockNumber", "")
+print(f"{'CONFIRMED' if status == 1 else 'REVERTED'}|{tx_hex}|{block}")
+"#;
+    let res = run_python_helper_with_env(
+        transfer_script,
+        &key,
+        &[
+            ("TIMP_RPC_URL", &rpc_url),
+            ("TIMP_USDC_ADDR", network.usdc),
+            ("TIMP_DEST", &destination),
+            ("TIMP_AMOUNT", &amount_str),
+            ("TIMP_EXPECTED_CHAIN_ID", &expected_chain_str),
+        ],
+    )
+    .map_err(|e| Error::from(redact_in_text(&e.to_string(), &rpc_url)))?;
+    let mut parts = res.splitn(3, '|');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("CONFIRMED"), Some(tx_hex), Some(block)) => {
+            let tx_display = normalize_tx_hash(tx_hex);
+            let _ = writeln!(
+                out,
+                "  Sent:        {} USDC -> {destination} (block {block})",
+                format_units(balances.usdc_units, 6, 6)
+            );
+            let _ = writeln!(out, "  Tx:          {}/tx/{tx_display}", network.explorer);
+        }
+        (Some("REVERTED"), Some(tx_hex), Some(block)) => {
+            let tx_display = normalize_tx_hash(tx_hex);
+            return Err(format!("USDC transfer reverted in block {block} ({tx_display})").into());
+        }
+        _ => {
+            let _ = writeln!(out, "  Result:      {res}");
+        }
+    }
+    Ok(out.trim_end().to_owned())
 }
 
 fn run_status() -> Result<ExitCode, Error> {
@@ -1704,11 +1924,15 @@ fn funding_head(network: Option<&Network>, address: &str) -> String {
     out
 }
 
-/// Interactive TUI handler for `/timp [status|fund|qr]`.
+/// Interactive TUI handler for `/timp [setup|status|fund|reclaim|withdraw|qr]`.
 pub(crate) fn render_tui_timp(arg: &str) -> String {
     use std::fmt::Write as _;
-    let sub = arg.trim().to_ascii_lowercase();
-    match sub.as_str() {
+    let trimmed = arg.trim();
+    let (cmd, rest) = match trimmed.split_once(char::is_whitespace) {
+        Some((head, tail)) => (head.to_ascii_lowercase(), tail.trim()),
+        None => (trimmed.to_ascii_lowercase(), ""),
+    };
+    match cmd.as_str() {
         "" | "status" => {
             let rpc_url = timp::rpc_url();
             let Endpoint { url: proxy_v1, token } = crate::timp_proxy::current();
@@ -1720,6 +1944,18 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             let _ = writeln!(out, "{}", crate::canvas::bold_accent(&heading));
             if let Ok(network) = &network {
                 let _ = writeln!(out, "  Contract:     {}", contract_line(network));
+            }
+            match crate::timp_proxy::find_timp() {
+                Some(bin) => {
+                    let _ = writeln!(out, "  Verifier:     installed ({})", bin.display());
+                }
+                None => {
+                    let _ = writeln!(
+                        out,
+                        "  Verifier:     {}",
+                        crate::canvas::warning("not installed (run `/timp setup` to install automatically)")
+                    );
+                }
             }
             match load_existing_wallet_address() {
                 Ok(Some((path, address))) => {
@@ -1824,7 +2060,7 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
             let (key_path, address, created) = match load_or_create_wallet_address() {
                 Ok(v) => v,
                 Err(e) => {
-                    let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Funding"));
+                    let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Setup"));
                     let _ = writeln!(out, "  {}", crate::canvas::error(&format!("Failed to load wallet: {e}")));
                     return out.trim_end().to_owned();
                 }
@@ -1851,15 +2087,47 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                     );
                 }
             }
+            if cmd == "setup" {
+                match crate::timp_proxy::ensure_installed() {
+                    Ok(bin) => {
+                        let _ = writeln!(out, "  Verifier:     installed ({})", bin.display());
+                    }
+                    Err(why) => {
+                        let _ = writeln!(
+                            out,
+                            "  Verifier:     {}",
+                            crate::canvas::warning(&format!("not installed ({why})"))
+                        );
+                    }
+                }
+            }
             out.trim_end().to_owned()
         }
+        "reclaim" => match reclaim_wallet_text() {
+            Ok(text) => text,
+            Err(why) => format!(
+                "{}\n  {}",
+                crate::canvas::bold_accent("TIMP Reclaim"),
+                crate::canvas::error(&why.to_string())
+            ),
+        },
+        "withdraw" => match tui_withdraw_text(rest) {
+            Ok(text) => text,
+            Err(why) => format!(
+                "{}\n  {}",
+                crate::canvas::bold_accent("TIMP Withdraw"),
+                crate::canvas::error(&why.to_string())
+            ),
+        },
         other => format!(
-            "{}\n  Usage: {} (or {}, {}, {}, {})",
+            "{}\n  Usage: {} (or {}, {}, {}, {}, {}, {})",
             crate::canvas::warning(&format!("Unknown /timp subcommand \"{other}\".")),
             crate::canvas::accent("/timp"),
             crate::canvas::accent("/timp setup"),
             crate::canvas::accent("/timp status"),
             crate::canvas::accent("/timp fund"),
+            crate::canvas::accent("/timp reclaim"),
+            crate::canvas::accent("/timp withdraw <0xDest>"),
             crate::canvas::accent("/timp qr"),
         ),
     }

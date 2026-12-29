@@ -505,9 +505,11 @@ impl Catalog {
                 ),
                 "timp" | "wallet" => ranked(
                     [
-                        ("setup", "Create/show TIMP wallet, Base address, and QR code"),
-                        ("status", "Show TIMP wallet, balances, and local proxy health"),
+                        ("setup", "Install verifier (if needed), create/show Base wallet & QR code"),
+                        ("status", "Show TIMP wallet, balances, verifier, and local proxy health"),
                         ("fund", "Show funding address and scannable QR code"),
+                        ("reclaim", "Reclaim expired TIMP payment channels back to your wallet"),
+                        ("withdraw", "Preview or withdraw USDC to a Base address (/timp withdraw 0x...)"),
                         ("qr", "Alias for /timp fund (render funding QR code)"),
                     ],
                     prefix,

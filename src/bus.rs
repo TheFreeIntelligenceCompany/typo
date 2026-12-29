@@ -1676,12 +1676,20 @@ mod unix_uds {
         let mut reader = BufReader::new(stream);
 
         // First line MUST be authenticated hello handshake.
+        let auth_deadline = Instant::now() + Duration::from_secs(2);
         let auth_line = loop {
             if shutdown.load(Ordering::Relaxed) {
                 return;
             }
             match read_bounded_line(&mut reader, 16 * 1024) {
-                Ok(Some(line)) => break line,
+                Ok(Some(line)) if Instant::now() < auth_deadline => break line,
+                Ok(Some(_)) => {
+                    let _ = write_json_line(
+                        &mut writer.lock().unwrap(),
+                        &object! {"type":"auth_err","error":"authentication timed out"},
+                    );
+                    return;
+                }
                 Ok(None) => return,
                 Err(BusError::Io(msg))
                     if msg.contains("WouldBlock")
@@ -1689,6 +1697,13 @@ mod unix_uds {
                         || msg.contains("temporarily unavailable")
                         || msg.contains("timed out") =>
                 {
+                    if Instant::now() >= auth_deadline {
+                        let _ = write_json_line(
+                            &mut writer.lock().unwrap(),
+                            &object! {"type":"auth_err","error":"authentication timed out"},
+                        );
+                        return;
+                    }
                     continue;
                 }
                 Err(_) => return,
@@ -2933,6 +2948,44 @@ mod tests {
             let _ = done.send(failed);
         });
         assert!(result.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn half_open_auth_socket_is_closed_after_timeout() {
+        let server = LocalUdsBusServer::start(AgentAddress::local_coordinator("fuzz-half"), None).unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(server.socket_path()).unwrap();
+        stream.write_all(b"{\"type\":\"auth\"").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(4)))
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(stream).read_line(&mut line).unwrap();
+        assert!(line.contains("authentication timed out"), "{line:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bus_socket_rejects_an_oversized_frame_and_closes_connection() {
+        let server = LocalUdsBusServer::start(AgentAddress::local_coordinator("fuzz-oversize"), None).unwrap();
+        let address = AgentAddress {
+            node_id: "local".into(), session_id: "fuzz-oversize".into(),
+            agent_id: "sa-oversize".into(), handle: "oversize".into(), depth: 1,
+            trust_tier: TrustTier::Subagent,
+        };
+        let mut reader = authenticate(&server, &address);
+        reader.get_mut().write_all(&vec![b'x'; MAX_PAYLOAD_BYTES + 32 * 1024]).unwrap();
+        reader.get_mut().write_all(b"\n").unwrap();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert!(line.contains("payload too large"), "{line}");
+        line.clear();
+        let closed = reader.read_line(&mut line);
+        assert!(
+            matches!(closed, Ok(0))
+                || closed.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::ConnectionReset),
+            "connection should close: {closed:?}"
+        );
     }
 
     #[test]

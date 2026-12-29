@@ -46,3 +46,35 @@ None survived.
 - MCP over HTTP (`src/mcp/http*`) and OAuth were not touched.
 - Local MCP servers: only the connect, list and timeout paths. Tool calls to a misbehaving server, and its progress notifications and server-initiated requests, were not tried.
 - Release-speed builds and long soak runs; everything ran on a debug build for under a second per run.
+
+## Round 2
+
+I focused on UDS bus framing and reconnect churn, plus real-binary transport drives. No provider or key was configured. Temporary seeded fuzz loops were removed after the runs; lasting tests cover the handshake timeout and oversized socket frame.
+
+### What I ran
+
+| Target | Input and observed result |
+|---|---|
+| UDS bus wire | Seed `0x6d5a56da91542b31`, 2,000 real socket frames: 1,980 payloads modified after signing (bad MAC), 20 valid frames, and 20 immediate replays. Every reply retained its request ID; valid frames got `send_ok`, bad MACs and replays got `send_err`. |
+| UDS connection churn | Seed `0x931a6c470f22991d`, 1,000 connect-and-close clients followed by a successful authenticated client. |
+| UDS size/partial input | An authenticated client sent a 288 KiB unterminated frame; the server returned `payload too large` and closed. A half-written auth frame remained open beyond 1 second before the fix; afterward it received `authentication timed out` at 2 seconds. |
+| `--mode rpc`, `mcp serve`, ACP | Seed `0x20261229`, 1,500 random unknown RPC commands, 1,500 `ping`/unknown MCP methods, and 1,500 unknown ACP methods. Each process exited 0 with 1,500 unique replies whose IDs matched the input set. |
+| Real local MCP HTTP peers | Three local Python HTTP endpoints returned a 302 redirect, valid JSON under `text/plain`, or a half-closed JSON response. `typo mcp list --json` exited 1 promptly in all cases with status 302, unexpected content type, and unexpected end of JSON respectively. |
+| RPC client disconnect | Started real `bash` command `yes | head -c 50000000`, read one 12,345-byte update and closed RPC stdout. Typo exited 1 promptly with `Broken pipe`; no lingering command process was observed. |
+| Release soak | `cargo build --locked --release --bin typo`, then 200,000 unknown RPC commands. Exit 0; 43 `/proc` samples, peak RSS 22,424 KiB, maximum 5 file descriptors. |
+| Other real binary modes | `--mode json` with empty stdin emitted the session event and exited 0. `typo mcp bus-bridge` was not run with a live Typo bus. |
+
+### Findings
+
+| Severity | Exact trigger | Location | Status | Regression test |
+|---|---|---|---|---|
+| Medium | Connect to the local Tree Bus socket and send a partial auth JSON line without closing the socket. Each connection thread retried 200 ms read timeouts forever, so repeated unauthenticated local connections could retain unbounded threads. | `src/bus.rs:1680` | Fixed: close with `auth_err` after 2 seconds. | `half_open_auth_socket_is_closed_after_timeout` |
+
+### Dropped and not done
+
+- Wrong MACs, replayed envelopes, oversized frames, and 1,000 connection churn cases produced the expected errors or continued service; no issue found.
+- Redirects, non-JSON content types, and half-closed HTTP responses failed promptly; no issue found.
+- Tool calls against a misbehaving stdio MCP server were not exercised: invoking those tools through an agent turn needs a provider, and no provider/key was available. MCP HTTP was checked through `mcp list`, not an agent tool call.
+- The real `typo mcp bus-bridge` process was not attached to a live coordinator bus end-to-end. The actual UDS server/transport path was exercised in-process over Unix sockets.
+- ACP and MCP received unknown methods with valid numeric IDs; random wrong ID types and deep/huge lines were not repeated because Round 1 already covered malformed protocol IDs and framing. No sustained concurrent HTTP stream soak was run.
+- `cargo test --locked --lib`: 2,347 passed, 15 ignored.

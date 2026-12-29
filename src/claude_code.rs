@@ -433,11 +433,9 @@ pub(crate) fn other_account_at_limit() -> Option<(String, Option<String>)> {
 /// The user chose another Claude account: it is used from the next message.
 pub(crate) fn use_account(id: &str) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
-    let mut accounts = crate::accounts::claude(&dir);
-    if !accounts.choose(id) {
-        return Err("That Claude account is no longer saved.".into());
-    }
-    crate::accounts::save(&dir, PROVIDER, &accounts)?;
+    crate::accounts::change(&dir, PROVIDER, |accounts| {
+        if accounts.choose(id) { Ok(()) } else { Err("That Claude account is no longer saved.".into()) }
+    })?;
     read_limits_soon();
     Ok(())
 }

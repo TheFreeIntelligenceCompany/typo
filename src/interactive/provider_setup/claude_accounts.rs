@@ -16,14 +16,20 @@ pub(super) enum Then {
 
 const NEW: &str = "Sign in to a new one";
 
-fn save(dir: &Path, accounts: &Accounts) -> Result<(), Error> {
-    accounts::save(dir, PROVIDER, accounts)
+/// One change of the saved accounts, applied to what the file holds now, under its lock.
+fn change<T>(dir: &Path, apply: impl FnOnce(&mut Accounts) -> Result<T, Error>) -> Result<T, Error> {
+    accounts::change(dir, PROVIDER, apply)
+}
+
+fn gone() -> Error {
+    "That Claude account is no longer saved.".into()
 }
 
 /// The menu of account `id`. `payer` are today's entries about what pays.
 pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: &[&'static str]) -> Result<(Then, Option<String>), Error> {
     let dir = crate::resources::agent_dir()?;
-    let mut all = accounts::claude(&dir);
+    // A damaged accounts.json is said here, before anything is offered.
+    let all = accounts::try_load(&dir, PROVIDER, accounts::FIRST_NAME)?;
     let id = id.filter(|id| all.list.iter().any(|a| &a.id == id)).unwrap_or(&all.active).to_owned();
     let status = claude_code::status_of(&id);
     let entries = accounts::menu(&all, &id, status.as_ref().map(|s| s.signed_in), has_models);
@@ -42,21 +48,20 @@ pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: 
     let note = match entry {
         Entry::Model => return Ok((Then::Model, None)),
         Entry::Use => {
-            all.choose(&id);
-            save(&dir, &all)?;
+            change(&dir, |now| if now.choose(&id) { Ok(()) } else { Err(gone()) })?;
             claude_code::read_limits_soon();
             Some(format!("{name} is used from your next message."))
         }
         Entry::SignIn => sign_in(account.dir.as_deref(), &account.id).map(|signed| if signed { format!("{name} is signed in.") } else { format!("{name} is not signed in.") }).ok(),
         Entry::Rename => match ask_name(&format!("Rename {name}"), &account.name)? {
-            Some(new) if all.rename(&id, &new) => {
-                save(&dir, &all)?;
-                Some(format!("Renamed to {}.", accounts::label("Claude", &all, &id)))
+            Some(new) => {
+                let now = change(&dir, |now| if now.rename(&id, &new) { Ok(now.clone()) } else { Err(gone()) })?;
+                Some(format!("Renamed to {}.", accounts::label("Claude", &now, &id)))
             }
-            _ => None,
+            None => None,
         },
-        Entry::Add => add(&dir, &mut all)?,
-        Entry::Remove => remove(&dir, &mut all, &id)?,
+        Entry::Add => add(&dir, &all)?,
+        Entry::Remove => remove(&dir, &all, &id)?,
     };
     if let Some(note) = &note {
         super::super::emit_notice(fullscreen, crate::canvas::success(note));
@@ -92,7 +97,7 @@ fn sign_in(config: Option<&Path>, id: &str) -> Result<bool, Error> {
 }
 
 /// "Add another account": a Claude Code folder found in the home directory, or a new sign-in.
-fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
+fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
     let home = crate::path_input::home_dir().unwrap_or_default();
     let found: Vec<PathBuf> = accounts::claude_folders_in(&home).into_iter()
         .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
@@ -109,19 +114,20 @@ fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
         if let Some(here) = statuses[picked].as_ref().and_then(|status| already_here(all, status)) {
             return Ok(Some(format!("Already here as {here}.")));
         }
-        let id = all.add(&accounts::name_of_folder(folder), Some(folder.clone()));
-        save(dir, all)?;
+        let (id, now) = change(dir, |now| {
+            let id = now.add(&accounts::name_of_folder(folder), Some(folder.clone()));
+            Ok((id, now.clone()))
+        })?;
         claude_code::forget_status(&id);
-        return Ok(Some(format!("Added {}.", accounts::label("Claude", all, &id))));
+        return Ok(Some(format!("Added {}.", accounts::label("Claude", &now, &id))));
     }
+    // A new random id, and its folder made by this step alone: an existing one is never used.
     let id = accounts::next_id(all);
-    let folder = dir.join(accounts::CLAUDE_FOLDERS).join(&id);
-    let made = !folder.exists();
     let folder = accounts::new_claude_folder(dir, &id)?;
     let signed = sign_in(Some(&folder), &id);
     if !matches!(signed, Ok(true)) {
-        // Only a folder made in this very step, and only when Claude Code says it is not signed in.
-        if made && claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
+        // Only this folder, just made here, and only when Claude Code says it is not signed in.
+        if claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
             let _ = std::fs::remove_dir_all(&folder);
         }
         return Ok(Some(match signed {
@@ -134,16 +140,18 @@ fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
         if let Ok(mut logout) = claude_code::auth_command(Some(&folder), "logout") {
             let _ = logout.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
         }
-        if made && claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
+        if claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
             let _ = std::fs::remove_dir_all(&folder);
         }
         return Ok(Some(format!("Already here as {here}.")));
     }
     let suggested = format!("account {}", all.list.len() + 1);
     let name = ask_name("Name this account", &suggested)?.unwrap_or(suggested);
-    let added = all.add(&name, Some(folder));
-    save(dir, all)?;
-    Ok(Some(format!("Added {}.", accounts::label("Claude", all, &added))))
+    let now = change(dir, |now| {
+        now.add_as(&id, &name, Some(folder));
+        Ok(now.clone())
+    })?;
+    Ok(Some(format!("Added {}.", accounts::label("Claude", &now, &id))))
 }
 
 /// A folder as the list shows it when its email is not known: from the home directory.
@@ -170,7 +178,7 @@ fn already_here(all: &Accounts, status: &accounts::Status) -> Option<String> {
 }
 
 /// Forgets the account; its folder stays, and Typo says where.
-fn remove(dir: &Path, all: &mut Accounts, id: &str) -> Result<Option<String>, Error> {
+fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error> {
     let name = accounts::label("Claude", all, id);
     let folder = all.list.iter().find(|a| a.id == id).and_then(|a| a.dir.clone()).unwrap_or_default();
     let shown = crate::interactive::strip_ansi_and_controls(&folder.display().to_string(), false);
@@ -180,7 +188,9 @@ fn remove(dir: &Path, all: &mut Accounts, id: &str) -> Result<Option<String>, Er
     if crate::session_picker::select_provider(&title, &labels, "")? != Some(1) {
         return Ok(None);
     }
-    all.remove(id);
-    save(dir, all)?;
+    // Only the account confirmed, by its id, from what the file holds now.
+    change(dir, |now| now.remove(id).map(|_| ()).ok_or_else(gone))?;
+    crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+    claude_code::forget_status(id);
     Ok(Some(format!("Removed {name} from Typo. Its folder is still at {shown}.")))
 }

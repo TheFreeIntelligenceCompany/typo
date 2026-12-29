@@ -10,7 +10,7 @@
 //! `CLAUDE_CONFIG_DIR` set by Typo, or the one already in the environment). It has the id
 //! [`FIRST`] and no folder.
 use crate::Error;
-use json::{JsonValue as Value, object};
+use json::JsonValue as Value;
 use std::path::{Path, PathBuf};
 
 /// The id of the account that works without any choice.
@@ -66,9 +66,27 @@ impl Accounts {
         self.list.iter().find(|account| account.id == self.active).unwrap_or(&self.list[0])
     }
 
-    /// A free id: short, only letters and digits, never taken from the name.
+    /// A new id: random, so never one an account had before, and never taken from the name.
     fn new_id(&self) -> String {
-        (2..).map(|n| format!("a{n}")).find(|id| self.list.iter().all(|account| &account.id != id)).unwrap_or_default()
+        loop {
+            let mut bytes = [0u8; 6];
+            let _ = getrandom::getrandom(&mut bytes);
+            let id = format!("a{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+            if self.list.iter().all(|account| account.id != id) {
+                return id;
+            }
+        }
+    }
+
+    /// Adds an account under `id`, an id made for it with [`next_id`].
+    pub(crate) fn add_as(&mut self, id: &str, name: &str, dir: Option<PathBuf>) {
+        let name = match clean_name(name) {
+            name if name.is_empty() => format!("account {}", self.list.len() + 1),
+            name => name,
+        };
+        let taken = |name: &str| self.list.iter().any(|account| account.name == name);
+        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
+        self.list.push(Account { id: id.to_owned(), name, dir });
     }
 
     /// Adds an account and returns its id. A folder already listed is not added twice.
@@ -131,18 +149,6 @@ impl Accounts {
             .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(account, _)| account)
     }
 
-    fn to_json(&self) -> Value {
-        let mut list = Value::new_array();
-        for account in &self.list {
-            let mut entry = object! {id: account.id.as_str(), name: account.name.as_str()};
-            if let Some(dir) = &account.dir {
-                entry["dir"] = dir.to_string_lossy().as_ref().into();
-            }
-            let _ = list.push(entry);
-        }
-        object! {active: self.active.as_str(), accounts: list}
-    }
-
     fn from_json(value: &Value, first_name: &str) -> Self {
         let mut accounts = Self::first(first_name);
         for entry in value["accounts"].members() {
@@ -165,32 +171,73 @@ impl Accounts {
     }
 }
 
-/// The saved accounts of `provider`; just the first account when none were added.
-pub(crate) fn load(agent_dir: &Path, provider: &str, first_name: &str) -> Accounts {
-    let saved = std::fs::read_to_string(agent_dir.join(FILE)).ok().and_then(|text| json::parse(&text).ok());
-    match saved {
-        Some(saved) if saved[provider].is_object() => Accounts::from_json(&saved[provider], first_name),
-        _ => Accounts::first(first_name),
+/// accounts.json as it is: an absent file is empty; one that cannot be read or is not an object
+/// is an error, never taken for empty.
+fn read_file(agent_dir: &Path) -> Result<Value, Error> {
+    let path = agent_dir.join(FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => match json::parse(&text) {
+            Ok(value) if value.is_object() => Ok(value),
+            _ => Err(format!("{} is damaged; Typo changes no account until it is fixed or removed.", path.display()).into()),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::new_object()),
+        Err(error) => Err(format!("{}: {error}", path.display()).into()),
     }
 }
 
-/// Saves the accounts of `provider` next to those of other providers, atomically and 0600.
-pub(crate) fn save(agent_dir: &Path, provider: &str, accounts: &Accounts) -> Result<(), Error> {
-    let path = agent_dir.join(FILE);
-    let _lock = crate::fsutil::lock(&agent_dir.join("accounts.lock"), true)?;
-    let mut saved = std::fs::read_to_string(&path).ok().and_then(|text| json::parse(&text).ok())
-        .filter(Value::is_object).unwrap_or_else(Value::new_object);
-    saved[provider] = accounts.to_json();
-    crate::fsutil::write_private(&path, saved.pretty(2).as_bytes())
+/// The saved accounts of `provider`, or an error when accounts.json is damaged.
+pub(crate) fn try_load(agent_dir: &Path, provider: &str, first_name: &str) -> Result<Accounts, Error> {
+    let saved = read_file(agent_dir)?;
+    Ok(if saved[provider].is_object() { Accounts::from_json(&saved[provider], first_name) } else { Accounts::first(first_name) })
 }
 
-/// A new, empty folder for a Claude account Typo adds: `claude-accounts/<id>`, mode 0700.
+/// The saved accounts of `provider` for showing and choosing; a damaged file shows the first
+/// account alone, and every change stops with its error.
+pub(crate) fn load(agent_dir: &Path, provider: &str, first_name: &str) -> Accounts {
+    try_load(agent_dir, provider, first_name).unwrap_or_else(|_| Accounts::first(first_name))
+}
+
+/// One change of `provider`'s accounts: under the lock, the file is read again, `apply` changes
+/// what is there now, and only that is written back, atomically and 0600. Fields Typo does not
+/// know, in the file and in each account, are kept. A damaged file stops the change.
+pub(crate) fn change<T>(agent_dir: &Path, provider: &str, apply: impl FnOnce(&mut Accounts) -> Result<T, Error>) -> Result<T, Error> {
+    let _lock = crate::fsutil::lock(&agent_dir.join("accounts.lock"), true)?;
+    let mut saved = read_file(agent_dir)?;
+    let mut accounts = if saved[provider].is_object() { Accounts::from_json(&saved[provider], FIRST_NAME) } else { Accounts::first(FIRST_NAME) };
+    let out = apply(&mut accounts)?;
+    if !saved[provider].is_object() {
+        saved[provider] = Value::new_object();
+    }
+    let section = &mut saved[provider];
+    let before: Vec<Value> = section["accounts"].members().cloned().collect();
+    let mut list = Value::new_array();
+    for account in &accounts.list {
+        let mut entry = before.iter().find(|entry| entry["id"] == account.id.as_str()).cloned().unwrap_or_else(Value::new_object);
+        entry["id"] = account.id.as_str().into();
+        entry["name"] = account.name.as_str().into();
+        match &account.dir {
+            Some(dir) => entry["dir"] = dir.to_string_lossy().as_ref().into(),
+            None => { entry.remove("dir"); }
+        }
+        let _ = list.push(entry);
+    }
+    section["accounts"] = list;
+    section["active"] = accounts.active.as_str().into();
+    crate::fsutil::write_private(&agent_dir.join(FILE), saved.pretty(2).as_bytes())?;
+    Ok(out)
+}
+
+/// A new, empty folder for a Claude account Typo adds: `claude-accounts/<id>`, mode 0700. It is
+/// created by this call alone: an existing folder is an error, never reused.
 pub(crate) fn new_claude_folder(agent_dir: &Path, id: &str) -> Result<PathBuf, Error> {
-    let dir = agent_dir.join(CLAUDE_FOLDERS).join(id);
+    let parent = agent_dir.join(CLAUDE_FOLDERS);
+    let dir = parent.join(id);
     let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true);
+    builder.create(&parent)?;
+    builder.recursive(false);
     builder.create(&dir)?;
     #[cfg(unix)]
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
@@ -451,7 +498,8 @@ pub(crate) fn better_sentence(provider_label: &str, accounts: &Accounts, used: i
         label(provider_label, accounts, &accounts.active), label(provider_label, accounts, &other.id)))
 }
 
-/// A new account's id, before it is added: its folder is made under this name.
+/// A new account's id, before it is added: its folder is made under this name. Random, so two
+/// processes adding at once never pick the same.
 pub(crate) fn next_id(accounts: &Accounts) -> String {
     accounts.new_id()
 }
@@ -484,6 +532,7 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use json::object;
 
     fn temp() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("typo-accounts-{}-{:?}", std::process::id(), std::thread::current().id()));
@@ -534,13 +583,14 @@ mod tests {
         let mut accounts = Accounts::first("personal");
         let work = accounts.add("work", None);
         let spare = accounts.add("spare", None);
-        let known = |w: f64, s: f64| move |id: &str| Some(Left { used: if id == "a2" { w } else if id == "a3" { s } else { 100.0 }, back: if id == "a2" { 500 } else { 300 } });
+        let (w_id, s_id) = (work.clone(), spare.clone());
+        let known = move |w: f64, s: f64| { let (w_id, s_id) = (w_id.clone(), s_id.clone()); move |id: &str| Some(Left { used: if id == w_id { w } else if id == s_id { s } else { 100.0 }, back: if id == w_id { 500 } else { 300 } }) };
         let nobody_out = |_: &str| false;
         assert_eq!(at_limit(&accounts, known(19.0, 50.0), nobody_out), AtLimit::Switch(work.clone(), Some(81.0)));
         // Known to be signed out: never offered.
         assert_eq!(at_limit(&accounts, known(19.0, 50.0), |id: &str| id == work), AtLimit::Switch(spare.clone(), Some(50.0)));
         // Unknown figures are offered, after known ones with some left.
-        assert_eq!(at_limit(&accounts, |id: &str| (id == "a3").then_some(Left { used: 99.0, back: 0 }), nobody_out), AtLimit::Switch(spare.clone(), Some(1.0)));
+        assert_eq!(at_limit(&accounts, |id: &str| (id == spare).then_some(Left { used: 99.0, back: 0 }), nobody_out), AtLimit::Switch(spare.clone(), Some(1.0)));
         assert_eq!(at_limit(&accounts, |_: &str| None, nobody_out), AtLimit::Switch(work.clone(), None));
         // All used up: when the first is back, and nothing to switch to.
         assert_eq!(at_limit(&accounts, known(100.0, 100.0), nobody_out), AtLimit::AllUsed(Some(300)));
@@ -585,7 +635,8 @@ mod tests {
         assert_eq!(label("Claude", &accounts, &work), "Claude · work");
         // The same folder is one account; a name never becomes the id.
         assert_eq!(accounts.add("again", Some("/tmp/w".into())), work);
-        assert_eq!(accounts.add("../../etc", None), "a3");
+        let odd = accounts.add("../../etc", None);
+        assert!(odd.starts_with('a') && odd.chars().all(|c| c.is_ascii_alphanumeric()));
         accounts.add("work", None);
         assert_eq!(accounts.list.last().unwrap().name, "work 2");
     }
@@ -613,22 +664,49 @@ mod tests {
     }
 
     #[test]
-    fn the_choice_is_saved_with_other_providers_kept() {
+    fn changes_apply_to_what_the_file_holds_now_and_keep_the_rest() {
         let dir = temp();
-        std::fs::write(dir.join(FILE), r#"{"openai-codex":{"active":"first"}}"#).unwrap();
-        let mut accounts = load(&dir, "claude-code", "personal");
-        let work = accounts.add("work", Some(dir.join("w")));
-        accounts.choose(&work);
-        save(&dir, "claude-code", &accounts).unwrap();
-        assert_eq!(load(&dir, "claude-code", "personal"), accounts);
+        std::fs::write(dir.join(FILE), r#"{"other":{"x":1},"claude-code":{"active":"first","note":"kept","accounts":[{"id":"first","name":"personal","color":"blue"}]}}"#).unwrap();
+        // Two independent writers, each a change of what is there when it runs.
+        let writers: Vec<_> = (0..6).map(|n| {
+            let dir = dir.clone();
+            std::thread::spawn(move || change(&dir, "claude-code", |now| Ok(now.add(&format!("w{n}"), Some(dir.join(format!("w{n}")))))).unwrap())
+        }).collect();
+        let ids: Vec<String> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+        let now = try_load(&dir, "claude-code", "personal").unwrap();
+        assert_eq!(now.list.len(), 7);
+        // A switch here and a rename from an older list there: both survive.
+        change(&dir, "claude-code", |now| { now.choose(&ids[0]); Ok(()) }).unwrap();
+        change(&dir, "claude-code", |now| { now.rename(FIRST, "home"); Ok(()) }).unwrap();
+        let now = try_load(&dir, "claude-code", "personal").unwrap();
+        assert_eq!((now.active.as_str(), now.list[0].name.as_str()), (ids[0].as_str(), "home"));
         let saved = json::parse(&std::fs::read_to_string(dir.join(FILE)).unwrap()).unwrap();
-        assert!(saved["openai-codex"].is_object());
+        assert_eq!((saved["other"]["x"].as_u8(), saved["claude-code"]["note"].as_str(), saved["claude-code"]["accounts"][0]["color"].as_str()), (Some(1), Some("kept"), Some("blue")));
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.join(FILE)).unwrap().permissions()) & 0o777, 0o600);
+        // Ids are never reused: a removed account's id is not given again.
+        change(&dir, "claude-code", |now| { now.remove(&ids[1]); Ok(()) }).unwrap();
+        let again = change(&dir, "claude-code", |now| Ok(now.add("new", Some(dir.join("new"))))).unwrap();
+        assert!(!ids.contains(&again));
+        // A damaged file is an error and stays as it is.
+        std::fs::write(dir.join(FILE), "{oops").unwrap();
+        assert!(try_load(&dir, "claude-code", "personal").is_err());
+        assert!(change(&dir, "claude-code", |now| Ok(now.add("x", None))).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), "{oops");
         // A hand-edited id that could be a path is dropped.
         std::fs::write(dir.join(FILE), r#"{"claude-code":{"active":"../x","accounts":[{"id":"../x","name":"bad"}]}}"#).unwrap();
         let loaded = load(&dir, "claude-code", "personal");
         assert_eq!((loaded.list.len(), loaded.active.as_str()), (1, FIRST));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_folder_is_made_by_one_caller_only() {
+        let dir = temp();
+        assert!(new_claude_folder(&dir, "a1").is_ok());
+        assert!(new_claude_folder(&dir, "a1").is_err(), "an existing folder is never reused");
+        let racers: Vec<_> = (0..4).map(|_| { let dir = dir.clone(); std::thread::spawn(move || new_claude_folder(&dir, "a2").is_ok()) }).collect();
+        assert_eq!(racers.into_iter().map(|r| r.join().unwrap()).filter(|made| *made).count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

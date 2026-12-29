@@ -665,7 +665,7 @@ pub(crate) fn branch_summary(
         };
         for call in message["content"]
             .members()
-            .filter(|c| c["type"] == "toolCall")
+            .filter(|c| c["type"] == "toolCall" && calls_ran(&message))
         {
             if let Some(path) = call["arguments"]["path"].as_str() {
                 match call["name"].as_str() {
@@ -966,7 +966,7 @@ pub fn checkpoint(
     for (_, message) in &rows[..cut] {
         let calls = message["content"]
             .members()
-            .filter(|c| message["role"] == "assistant" && c["type"] == "toolCall")
+            .filter(|c| message["role"] == "assistant" && c["type"] == "toolCall" && calls_ran(message))
             .chain(
                 message["nestedCalls"]["calls"]
                     .members()
@@ -1101,6 +1101,24 @@ pub fn checkpoint(
     )
 }
 
+/// Whether a reply's tool calls actually ran.
+///
+/// A reply keeps its tool-call blocks whether or not the calls were dispatched, and three stop
+/// reasons mean they were not: the agent skips dispatch entirely for `error` and `aborted`
+/// (`if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted")` in
+/// `src/agent.rs`), and a call cut off at the output limit is deliberately refused, which is
+/// also how the spent truncated-call bound reports itself. Paths in those blocks describe
+/// nothing that happened, so listing them tells the model a file changed when it did not
+/// (#127). `provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls`
+/// in `tests/events.rs` is the recorded case: a streamed `write` survives a provider
+/// disconnect in the transcript while the file is never created.
+fn calls_ran(message: &Value) -> bool {
+    !matches!(
+        message["stopReason"].as_str(),
+        Some("length" | "error" | "aborted")
+    )
+}
+
 /// Match Pi's context-limit errors, excluding throttling messages with similar wording.
 pub fn overflow_error(error: &str, provider: &str) -> bool {
     static PATTERN: std::sync::LazyLock<regex_lite::Regex> = std::sync::LazyLock::new(|| {
@@ -1181,6 +1199,24 @@ mod tests {
         failure.cancelled_by_extension = false;
         cancel.abort();
         assert!(failure.aborted(&cancel));
+    }
+
+    #[test]
+    fn calls_ran_is_false_for_every_reply_whose_tool_calls_were_never_dispatched() {
+        // Only a completed reply dispatches its calls. The agent skips dispatch for `error` and
+        // `aborted`, and refuses a call cut off at the output limit, so none of those three
+        // describe a file that changed (#127).
+        assert!(calls_ran(&object! {role:"assistant",stopReason:"stop"}));
+        assert!(calls_ran(&object! {role:"assistant",stopReason:"toolUse"}));
+        assert!(!calls_ran(&object! {role:"assistant",stopReason:"length"}));
+        assert!(!calls_ran(&object! {role:"assistant",stopReason:"aborted"}));
+        // A transport failure records the reply and exits before dispatch, which is what
+        // `provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls`
+        // pins: the `write` stays in the transcript and the file is never created. The wording
+        // of the error does not matter, so this does not depend on any message text.
+        assert!(!calls_ran(
+            &object! {role:"assistant",stopReason:"error",errorMessage:"network unreachable"}
+        ));
     }
 
     #[test]

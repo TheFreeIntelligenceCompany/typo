@@ -56,8 +56,8 @@ pub(crate) struct Item {
     pub title: String,
     pub note: (Tone, String),
     pub actions: Vec<super::Action>,
-    /// The note is a value at the right, with a hairline of this much left (0 to 100)
-    /// before it when it is given.
+    /// The note is a value at the right, after a hairline of this much left (0 to 100).
+    /// Below 0: the value at the right, without a hairline.
     pub meter: Option<f64>,
 }
 
@@ -145,7 +145,7 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
         let value = format!("{}{value}", " ".repeat(notes.saturating_sub(visible_width(&value))));
         let room = width.saturating_sub(5 + title_col + 2 + notes);
         // The hairline only where it can be read; the value always.
-        let meter = if room >= 4 { crate::balance::meter(left, room.min(24)) } else { String::new() };
+        let meter = if room >= 4 && left >= 0.0 { crate::balance::meter(left, room.min(24)) } else { String::new() };
         let gap = " ".repeat(width.saturating_sub(5 + title_col + 1 + visible_width(&meter) + notes).max(1));
         let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
         return if selected {
@@ -164,6 +164,29 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
         crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
     } else {
         fit_styled(&format!("  {} {title} {}", item.mark.0.paint(mark), item.note.0.paint(&note)), width)
+    }
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+
+    fn row(left: f64, width: usize) -> String {
+        let item = Item { title: "Codex".into(), note: (Tone::Dim, "76%".into()), meter: Some(left), ..Item::default() };
+        crate::interactive::strip_ansi_and_controls(&item_row(&item, false, width, 8, 4), false)
+    }
+
+    #[test]
+    fn a_value_row_keeps_its_value_at_the_right_at_every_width() {
+        for width in [20, 24, 34, 46, 70] {
+            let text = row(76.0, width);
+            assert_eq!(visible_width(&text), width, "{text:?}");
+            assert!(text.trim_end().ends_with("76%"), "{text:?}");
+        }
+        // Too narrow for a hairline: the value alone.
+        assert!(!row(76.0, 20).contains('━'));
+        assert_eq!(row(76.0, 46).matches(['━', '─']).count(), 24);
+        assert!(!row(-1.0, 46).contains(['━', '─']));
     }
 }
 

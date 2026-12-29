@@ -51,9 +51,10 @@ fn items(saved: &[SavedProvider], now: u64) -> Vec<Item> {
             let figures = plan(&p.id).and_then(|plan| crate::interactive::panel::usage_row(&plan, now));
             let (note, meter) = match figures {
                 Some((left, value, tone)) => ((tone, value), Some(left)),
-                None if crate::freepi::is_freepi_provider(&p.id) => ((Tone::Dim, "signed in".to_owned()), None),
-                None if p.status.starts_with("in use") => ((Tone::Dim, "connected".to_owned()), None),
-                None => ((Tone::Dim, p.status.clone()), None),
+                // Right-aligned like a figure, without a hairline.
+                None if crate::freepi::is_freepi_provider(&p.id) => ((Tone::Dim, "signed in".to_owned()), Some(-1.0)),
+                None if p.status.starts_with("in use") => ((Tone::Dim, "connected".to_owned()), Some(-1.0)),
+                None => ((Tone::Dim, p.status.clone()), Some(-1.0)),
             };
             items.push(Item {
                 id: format!("{i}"),

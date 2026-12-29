@@ -355,6 +355,13 @@ pub(crate) enum AtLimit {
     Nothing,
 }
 
+/// The failure reported where nobody can be asked (`-p`, `--mode json`, RPC): the provider's
+/// words, then the other account and how to choose it.
+pub(crate) fn at_limit_error(shown: &str, words: &str, other: bool) -> String {
+    let how = if other { " Choose it on /provider to use it." } else { "" };
+    [shown, &format!("{words}{how}")].iter().filter(|part| !part.is_empty()).copied().collect::<Vec<_>>().join(" ")
+}
+
 /// The account in use has reached its limit. Offers the other account with the most left that
 /// is not known to be signed out; one whose figures are unknown comes after those known to have
 /// some left. Never chooses by itself: this is only what the message names.
@@ -727,6 +734,15 @@ mod tests {
         crate::plan_usage::put(&crate::plan_usage::key(provider, "a1"), full(now + 7200));
         let (words, id) = other_account_at_limit(provider, "Claude", &accounts, |_| false).unwrap();
         assert!(id.is_none() && words.contains("used up too"), "{words}");
+    }
+
+    #[test]
+    fn without_a_terminal_the_other_account_is_part_of_the_error() {
+        let shown = "You've hit your limit · resets 3pm";
+        assert_eq!(at_limit_error(shown, "Claude · work has 60% left.", true), "You've hit your limit · resets 3pm Claude · work has 60% left. Choose it on /provider to use it.");
+        assert_eq!(at_limit_error(shown, "Your other Claude accounts are used up too.", false), "You've hit your limit · resets 3pm Your other Claude accounts are used up too.");
+        // Still one line of plain text: a JSON string stays valid.
+        assert!(!at_limit_error(shown, "x", true).contains('\n'));
     }
 
     #[test]

@@ -11925,7 +11925,7 @@ impl Agent {
                     failed_route = Some((conn.clone(), assistant.clone()));
                 }
                 self.finish_turn(turn_index, &assistant, assistant_id.as_ref(), Value::new_array(), sink)?;
-                let shown = assistant["errorMessage"]
+                let mut shown = assistant["errorMessage"]
                     .as_str()
                     .unwrap_or("Request failed")
                     .to_owned();
@@ -11962,7 +11962,10 @@ impl Agent {
                             self.start_turn(&mut turn_index, sink)?;
                             continue;
                         }
-                        Some(_) if !interactive => sink.notice(&format!("{words} Choose it on /provider to use it."))?,
+                        // Without a terminal (`-p`, `--mode json`, RPC) a notice reaches nobody: the
+                        // other account is part of the error that is reported. No dialog opens.
+                        _ if sink.mode() != "tui" => shown = crate::accounts::at_limit_error(&shown, &words, other.is_some()),
+                        Some(_) if !interactive => sink.notice(&crate::accounts::at_limit_error("", &words, true))?,
                         Some(_) => {}
                         None => sink.notice(&words)?,
                     }

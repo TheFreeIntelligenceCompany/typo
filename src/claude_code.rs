@@ -793,6 +793,12 @@ pub(crate) fn after_read(empty: bool, retries: u8) -> (Duration, u8) {
     if empty && retries < LIMITS_RETRIES { (LIMITS_RETRY, retries + 1) } else { (LIMITS_EVERY, 0) }
 }
 
+/// Whether an account gives no limits: it was asked again as often as it is, and the answer
+/// still had none. Asked once a minute after that, as any account.
+pub(crate) fn gave_no_limits(empty: bool, retries: u8) -> bool {
+    empty && retries >= LIMITS_RETRIES
+}
+
 /// Whether a `get_usage` answer has limits but did not give them.
 fn limits_withheld(answer: &Value) -> bool {
     answer["rate_limits_available"] == true && answer["rate_limits"].is_null()
@@ -816,6 +822,8 @@ struct Limits {
     /// Until the next read, and how often it was asked again for limits it withheld.
     wait: Option<Duration>,
     retries: u8,
+    /// Every answer, also after asking again, had no limits.
+    none_given: bool,
 }
 
 /// By account id: the reads of each account are timed, retried and stopped on their own.
@@ -841,6 +849,11 @@ pub(crate) fn read_limits_soon() {
 
 fn limits() -> std::sync::MutexGuard<'static, BTreeMap<String, Limits>> {
     LIMITS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether Claude Code gives no limits for account `id`, after asking again.
+pub(crate) fn no_limits_given(id: &str) -> bool {
+    limits().get(id).is_some_and(|state| state.none_given) && crate::plan_usage::all().iter().all(|(key, _)| *key != crate::plan_usage::key(PROVIDER, id))
 }
 
 /// Whether the limits are being read now.
@@ -953,7 +966,8 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
             Ok(line) => {
                 let id = &line["response"]["request_id"];
                 if line["type"] == "control_response" && *id == "typo-2" {
-                    withheld = limits_withheld(&line["response"]["response"]);
+                    // Withheld, or not given at all, as some accounts always answer.
+                    withheld = limits_withheld(&line["response"]["response"]) || line["response"]["response"]["rate_limits"].is_null();
                 }
                 if line["type"] == "rate_limit_event" {
                     crate::plan_usage::claude_event(&claude.account, &line["rate_limit_info"]);
@@ -979,7 +993,11 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
     drop(claude);
     let mut all = limits();
     let state = all.entry(account.id.clone()).or_default();
-    let (wait, retries) = after_read(withheld && !stop.aborted(), state.retries);
+    let empty = withheld && !stop.aborted();
+    if !stop.aborted() {
+        state.none_given = gave_no_limits(empty, state.retries) || state.none_given && empty;
+    }
+    let (wait, retries) = after_read(empty, state.retries);
     (state.wait, state.retries) = (Some(wait), retries);
 }
 
@@ -1547,6 +1565,9 @@ mod tests {
         assert_eq!(after_read(true, 1), (LIMITS_RETRY, 2));
         assert_eq!(after_read(true, 2), (LIMITS_EVERY, 0));
         assert_eq!(after_read(false, 1), (LIMITS_EVERY, 0));
+        // Only after asking again as often as it is: no limits given for this account.
+        assert!(!gave_no_limits(true, 0) && !gave_no_limits(true, 1) && gave_no_limits(true, 2));
+        assert!(!gave_no_limits(false, 2));
         assert!((10..=15).contains(&LIMITS_RETRY.as_secs()));
         // As Claude Code answered on 2026-12-29: limits exist, none given.
         assert!(limits_withheld(&object! {rate_limits_available: true, rate_limits: Value::Null}));

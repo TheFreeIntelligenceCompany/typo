@@ -206,6 +206,7 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                     let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
                         None if sign_in_of(&p.id, &each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
+                        None if p.id == crate::claude_code::PROVIDER && crate::claude_code::no_limits_given(&each.id) => ((Tone::Dim, "no limits given".to_owned()), Some(-1.0)),
                         None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
                         None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
                     };
@@ -345,6 +346,7 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
     match plan(&crate::plan_usage::key(&p.id, id)) {
         Some(plan) => lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow)),
         None if signed_out => {}
+        None if p.id == crate::claude_code::PROVIDER && crate::claude_code::no_limits_given(id) => lines.extend([dim("Claude Code gives no limits for this account."), plain("")]),
         None if in_use && claude.is_some_and(|c| c.reading) => lines.extend([dim("Reading its limits…"), plain("")]),
         None => lines.extend([dim(if p.id == crate::claude_code::PROVIDER { "Its limits show here once Claude Code gives them." } else { "Its limits show here once Codex gives them." }), plain("")]),
     }

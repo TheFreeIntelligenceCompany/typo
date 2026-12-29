@@ -956,6 +956,8 @@ pub struct SubagentManager {
     coordinator: Mutex<Option<(String, answer::Coordinator)>>,
     /// The user's own recent messages, given to the coordinator.
     user_said: Mutex<Vec<String>>,
+    /// The parent session waits for a go-ahead on a `/plan`.
+    parent_planning: AtomicBool,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     rule_anchor: std::sync::OnceLock<PathBuf>,
@@ -1044,6 +1046,7 @@ impl SubagentManager {
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
             user_said: Mutex::default(),
+            parent_planning: AtomicBool::new(false),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1150,6 +1153,7 @@ impl SubagentManager {
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
             user_said: Mutex::default(),
+            parent_planning: AtomicBool::new(false),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1794,6 +1798,11 @@ impl SubagentManager {
         *self.user_said.lock().unwrap() = said;
     }
 
+    /// Whether the parent session waits for a go-ahead on a `/plan`.
+    pub(crate) fn set_parent_planning(&self, planning: bool) {
+        self.parent_planning.store(planning, Ordering::Relaxed);
+    }
+
     /// One permission question from an agent, from either kind of child. Hard rules
     /// first; then, for a routine call, the parent session's model; then the user.
     /// The coordinator's answer is AllowOnce or Deny with a reason, never a session grant.
@@ -1817,33 +1826,70 @@ impl SubagentManager {
         }
         // Read when the question arrives: the session's model as it is now.
         let coordinator = self.coordinator.lock().unwrap().as_ref().map(|(_, c)| c.clone());
+        // Checked when the question arrives: while a `/plan` waits, nothing that changes
+        // the project is answered by the model.
+        let planning = self.parent_planning.load(Ordering::Relaxed);
         let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only) {
             Some(why) => why,
+            None if answer::blocked_by_plan(planning, tool) => "You asked for a plan first.".into(),
             None => match &coordinator {
                 None => String::new(),
                 // Checked right before each request: the limit may have been reached since.
                 Some(_) if self.spend_left().is_err() => "The spending limit is reached.".into(),
                 Some(coordinator) => {
                     self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("checking with Typo: {tool}")), on_update);
-                    let prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &spec.cwd, tool, args);
+                    let (earlier, answered) = self
+                        .records
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r.id == spec.id)
+                        .map(|r| (r.tool_calls.clone(), r.answered.clone()))
+                        .unwrap_or_default();
+                    let calls: Vec<answer::EarlierCall> = earlier
+                        .iter()
+                        .map(|t| answer::EarlierCall {
+                            tool: &t.name,
+                            summary: &t.summary,
+                            status: match t.status.as_str() {
+                                _ if answered.iter().any(|a| a.outcome == answer::Outcome::Denied && a.tool == t.name && a.summary == answer::short(&t.summary, 80)) => "denied",
+                                "ok" => "done",
+                                "error" => "failed",
+                                _ => "running",
+                            },
+                        })
+                        .collect();
+                    let prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &calls, &spec.cwd, tool, args);
                     let (verdict, usage) = answer::ask_coordinator(coordinator, &prompt, stopped);
                     // The side call's cost counts in the session like the agent's own.
                     self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
-                    match (answer::choice(&verdict), verdict) {
-                        (Some(choice), answer::Verdict::Allow(why) | answer::Verdict::Deny(why)) => {
-                            let entry = answer::Answered {
-                                tool: tool.to_owned(),
-                                summary: answer::summary(args),
-                                allowed: choice != PromptChoice::Deny,
-                                reason: why.clone(),
-                            };
+                    let entry = |outcome, reason: &str| answer::Answered {
+                        tool: tool.to_owned(),
+                        summary: answer::summary(args),
+                        outcome,
+                        reason: answer::short(reason, 200),
+                    };
+                    let choice = answer::choice(&verdict);
+                    match verdict {
+                        answer::Verdict::Allow(why) | answer::Verdict::Deny(why) => {
+                            let choice = choice.unwrap_or(PromptChoice::Deny);
+                            let denied = choice == PromptChoice::Deny;
+                            let item = entry(if denied { answer::Outcome::Denied } else { answer::Outcome::Allowed }, &why);
                             self.update_record_and_emit(&spec.id, None, |r| {
-                                answer::remember(&mut r.answered, entry.clone());
+                                answer::remember(&mut r.answered, item);
                                 r.active_tool = Some(tool.to_owned());
                             }, on_update);
-                            return (choice, (choice == PromptChoice::Deny).then_some(why));
+                            return (choice, denied.then_some(why));
                         }
-                        (_, answer::Verdict::AskUser(why) | answer::Verdict::Allow(why) | answer::Verdict::Deny(why)) => why,
+                        answer::Verdict::AskUser(why, cause) => {
+                            // Why Typo could not decide is kept in the agent's details; the
+                            // reply's text is not.
+                            if let Some(cause) = cause {
+                                let item = entry(answer::Outcome::AskedYou, &format!("Typo could not decide: {cause}."));
+                                self.update_record_and_emit(&spec.id, None, |r| answer::remember(&mut r.answered, item), on_update);
+                            }
+                            why
+                        }
                     }
                 }
             },

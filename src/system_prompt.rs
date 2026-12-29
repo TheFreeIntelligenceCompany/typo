@@ -45,14 +45,20 @@ pub(crate) fn normalize_guidelines(guidelines: &[json::JsonValue]) -> Vec<String
         .collect()
 }
 
+/// The instruction files Typo loads from each folder, in the order it looks for them.
+pub(crate) const CONTEXT_FILES: [&str; 5] = [
+    "AGENTS.override.md",
+    "AGENTS.md",
+    "AGENTS.MD",
+    "CLAUDE.md",
+    "CLAUDE.MD",
+];
+
+/// The system prompt files Typo loads from the agent folder and a project's `.pi`.
+pub(crate) const PROMPT_FILES: [&str; 2] = ["SYSTEM.md", "APPEND_SYSTEM.md"];
+
 fn context_path(dir: &Path) -> Option<PathBuf> {
-    [
-        "AGENTS.override.md",
-        "AGENTS.md",
-        "AGENTS.MD",
-        "CLAUDE.md",
-        "CLAUDE.MD",
-    ]
+    CONTEXT_FILES
     .into_iter()
     .map(|f| dir.join(f))
     .find(|p| p.is_file())

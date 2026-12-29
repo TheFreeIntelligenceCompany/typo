@@ -2498,6 +2498,8 @@ impl Agent {
             ))
             .map(|conn| (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn.clone())));
         self.subagents.set_coordinator(coordinator);
+        let planning = self.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
+        self.subagents.set_parent_planning(planning);
         let said = self.recent_said.as_ref().filter(|(session, _)| *session == self.session_key());
         self.subagents.set_user_said(said.map(|(_, said)| said.clone()).unwrap_or_default());
     }
@@ -8477,6 +8479,8 @@ impl Agent {
             user = session_message::decode(&user_message)?.ok_or("Missing user message")?;
         }
         self.record(&user_message, sink)?;
+        // A `/plan` sent now holds back the model's answers to agents at once.
+        self.publish_coordinator();
         self.estimate.observe(
             &user_message,
             user_message["timestamp"].as_u64().unwrap_or(0),

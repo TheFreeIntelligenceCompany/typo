@@ -16,6 +16,7 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 DIST = SITE / "dist"
 REPO = "https://github.com/TheFreeIntelligenceCompany/typo"
+URL = "https://thefreeintelligencecompany.github.io/typo"
 
 # Sidebar: groups of (output path without ".html", title). Sources live in
 # `pages/` for the top group and `docs/` for the documentation.
@@ -185,6 +186,15 @@ def scale_table() -> str:
     return markdown(f"| Idle Typo agents | Memory | All ready in |\n|---|---|---|\n{rows}")
 
 
+def ask_agent() -> str:
+    """The box whose text installs Typo from inside another coding agent."""
+    prompt = f"Install Typo on this computer. Read {URL}/llms.txt and follow it, then show me how to start."
+    return ('<div class="code ask"><div class="head"><strong>Paste this into your coding agent</strong>'
+            '<button class="copy" type="button">Copy</button></div>'
+            f"<pre><code>{html.escape(prompt)}</code></pre>"
+            "<p>Works in Claude Code, Codex, Cursor or any agent that can run commands.</p></div>")
+
+
 def expand(text: str) -> str:
     """Replace `{{...}}` markers in rendered pages with screenshots and measured numbers."""
     makers = {
@@ -192,6 +202,7 @@ def expand(text: str) -> str:
         "stats": lambda a: stats(),
         "charts": lambda a: f'<div class="charts">{"".join(chart(m) for m in a.split(","))}</div>',
         "method": lambda a: method(),
+        "askagent": lambda a: ask_agent(),
         "scaletable": lambda a: scale_table(),
         "fleet": lambda a: amount(value(a.split(":")[0], f"fleet_{a.split(':')[1]}.rss_mib"), "MiB"),
     }
@@ -222,6 +233,7 @@ def main() -> None:
     shutil.copytree(SITE / "assets", DIST / "assets")
     (DIST / "docs").mkdir()
     (DIST / ".nojekyll").touch()
+    shutil.copy(SITE / "pages" / "llms.txt", DIST / "llms.txt")
     order = [entry for _, entries in NAV for entry in entries]
     for index, (path, title) in enumerate(order):
         source = SITE / (f"{path}.md" if path.startswith("docs/") else f"pages/{path}.md")

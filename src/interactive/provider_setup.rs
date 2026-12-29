@@ -1,4 +1,5 @@
 //! Guided interactive setup for adding providers, API keys, and custom models.
+mod claude_accounts;
 mod endpoint;
 pub(crate) use endpoint::{crosses_internet_in_clear, is_local_host};
 mod keys;
@@ -1571,7 +1572,7 @@ fn claude_choices(has_models: bool, payer: Option<Option<bool>>) -> Vec<&'static
     }
 }
 
-/// Claude Code signs itself in. Choosing a model is all there is to do here.
+/// Claude's accounts and models. Claude Code signs itself in; Typo lends it the terminal.
 fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let id = crate::claude_code::PROVIDER;
     let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == id);
@@ -1580,25 +1581,24 @@ fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Er
         super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
         return Ok(false);
     }
-    let (_, by) = crate::claude_code::paid_by();
-    let pays = if choices.first() == Some(&CHOOSE_PAYER) {
-        "the key in this terminal or your Claude sign-in pays, as you choose".to_owned()
-    } else {
-        format!("{by} pays")
-    };
-    let title = format!("Claude\nClaude Code signs itself in and {pays}; Typo stores nothing for it.\nTo use another account, run `claude auth login` in a terminal.");
-    let labels: Vec<String> = choices.iter().map(|c| (*c).to_owned()).collect();
-    let _esc = crate::modal::esc_says("back");
-    let Some(picked) = select_provider(&title, &labels, "")? else { return Ok(false) };
-    if matches!(choices.get(picked), Some(&(CHOOSE_PAYER | CHANGE_PAYER))) {
-        // Back on the page, on Claude's row; a new answer reads its limits at once.
-        crate::claude_code::ask_payer(true)?;
-        return Ok(false);
+    // What pays, as today, after the account's own entries.
+    let payer: Vec<&'static str> = choices.iter().copied().filter(|c| *c != "Choose a model").collect();
+    let account = overview::opened_account();
+    let (then, _) = claude_accounts::menu(agent.settings.fullscreen, account.as_deref(), has_models, &payer)?;
+    match then {
+        claude_accounts::Then::Nothing => Ok(false),
+        claude_accounts::Then::Payer => {
+            // Back on the page, on Claude's row; a new answer reads its limits at once.
+            crate::claude_code::ask_payer(true)?;
+            Ok(false)
+        }
+        claude_accounts::Then::Model => {
+            let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+            let before = model(agent);
+            super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
+            Ok(before != model(agent))
+        }
     }
-    let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
-    let before = model(agent);
-    super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
-    Ok(before != model(agent))
 }
 
 pub(super) fn has_saved(agent: &Agent) -> Result<bool, Error> {

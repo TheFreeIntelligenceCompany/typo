@@ -76,6 +76,9 @@ impl Accounts {
             name if name.is_empty() => format!("account {}", self.list.len() + 1),
             name => name,
         };
+        // Two accounts never share a name: "work", then "work 2".
+        let taken = |name: &str| self.list.iter().any(|account| account.name == name);
+        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
         self.list.push(Account { id: id.clone(), name, dir });
         id
     }
@@ -218,7 +221,15 @@ pub(crate) fn claude_config_dir(agent_dir: &Path) -> Option<PathBuf> {
 
 /// The Claude account in use now.
 pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
-    load(agent_dir, crate::claude_code::PROVIDER, "").in_use().clone()
+    claude(agent_dir).in_use().clone()
+}
+
+/// The name of the first account until the user renames it.
+pub(crate) const FIRST_NAME: &str = "main";
+
+/// The saved Claude accounts.
+pub(crate) fn claude(agent_dir: &Path) -> Accounts {
+    load(agent_dir, crate::claude_code::PROVIDER, FIRST_NAME)
 }
 
 /// What an account's menu offers, in its order.
@@ -359,6 +370,8 @@ mod tests {
         // The same folder is one account; a name never becomes the id.
         assert_eq!(accounts.add("again", Some("/tmp/w".into())), work);
         assert_eq!(accounts.add("../../etc", None), "a3");
+        accounts.add("work", None);
+        assert_eq!(accounts.list.last().unwrap().name, "work 2");
     }
 
     #[test]

@@ -1,0 +1,143 @@
+//! Claude's accounts on `/provider`: use, sign in, rename, add and remove. Typo lends the
+//! terminal to the unmodified `claude auth login` and asks `claude auth status` afterwards; it
+//! never reads, copies or stores a Claude credential.
+use crate::accounts::{self, Accounts, Entry};
+use crate::claude_code::{self, PROVIDER};
+use crate::terminal::{Key, Mode, Terminal};
+use crate::Error;
+use std::path::{Path, PathBuf};
+
+/// What Enter on an account does next.
+pub(super) enum Then {
+    Nothing,
+    Model,
+    Payer,
+}
+
+const NEW: &str = "Sign in to a new one";
+
+fn save(dir: &Path, accounts: &Accounts) -> Result<(), Error> {
+    accounts::save(dir, PROVIDER, accounts)
+}
+
+/// The menu of account `id`. `payer` are today's entries about what pays.
+pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: &[&'static str]) -> Result<(Then, Option<String>), Error> {
+    let dir = crate::resources::agent_dir()?;
+    let mut all = accounts::claude(&dir);
+    let id = id.filter(|id| all.list.iter().any(|a| &a.id == id)).unwrap_or(&all.active).to_owned();
+    let status = claude_code::status_of(&id);
+    let entries = accounts::menu(&all, &id, status.as_ref().map(|s| s.signed_in), has_models);
+    let mut labels: Vec<String> = entries.iter().map(|e| e.label().to_owned()).collect();
+    labels.extend(payer.iter().map(|p| (*p).to_owned()));
+    let name = accounts::label("Claude", &all, &id);
+    let words = status.as_ref().map(accounts::Status::words).filter(|w| !w.is_empty());
+    let title = match words {
+        Some(words) => format!("{name}\n{}", capitalised(&words)),
+        None => name.clone(),
+    };
+    let _esc = crate::modal::esc_says("back");
+    let Some(picked) = crate::session_picker::select_provider(&title, &labels, "")? else { return Ok((Then::Nothing, None)) };
+    let Some(entry) = entries.get(picked).copied() else { return Ok((Then::Payer, None)) };
+    let account = all.list.iter().find(|a| a.id == id).cloned().unwrap_or_else(|| all.in_use().clone());
+    let note = match entry {
+        Entry::Model => return Ok((Then::Model, None)),
+        Entry::Use => {
+            all.choose(&id);
+            save(&dir, &all)?;
+            claude_code::read_limits_soon();
+            Some(format!("{name} is used from your next message."))
+        }
+        Entry::SignIn => sign_in(account.dir.as_deref(), &account.id).map(|signed| if signed { format!("{name} is signed in.") } else { format!("{name} is not signed in.") }).ok(),
+        Entry::Rename => match ask_name(&format!("Rename {name}"), &account.name)? {
+            Some(new) if all.rename(&id, &new) => {
+                save(&dir, &all)?;
+                Some(format!("Renamed to {}.", accounts::label("Claude", &all, &id)))
+            }
+            _ => None,
+        },
+        Entry::Add => add(&dir, &mut all)?,
+        Entry::Remove => remove(&dir, &mut all, &id)?,
+    };
+    if let Some(note) = &note {
+        super::super::emit_notice(fullscreen, crate::canvas::success(note));
+    }
+    Ok((Then::Nothing, note))
+}
+
+fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+fn ask_name(title: &str, prefill: &str) -> Result<Option<String>, Error> {
+    let mut term = Terminal::open(Mode::TreeSelector)?;
+    let head: [crate::session_picker::HeadRow; 1] = [(crate::canvas::bold_accent, title.to_owned())];
+    let hint = format!("{} save   {} cancel", term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
+    let typed = crate::session_picker::line_input(&mut term, &head, "› ", &hint, prefill, false)?;
+    Ok(typed.map(|name| accounts::clean_name(&name)).filter(|name| !name.is_empty()))
+}
+
+/// Lends the terminal to `claude auth login` in the account's folder, then asks `claude auth
+/// status`. Returns whether it is signed in now.
+fn sign_in(config: Option<&Path>, id: &str) -> Result<bool, Error> {
+    let mut command = claude_code::auth_command(config, "login")?;
+    let mut term = Terminal::open(Mode::TreeSelector)?;
+    let ran = term.foreground(|| command.status())?;
+    drop(term);
+    claude_code::forget_status(id);
+    ran?;
+    Ok(claude_code::account_status(config, false)?.signed_in)
+}
+
+/// "Add another account": a Claude Code folder found in the home directory, or a new sign-in.
+fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
+    let home = crate::path_input::home_dir().unwrap_or_default();
+    let found: Vec<PathBuf> = accounts::claude_folders_in(&home).into_iter()
+        .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
+    let mut labels: Vec<String> = found.iter().map(|folder| format!("~/{}", folder.file_name().unwrap_or_default().to_string_lossy())).collect();
+    labels.push(NEW.to_owned());
+    let _esc = crate::modal::esc_says("back");
+    let Some(picked) = crate::session_picker::select_provider("Add another Claude account", &labels, "")? else { return Ok(None) };
+    if let Some(folder) = found.get(picked) {
+        let id = all.add(&accounts::name_of_folder(folder), Some(folder.clone()));
+        save(dir, all)?;
+        claude_code::forget_status(&id);
+        return Ok(Some(format!("Added {}.", accounts::label("Claude", all, &id))));
+    }
+    let id = accounts::next_id(all);
+    let folder = dir.join(accounts::CLAUDE_FOLDERS).join(&id);
+    let made = !folder.exists();
+    let folder = accounts::new_claude_folder(dir, &id)?;
+    let signed = sign_in(Some(&folder), &id);
+    if !matches!(signed, Ok(true)) {
+        // Only a folder made in this very step, and only when Claude Code says it is not signed in.
+        if made && claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        return Ok(Some(match signed {
+            Err(error) => format!("The sign-in did not finish: {error}"),
+            _ => "The sign-in did not finish; no account was added.".to_owned(),
+        }));
+    }
+    let suggested = format!("account {}", all.list.len() + 1);
+    let name = ask_name("Name this account", &suggested)?.unwrap_or(suggested);
+    let added = all.add(&name, Some(folder));
+    save(dir, all)?;
+    Ok(Some(format!("Added {}.", accounts::label("Claude", all, &added))))
+}
+
+/// Forgets the account; its folder stays, and Typo says where.
+fn remove(dir: &Path, all: &mut Accounts, id: &str) -> Result<Option<String>, Error> {
+    let name = accounts::label("Claude", all, id);
+    let folder = all.list.iter().find(|a| a.id == id).and_then(|a| a.dir.clone()).unwrap_or_default();
+    let shown = crate::interactive::strip_ansi_and_controls(&folder.display().to_string(), false);
+    let title = format!("Remove {name} from Typo?\nIts folder stays where it is: {shown}");
+    let labels = ["Keep it".to_owned(), "Remove from Typo".to_owned()];
+    let _esc = crate::modal::esc_says("back");
+    if crate::session_picker::select_provider(&title, &labels, "")? != Some(1) {
+        return Ok(None);
+    }
+    all.remove(id);
+    save(dir, all)?;
+    Ok(Some(format!("Removed {name} from Typo. Its folder is still at {shown}.")))
+}

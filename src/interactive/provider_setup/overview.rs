@@ -33,6 +33,11 @@ fn plan(id: &str) -> Option<Plan> {
 /// The row last opened with Enter, so that the cursor comes back to that very account.
 static OPENED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// The account whose row was opened last, when it was an account's row.
+pub(super) fn opened_account() -> Option<String> {
+    OPENED.lock().unwrap_or_else(|e| e.into_inner()).as_deref().and_then(account_of).map(str::to_owned)
+}
+
 /// A row's provider: its index in `saved`. An account's row is `<index>:<account id>`.
 fn index_of(id: &str) -> Option<usize> {
     id.split(':').next()?.parse().ok()
@@ -48,7 +53,7 @@ fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
         return None;
     }
     let dir = crate::resources::agent_dir().ok()?;
-    Some(crate::accounts::load(&dir, &p.id, "first")).filter(|accounts| accounts.list.len() > 1)
+    Some(crate::accounts::claude(&dir)).filter(|accounts| accounts.list.len() > 1)
 }
 
 fn short_name(p: &SavedProvider) -> String {

@@ -805,7 +805,7 @@ pub(crate) fn ran_before() -> bool {
 /// and only accounts the user added or, for the first, has used in Typo.
 pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
     let Ok(dir) = crate::resources::agent_dir() else { return };
-    let accounts = crate::accounts::load(&dir, PROVIDER, "");
+    let accounts = crate::accounts::claude(&dir);
     let mut all = limits();
     // Accounts the user removed stop being read.
     all.retain(|id, state| accounts.list.iter().any(|account| &account.id == id) || state.running());
@@ -1068,7 +1068,7 @@ pub(crate) fn refresh_statuses(offline: bool) {
         return;
     }
     STATUS_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
-    let accounts = crate::accounts::load(&dir, PROVIDER, "");
+    let accounts = crate::accounts::claude(&dir);
     let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
     let asking = all.values().any(|(_, status)| status.is_none());
     // The first account too once there are several: each row says whether it is signed in.
@@ -1079,8 +1079,8 @@ pub(crate) fn refresh_statuses(offline: bool) {
     all.insert(account.id.clone(), (Instant::now(), None));
     let account = account.clone();
     std::thread::spawn(move || {
-        let mut all = || STATUSES.lock().unwrap_or_else(|e| e.into_inner());
-        match account_status(account.dir.as_deref()).ok().or(previous) {
+        let all = || STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+        match account_status(account.dir.as_deref(), true).ok().or(previous) {
             Some(status) => { all().insert(account.id, (Instant::now(), Some(status))); }
             // Stopped or not understood: asked again when the page is next open.
             None => { all().remove(&account.id); }
@@ -1093,17 +1093,12 @@ pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
     STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|(_, status)| status.clone())
 }
 
-/// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
-/// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
-pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::Status, Error> {
-    if crate::process_env::offline_enabled() {
-        return Err("offline".into());
-    }
+/// `claude auth <what>` for the account in `config`, with Typo's secrets kept out.
+pub(crate) fn auth_command(config: Option<&Path>, what: &str) -> Result<Command, Error> {
     let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
     let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
     let mut command = Command::new(program);
-    command.args(&spec.args).args(["auth", "status", "--json"])
-        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.args(&spec.args).args(["auth", what]);
     for name in REMOVED_ENV {
         command.env_remove(name);
     }
@@ -1111,6 +1106,24 @@ pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::S
         command.env("CLAUDE_CONFIG_DIR", dir);
     }
     process::scrub_typo_secrets(&mut command);
+    Ok(command)
+}
+
+/// The sign-in of an account changed: ask again at once, and read its limits soon.
+pub(crate) fn forget_status(id: &str) {
+    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    read_limits_soon();
+}
+
+/// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
+/// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
+/// `page`: asked for `/provider`, and stopped when it closes.
+pub(crate) fn account_status(config: Option<&Path>, page: bool) -> Result<crate::accounts::Status, Error> {
+    if crate::process_env::offline_enabled() {
+        return Err("offline".into());
+    }
+    let mut command = auth_command(config, "status")?;
+    command.arg("--json").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     process::configure_isolated_process_group(&mut command);
     let mut child = command.spawn()?;
     let mut out = String::new();
@@ -1118,7 +1131,7 @@ pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::S
         let reader = std::thread::spawn(move || { let mut text = String::new(); let _ = stdout.read_to_string(&mut text); text });
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
         while child.try_wait()?.is_none() {
-            if std::time::Instant::now() > until || STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) {
+            if std::time::Instant::now() > until || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) {
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err("Claude Code did not answer".into());
@@ -1617,7 +1630,7 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("typo-claude-account-{}", std::process::id()));
         let made = crate::accounts::new_claude_folder(&dir, "a2").unwrap();
-        let status = account_status(Some(&made)).unwrap();
+        let status = account_status(Some(&made), false).unwrap();
         assert!(!status.signed_in);
         assert_eq!(status.words(), "not signed in");
         let _ = std::fs::remove_dir_all(&dir);

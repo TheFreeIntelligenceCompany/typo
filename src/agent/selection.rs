@@ -129,6 +129,7 @@ pub(crate) struct ActiveRun {
     changes: Arc<Mutex<PendingSelection>>,
     extensions: crate::extensions::Extensions,
     resources: Arc<PromptResources>,
+    subagents: Arc<crate::subagent::SubagentManager>,
 }
 impl ActiveRun {
     pub(crate) fn begin(agent: &mut Agent) -> Self {
@@ -142,6 +143,7 @@ impl ActiveRun {
             changes,
             extensions: agent.extensions.clone(),
             resources: agent.prompt_resources.clone(),
+            subagents: agent.subagents.clone(),
         }
     }
     pub(crate) fn listens(&self, event: &str) -> bool {
@@ -252,6 +254,10 @@ impl ActiveRun {
     fn publish_model_change(&self, events: &[Value]) {
         if events.iter().any(|e| e["type"] == "model_select") {
             self.warmer.cancel("conversation context changed");
+        }
+        // Agents the running turn continues must follow this choice at once.
+        if let Some(connection) = &self.connection {
+            self.subagents.note_provider_switch(&connection.provider);
         }
         *self.changes.lock().unwrap() = PendingSelection {
             model: self.connection.clone(),

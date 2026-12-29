@@ -557,6 +557,17 @@ mod tests {
     }
 
     #[test]
+    fn git_grep_does_not_read_tracked_hidden_files() {
+        let dir = project("grep-hidden");
+        std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::create_dir_all(dir.join("src/.cfg")).unwrap();
+        std::fs::write(dir.join("src/.cfg/k"), "x").unwrap();
+        git(&dir, &["add", "-f", ".env", "src/.cfg/k"]);
+        asks(&dir, &["git grep -n SECRET .", "git grep SECRET -- .", "git grep -n x src", "git grep -n x HEAD", "git grep -n x src/lib.rs ."]);
+        answers(&dir, &["git grep -n foo src/lib.rs", "git grep -n foo README src/lib.rs"]);
+    }
+
+    #[test]
     fn routine_commands_may_be_answered_by_the_coordinator() {
         let cwd = project("routine");
         // A Windows path has backslashes, which always go to the user.

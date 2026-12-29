@@ -211,7 +211,7 @@ fn hidden() -> String {
     "It touches a hidden file or folder, where settings, hooks and secrets live.".to_owned()
 }
 
-fn dotted(part: Component) -> bool {
+pub(crate) fn dotted(part: Component) -> bool {
     matches!(part, Component::Normal(name) if name.to_string_lossy().starts_with('.'))
 }
 

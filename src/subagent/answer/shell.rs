@@ -7,7 +7,7 @@
 //! what may reach the model.
 
 use super::repo;
-use super::rules::{linked_protected, path_problem, written_name_problem};
+use super::rules::{dotted, linked_protected, path_problem, written_name_problem};
 use std::path::Path;
 
 /// One word as the shell will pass it, and whether any of it was quoted.
@@ -544,6 +544,11 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
     if sub == "grep" && operands.is_empty() {
         return Some("`git grep` needs the files to search, so hidden files are not read.".into());
     }
+    if sub == "grep"
+        && let Some(why) = tracked_hidden_problem(operands, root)
+    {
+        return Some(why);
+    }
     if sub == "add" && operands.is_empty() {
         return Some("`git add` needs the files it stages.".into());
     }
@@ -564,6 +569,29 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
         }
     }
     None
+}
+
+/// `git grep` reads every tracked file under its operands, `.env` and `.github/` too, which
+/// `cat .env` would send to the user. Ask git which files the operands cover; an operand that
+/// is not a file or folder here (a revision such as `HEAD`) covers all of them.
+fn tracked_hidden_problem(operands: &[&str], root: &Path) -> Option<String> {
+    let hidden = "`git grep` would read hidden files, where settings, hooks and secrets live.".to_owned();
+    if operands.iter().any(|o| std::fs::symlink_metadata(root.join(o)).is_err()) {
+        return Some(hidden);
+    }
+    let listed = repo::git_command()
+        .args(["--literal-pathspecs", "ls-files", "-z", "--cached", "--"])
+        .args(operands)
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|out| out.status.success());
+    let Some(listed) = listed else { return Some(hidden) };
+    listed
+        .stdout
+        .split(|b| *b == 0)
+        .any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted))
+        .then_some(hidden)
 }
 
 /// `cp` and `mv`: no options, two plain operands, a source that is not a link (and for

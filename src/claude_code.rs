@@ -1193,18 +1193,50 @@ pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
     STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|(_, status)| status.clone())
 }
 
+/// What Claude Code reads instead of a folder's own sign-in, from Anthropic's authentication
+/// precedence (code.claude.com/docs/en/authentication, env-vars): an OAuth token or the
+/// refresh token `claude auth login` would exchange, a bearer token or an API key, a named
+/// Anthropic profile or federation, and the address a key or token is meant for.
+const SIGN_IN_ENV: &[&str] = &[
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
+    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_BASE_URL",
+];
+
+/// The one place that decides the environment of every `claude` Typo starts: a request, a
+/// read of the limits, `auth status`, `auth login` and `auth logout`. An account with its own
+/// folder (`config`) is signed in by that folder alone: nothing in the terminal that would
+/// replace its sign-in is passed on, removed by name, never read. The first account
+/// (`config` is `None`) keeps the terminal's, with the user's answer on what pays (`use_key`).
+fn sign_in_env(command: &mut Command, config: Option<&Path>, use_key: Option<bool>) {
+    for name in REMOVED_ENV {
+        command.env_remove(name);
+    }
+    match config {
+        Some(dir) => {
+            for name in SIGN_IN_ENV {
+                command.env_remove(name);
+            }
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        // With the address, or the sign-in would go to the server the key is for.
+        None if use_key == Some(false) => {
+            for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
+                command.env_remove(name);
+            }
+        }
+        None => {}
+    }
+}
+
 /// `claude auth <what>` for the account in `config`, with Typo's secrets kept out.
 pub(crate) fn auth_command(config: Option<&Path>, what: &str) -> Result<Command, Error> {
     let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
     let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
     let mut command = Command::new(program);
     command.args(&spec.args).args(["auth", what]);
-    for name in REMOVED_ENV {
-        command.env_remove(name);
-    }
-    if let Some(dir) = config {
-        command.env("CLAUDE_CONFIG_DIR", dir);
-    }
+    // `auth` has no question on what pays; the first account's terminal is left as it is.
+    sign_in_env(&mut command, config, None);
     process::scrub_typo_secrets(&mut command);
     Ok(command)
 }
@@ -1294,22 +1326,11 @@ impl Claude {
         if let Some(id) = resume {
             command.args(["--resume", id]);
         }
-        for name in REMOVED_ENV {
-            command.env_remove(name);
-        }
-        if use_key == Some(false) {
-            // With the address, or the sign-in would go to the server the key is for.
-            for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
-                command.env_remove(name);
-            }
-        }
         command.envs(loadout().1.iter().copied());
         // The account the user chose on `/provider`; the first account keeps the environment's.
         let chosen = account.cloned().unwrap_or_else(|| crate::accounts::claude_in_use(&crate::resources::agent_dir().unwrap_or_default()));
         let config = chosen.dir.clone();
-        if let Some(dir) = &config {
-            command.env("CLAUDE_CONFIG_DIR", dir);
-        }
+        sign_in_env(&mut command, config.as_deref(), use_key);
         let account = crate::plan_usage::key(PROVIDER, &chosen.id);
         let account_id = chosen.id.clone();
         process::scrub_typo_secrets(&mut command);
@@ -1733,6 +1754,32 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn an_account_with_its_own_folder_is_signed_in_by_that_folder_alone() {
+        let env = |config: Option<&Path>, use_key| {
+            let mut command = Command::new("claude");
+            sign_in_env(&mut command, config, use_key);
+            command.get_envs().map(|(name, value)| (name.to_string_lossy().into_owned(), value.map(|v| v.to_string_lossy().into_owned()))).collect::<HashMap<_, _>>()
+        };
+        let removed = |env: &HashMap<String, Option<String>>, name: &str| env.get(name) == Some(&None);
+        let folder = env(Some(Path::new("/f/work")), Some(true));
+        // Every variable Anthropic documents as replacing a stored sign-in, whatever was answered.
+        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL"] {
+            assert!(removed(&folder, name), "{name}");
+        }
+        assert_eq!(folder.get("CLAUDE_CONFIG_DIR"), Some(&Some("/f/work".to_owned())));
+        assert!(removed(&folder, "CLAUDECODE"));
+        // The first account keeps the terminal's sign-in, and the key unless the user said no.
+        for answer in [None, Some(true)] {
+            let first = env(None, answer);
+            assert!(SIGN_IN_ENV.iter().all(|name| !first.contains_key(*name)), "{first:?}");
+            assert!(!first.contains_key("CLAUDE_CONFIG_DIR") && removed(&first, "CLAUDECODE"));
+        }
+        let no_key = env(None, Some(false));
+        assert!(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"].iter().all(|name| removed(&no_key, name)));
+        assert!(!no_key.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
     }
 
     #[test]

@@ -1,0 +1,306 @@
+//! Several subscription accounts of one provider, for example a personal and a work Claude.
+//!
+//! Typo never switches accounts by itself: the user chooses, and the choice is saved here. For
+//! Claude an account is a config folder given to the unmodified `claude` program as
+//! `CLAUDE_CONFIG_DIR`, Anthropic's documented way to stay signed in to several accounts. Typo
+//! never reads, copies or passes on what is inside such a folder; it only checks that the folder
+//! looks like Claude Code's by the names of files in it.
+//!
+//! The first account of a provider is the one that works today (for Claude: no
+//! `CLAUDE_CONFIG_DIR` set by Typo, or the one already in the environment). It has the id
+//! [`FIRST`] and no folder.
+use crate::Error;
+use json::{JsonValue as Value, object};
+use std::path::{Path, PathBuf};
+
+/// The id of the account that works without any choice.
+pub(crate) const FIRST: &str = "first";
+const FILE: &str = "accounts.json";
+const NAME_LIMIT: usize = 32;
+/// Where accounts Typo adds keep their Claude Code config, under the agent folder.
+pub(crate) const CLAUDE_FOLDERS: &str = "claude-accounts";
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Account {
+    pub id: String,
+    pub name: String,
+    /// Claude: the config folder; `None` for the first account.
+    pub dir: Option<PathBuf>,
+}
+
+/// The accounts of one provider, in the order added, and the one in use.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Accounts {
+    pub list: Vec<Account>,
+    pub active: String,
+}
+
+/// A name the user typed: no control characters, no surrounding space, at most 32 characters.
+/// It is shown only, never used as a path.
+pub(crate) fn clean_name(typed: &str) -> String {
+    let plain: String = typed.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.chars().take(NAME_LIMIT).collect::<String>().trim_end().to_owned()
+}
+
+/// What a row on `/provider` and the footer say: the provider alone with one account, the
+/// provider and the account's name with two or more.
+pub(crate) fn label(provider_label: &str, accounts: &Accounts, id: &str) -> String {
+    match accounts.list.iter().find(|account| account.id == id) {
+        Some(account) if accounts.list.len() > 1 => format!("{provider_label} · {}", account.name),
+        _ => provider_label.to_owned(),
+    }
+}
+
+impl Accounts {
+    fn first(name: &str) -> Self {
+        Self { list: vec![Account { id: FIRST.into(), name: name.into(), dir: None }], active: FIRST.into() }
+    }
+
+    pub(crate) fn in_use(&self) -> &Account {
+        self.list.iter().find(|account| account.id == self.active).unwrap_or(&self.list[0])
+    }
+
+    /// A free id: short, only letters and digits, never taken from the name.
+    fn new_id(&self) -> String {
+        (2..).map(|n| format!("a{n}")).find(|id| self.list.iter().all(|account| &account.id != id)).unwrap_or_default()
+    }
+
+    /// Adds an account and returns its id. A folder already listed is not added twice.
+    pub(crate) fn add(&mut self, name: &str, dir: Option<PathBuf>) -> String {
+        if let Some(known) = self.list.iter().find(|account| account.dir.is_some() && account.dir == dir) {
+            return known.id.clone();
+        }
+        let id = self.new_id();
+        let name = match clean_name(name) {
+            name if name.is_empty() => format!("account {}", self.list.len() + 1),
+            name => name,
+        };
+        self.list.push(Account { id: id.clone(), name, dir });
+        id
+    }
+
+    pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {
+        let name = clean_name(name);
+        match self.list.iter_mut().find(|account| account.id == id) {
+            Some(account) if !name.is_empty() => { account.name = name; true }
+            _ => false,
+        }
+    }
+
+    /// Forgets an account; its folder stays where it is. The first account cannot be removed.
+    /// Removing the one in use goes back to the first.
+    pub(crate) fn remove(&mut self, id: &str) -> Option<Account> {
+        if id == FIRST {
+            return None;
+        }
+        let at = self.list.iter().position(|account| account.id == id)?;
+        if self.active == id {
+            self.active = FIRST.into();
+        }
+        Some(self.list.remove(at))
+    }
+
+    pub(crate) fn choose(&mut self, id: &str) -> bool {
+        let known = self.list.iter().any(|account| account.id == id);
+        if known {
+            self.active = id.into();
+        }
+        known
+    }
+
+    /// The account that clearly has more left than the one in use, when the one in use is low:
+    /// at least 85% used, and another with at least 30 points more left.
+    /// `used` gives the highest share used of an account's limits, 0 to 100, when known.
+    pub(crate) fn better(&self, used: impl Fn(&str) -> Option<f64>) -> Option<&Account> {
+        let now = used(&self.active)?;
+        if now < 85.0 {
+            return None;
+        }
+        self.list.iter().filter(|account| account.id != self.active)
+            .filter_map(|account| Some((account, used(&account.id)?)))
+            .filter(|(_, other)| now - other >= 30.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(account, _)| account)
+    }
+
+    fn to_json(&self) -> Value {
+        let mut list = Value::new_array();
+        for account in &self.list {
+            let mut entry = object! {id: account.id.as_str(), name: account.name.as_str()};
+            if let Some(dir) = &account.dir {
+                entry["dir"] = dir.to_string_lossy().as_ref().into();
+            }
+            let _ = list.push(entry);
+        }
+        object! {active: self.active.as_str(), accounts: list}
+    }
+
+    fn from_json(value: &Value, first_name: &str) -> Self {
+        let mut accounts = Self::first(first_name);
+        for entry in value["accounts"].members() {
+            let (Some(id), Some(name)) = (entry["id"].as_str(), entry["name"].as_str()) else { continue };
+            let name = clean_name(name);
+            if id == FIRST {
+                if !name.is_empty() {
+                    accounts.list[0].name = name;
+                }
+                continue;
+            }
+            let dir = entry["dir"].as_str().map(PathBuf::from);
+            let valid_id = !id.is_empty() && id.len() <= 16 && id.chars().all(|c| c.is_ascii_alphanumeric());
+            if valid_id && !name.is_empty() && accounts.list.iter().all(|known| known.id != id) {
+                accounts.list.push(Account { id: id.into(), name, dir });
+            }
+        }
+        accounts.choose(value["active"].as_str().unwrap_or(FIRST));
+        accounts
+    }
+}
+
+/// The saved accounts of `provider`; just the first account when none were added.
+pub(crate) fn load(agent_dir: &Path, provider: &str, first_name: &str) -> Accounts {
+    let saved = std::fs::read_to_string(agent_dir.join(FILE)).ok().and_then(|text| json::parse(&text).ok());
+    match saved {
+        Some(saved) if saved[provider].is_object() => Accounts::from_json(&saved[provider], first_name),
+        _ => Accounts::first(first_name),
+    }
+}
+
+/// Saves the accounts of `provider` next to those of other providers, atomically and 0600.
+pub(crate) fn save(agent_dir: &Path, provider: &str, accounts: &Accounts) -> Result<(), Error> {
+    let path = agent_dir.join(FILE);
+    let _lock = crate::fsutil::lock(&agent_dir.join("accounts.lock"), true)?;
+    let mut saved = std::fs::read_to_string(&path).ok().and_then(|text| json::parse(&text).ok())
+        .filter(Value::is_object).unwrap_or_else(Value::new_object);
+    saved[provider] = accounts.to_json();
+    crate::fsutil::write_private(&path, saved.pretty(2).as_bytes())
+}
+
+/// A new, empty folder for a Claude account Typo adds: `claude-accounts/<id>`, mode 0700.
+pub(crate) fn new_claude_folder(agent_dir: &Path, id: &str) -> Result<PathBuf, Error> {
+    let dir = agent_dir.join(CLAUDE_FOLDERS).join(id);
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(&dir)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    Ok(dir)
+}
+
+/// Whether Claude Code has used `dir`, judged by the names of what is in it only.
+pub(crate) fn looks_like_claude_folder(dir: &Path) -> bool {
+    dir.is_dir() && ["projects", "settings.json", ".claude.json", "statsig", "todos", "shell-snapshots"]
+        .iter().any(|name| dir.join(name).exists())
+}
+
+/// Folders in `home` named `.claude-*` that Claude Code has used, for "Add another account".
+pub(crate) fn claude_folders_in(home: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(home).into_iter().flatten().flatten()
+        .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with(".claude-") && name.len() > 8))
+        .map(|entry| entry.path())
+        .filter(|path| looks_like_claude_folder(path)).collect();
+    found.sort();
+    found
+}
+
+/// The name an existing folder suggests: `~/.claude-work` is "work".
+pub(crate) fn name_of_folder(dir: &Path) -> String {
+    clean_name(dir.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix(".claude-")).unwrap_or(""))
+}
+
+/// The `CLAUDE_CONFIG_DIR` Typo gives `claude` for the account in use: `None` keeps whatever the
+/// environment says, as Typo always did.
+pub(crate) fn claude_config_dir(agent_dir: &Path) -> Option<PathBuf> {
+    load(agent_dir, crate::claude_code::PROVIDER, "").in_use().dir.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-accounts-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn names_come_clean_and_short() {
+        assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work [31m acct");
+        assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
+        assert_eq!(clean_name("\u{7}\t"), "");
+    }
+
+    #[test]
+    fn names_show_only_with_two_or_more() {
+        let mut accounts = Accounts::first("personal");
+        assert_eq!(label("Claude", &accounts, FIRST), "Claude");
+        let work = accounts.add("work", Some("/tmp/w".into()));
+        assert_eq!(label("Claude", &accounts, FIRST), "Claude · personal");
+        assert_eq!(label("Claude", &accounts, &work), "Claude · work");
+        // The same folder is one account; a name never becomes the id.
+        assert_eq!(accounts.add("again", Some("/tmp/w".into())), work);
+        assert_eq!(accounts.add("../../etc", None), "a3");
+    }
+
+    #[test]
+    fn removing_forgets_and_goes_back_to_the_first() {
+        let mut accounts = Accounts::first("personal");
+        let work = accounts.add("work", Some("/tmp/w".into()));
+        assert!(accounts.choose(&work));
+        assert!(!accounts.choose("nobody"));
+        assert_eq!(accounts.remove(FIRST), None);
+        assert_eq!(accounts.remove(&work).unwrap().dir, Some("/tmp/w".into()));
+        assert_eq!(accounts.active, FIRST);
+    }
+
+    #[test]
+    fn another_account_is_offered_only_when_clearly_better() {
+        let mut accounts = Accounts::first("personal");
+        let work = accounts.add("work", None);
+        let used = |personal: f64, other: f64| move |id: &str| Some(if id == FIRST { personal } else { other });
+        assert_eq!(accounts.better(used(90.0, 19.0)).map(|a| a.id.clone()), Some(work.clone()));
+        assert!(accounts.better(used(80.0, 0.0)).is_none(), "not low yet");
+        assert!(accounts.better(used(95.0, 70.0)).is_none(), "not clearly more");
+        assert!(accounts.better(|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
+    }
+
+    #[test]
+    fn the_choice_is_saved_with_other_providers_kept() {
+        let dir = temp();
+        std::fs::write(dir.join(FILE), r#"{"openai-codex":{"active":"first"}}"#).unwrap();
+        let mut accounts = load(&dir, "claude-code", "personal");
+        let work = accounts.add("work", Some(dir.join("w")));
+        accounts.choose(&work);
+        save(&dir, "claude-code", &accounts).unwrap();
+        assert_eq!(load(&dir, "claude-code", "personal"), accounts);
+        let saved = json::parse(&std::fs::read_to_string(dir.join(FILE)).unwrap()).unwrap();
+        assert!(saved["openai-codex"].is_object());
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(dir.join(FILE)).unwrap().permissions()) & 0o777, 0o600);
+        // A hand-edited id that could be a path is dropped.
+        std::fs::write(dir.join(FILE), r#"{"claude-code":{"active":"../x","accounts":[{"id":"../x","name":"bad"}]}}"#).unwrap();
+        let loaded = load(&dir, "claude-code", "personal");
+        assert_eq!((loaded.list.len(), loaded.active.as_str()), (1, FIRST));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claude_folders_are_found_by_file_names_only() {
+        let home = temp();
+        std::fs::create_dir_all(home.join(".claude-work/projects")).unwrap();
+        std::fs::create_dir_all(home.join(".claude-empty")).unwrap();
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::write(home.join(".claude-file"), "").unwrap();
+        assert_eq!(claude_folders_in(&home), vec![home.join(".claude-work")]);
+        assert_eq!(name_of_folder(&home.join(".claude-work")), "work");
+        let made = new_claude_folder(&home, "a2").unwrap();
+        assert_eq!(made, home.join(CLAUDE_FOLDERS).join("a2"));
+        #[cfg(unix)]
+        assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&made).unwrap().permissions()) & 0o777, 0o700);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+}

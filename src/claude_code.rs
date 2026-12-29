@@ -1065,6 +1065,10 @@ impl Claude {
             }
         }
         command.envs(loadout().1.iter().copied());
+        // The account the user chose on `/provider`; the first account keeps the environment's.
+        if let Some(dir) = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?) {
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
         let mut child = command.spawn().map_err(|error| match error.kind() {

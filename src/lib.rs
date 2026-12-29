@@ -7,6 +7,7 @@
 
 extern crate self as typo;
 
+mod accounts;
 mod agent;
 pub mod aside;
 mod audio_card;

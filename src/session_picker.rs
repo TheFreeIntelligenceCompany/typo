@@ -2265,6 +2265,8 @@ pub(crate) fn finds(labels: &[String], query: &str) -> Vec<usize> {
     let search: Vec<String> = labels.iter().map(|s| s.to_lowercase()).collect();
     let filter = Query::parse_filter(&crate::fuzzy::forgive(query, search.iter().map(String::as_str)));
     let mut found: Vec<usize> = search.iter().enumerate().filter(|(_, s)| filter.score(s).is_some()).map(|(i, _)| i).collect();
+    // Letters scattered over a long label are not a match while a real one exists.
+    keep_literal(&mut found, &filter, |i| filter.literal(&search[*i]));
     let near: Vec<usize> = (0..labels.len()).filter(|i| !found.contains(i) && crate::fuzzy::name_match(&labels[*i], query).is_some()).collect();
     found.extend(near);
     found.sort_unstable();
@@ -3208,6 +3210,9 @@ mod tests {
         assert_eq!(finds(&labels, "DeepSek"), [0]);
         assert_eq!(finds(&labels, "openrouetr"), [1]);
         assert_eq!(finds(&labels, "claude"), [2]);
+        // Scattered letters do not find another provider when one has the word.
+        let local = ["Relay  connected\trelay in use · test On your computer or network".to_owned(), "Acme  added, no key saved\tacme".to_owned()];
+        assert_eq!(finds(&local, "Acme"), [1]);
         assert_eq!(finds(&labels, ""), [0, 1, 2]);
         // An address is not a misspelt name.
         assert!(finds(&labels, "localhost:8080").is_empty());

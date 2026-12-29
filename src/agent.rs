@@ -1446,7 +1446,7 @@ impl Agent {
                 let explicit_tools = args
                     .tools
                     .iter()
-                    .any(|t| crate::subagent::is_subagent_tool(t));
+                    .any(|t| crate::subagent::is_subagent_tool(t) || t == crate::workflows::TOOL_NAME);
                 let interactive_default = !args.no_subagents
                     && !args.no_tools
                     && !args.no_builtin_tools
@@ -1750,6 +1750,7 @@ impl Agent {
             for def in crate::hot_reload::harness_tool_definitions()
                 .into_iter()
                 .chain(crate::tasks_loop::tool_definitions())
+                .chain(crate::workflows::tool_definitions())
                 .chain(crate::doc_panel::tool_definitions())
                 .chain(std::iter::once(crate::decision::tool_definition()))
             {
@@ -6585,7 +6586,7 @@ impl Agent {
                 details: {}
             });
         }
-        if name == crate::workflows::TOOL_NAME && self.is_own_workflow_tool() {
+        if name == crate::workflows::TOOL_NAME && !self.is_foreign_tool(name) {
             return self.execute_workflow_tool(arguments, sink);
         }
         if crate::decision::is_decision_tool(name) {
@@ -6845,6 +6846,7 @@ impl Agent {
             .filter(|def| {
                 def["function"]["name"].as_str().is_some_and(|name| {
                     crate::deferred_tools::is_deferred(name)
+                        && !self.is_foreign_tool(name)
                         && !self.args.exclude_tools.iter().any(|x| x == name)
                         && !self.definitions.members().any(|d| d["function"]["name"] == name)
                 })
@@ -6970,16 +6972,23 @@ impl Agent {
         }
     }
 
-    /// The `workflow` tool is Typo's own, not an extension's, SDK's or MCP server's of that name.
-    fn is_own_workflow_tool(&self) -> bool {
-        let name = crate::workflows::TOOL_NAME;
-        !self.native_tools.iter().any(|t| t.name == name)
-            && !self.extensions.registered.contains(name)
-            && !self.mcp.contains(name)
+    /// An extension, the SDK or an MCP server has a tool of this name, so it is not Typo's own.
+    fn is_foreign_tool(&self, name: &str) -> bool {
+        self.native_tools.iter().any(|t| t.name == name)
+            || self.extensions.registered.contains(name)
+            || self.mcp.contains(name)
+    }
+
+    /// Why no workflow can run in this session.
+    fn workflows_blocked(&self) -> Option<&'static str> {
+        self.args.no_subagents.then_some("Workflows start agents, and this session was started with --no-subagents.")
     }
 
     /// Why the built-in `build` workflow cannot run in this session.
     fn build_blocked(&self) -> Option<&'static str> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Some(reason);
+        }
         (self.args.no_builtin_tools
             || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
         .then_some("This workflow needs the submit_plan tool, which is disabled.")
@@ -7005,6 +7014,9 @@ impl Agent {
         resume_run_id: Option<&str>,
         cancel: &provider::Cancellation,
     ) -> Result<crate::workflows::WorkflowRun, Error> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Err(reason.into());
+        }
         let agent_dir = resources::agent_dir()?;
         self.sync_delegation_policy();
         let parent_tools = self.active_parent_tool_names();
@@ -7720,7 +7732,7 @@ impl Agent {
                 self.subagents.unasked_sentence(&args, &self.active_parent_tool_names()).into_iter().collect()
             }
             // `build` has only built-in roles, so it starts no external agent.
-            crate::workflows::TOOL_NAME if self.is_own_workflow_tool() => {
+            crate::workflows::TOOL_NAME if !self.is_foreign_tool(tool_name) => {
                 use crate::workflows::{Call, Target};
                 let spec = match crate::workflows::parse_call(arguments) {
                     Ok(Call::Run { target: Target::Steps(spec), .. }) => Some(*spec),
@@ -7812,7 +7824,7 @@ impl Agent {
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
-        let foreign_workflow = tool_name == crate::workflows::TOOL_NAME && !self.is_own_workflow_tool();
+        let foreign_workflow = tool_name == crate::workflows::TOOL_NAME && self.is_foreign_tool(tool_name);
         if tool_name == crate::workflows::TOOL_NAME
             && !foreign_workflow
             && matches!(crate::workflows::parse_call(arguments), Ok(crate::workflows::Call::Build(_)))

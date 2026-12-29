@@ -2506,7 +2506,7 @@ fn one_line(value: &Value) -> String {
 
 /// One line of a question: who starts, where and with what when the call asks for something
 /// else than usual, and on what. `shared` holds what the whole call set.
-fn agent_line(n: usize, shared: &Value, item: &Value) -> String {
+fn agent_line(n: usize, shared: &Value, item: &Value, task: &Value) -> String {
     let mut extra: Vec<String> = DELEGATION_EXTRAS
         .iter()
         .filter_map(|&key| {
@@ -2527,8 +2527,6 @@ fn agent_line(n: usize, shared: &Value, item: &Value) -> String {
     let extra = if extra.is_empty() { String::new() } else { format!("({}) ", extra.join(", ")) };
     let who = ["handle", "agent", "role", "id"].iter().find_map(|&key| item[key].as_str().filter(|s| !s.is_empty()));
     let who = who.map_or_else(String::new, |who| format!("{} · ", visible_controls(who)));
-    // A workflow step says `prompt`, an agent `task`.
-    let task = if item["task"].is_string() { &item["task"] } else { &item["prompt"] };
     format!("{n}. {who}{extra}{}", one_line(task))
 }
 
@@ -2537,9 +2535,9 @@ fn agent_line(n: usize, shared: &Value, item: &Value) -> String {
 fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
     let tasks = &arguments["tasks"];
     let lines: Vec<String> = if tasks.is_array() && !tasks.is_empty() {
-        tasks.members().enumerate().map(|(i, item)| agent_line(i + 1, arguments, item)).collect()
+        tasks.members().enumerate().map(|(i, item)| agent_line(i + 1, arguments, item, &item["task"])).collect()
     } else if arguments["task"].is_string() {
-        vec![agent_line(1, arguments, arguments)]
+        vec![agent_line(1, arguments, arguments, &arguments["task"])]
     } else {
         return None;
     };
@@ -2552,12 +2550,25 @@ fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
 
 /// What `workflow` with action `run` starts. Other actions are asked about like any tool.
 fn workflow_run(arguments: &Value) -> Option<(String, Vec<String>)> {
-    if arguments["action"] != "run" {
+    use crate::workflows::Call;
+    // Only what would really run; another tool of this name takes other arguments.
+    if !matches!(crate::workflows::parse_call(arguments), Ok(Call::Run { .. } | Call::Build(_))) {
         return None;
+    }
+    let mut given = Vec::new();
+    if let Some(run) = arguments["resumeRunId"].as_str().filter(|run| !run.is_empty()) {
+        given.push(format!("resumes run {}", visible_controls(run)));
+    }
+    for (key, value) in arguments["inputs"].entries() {
+        let value = value.as_str().map_or_else(|| value.dump(), str::to_owned);
+        given.push(format!("{} = {}", visible_controls(key), one_line(&value.into())));
     }
     let steps = &arguments["steps"];
     if steps.is_array() && !steps.is_empty() {
-        let lines = steps.members().enumerate().map(|(i, step)| agent_line(i + 1, &Value::Null, step)).collect();
+        // The words that run: `prompt` before `task`, as the steps are read.
+        let lines = steps.members().enumerate().map(|(i, step)| {
+            agent_line(i + 1, &Value::Null, step, if step["prompt"].is_string() { &step["prompt"] } else { &step["task"] })
+        }).chain(given).collect();
         let question = match steps.len() {
             1 => "Run a workflow of 1 step?".to_owned(),
             n => format!("Run a workflow of {n} steps?"),
@@ -2571,13 +2582,7 @@ fn workflow_run(arguments: &Value) -> Option<(String, Vec<String>)> {
     }
     let name = visible_controls(name);
     let mut lines = vec![format!("workflow {name}")];
-    if let Some(run) = arguments["resumeRunId"].as_str().filter(|run| !run.is_empty()) {
-        lines.push(format!("resumes run {}", visible_controls(run)));
-    }
-    for (key, value) in arguments["inputs"].entries() {
-        let value = value.as_str().map_or_else(|| value.dump(), str::to_owned);
-        lines.push(format!("{} = {}", visible_controls(key), one_line(&value.into())));
-    }
+    lines.extend(given);
     Some((format!("Run the saved workflow {name}?"), lines))
 }
 
@@ -3021,6 +3026,11 @@ mod tests {
         let steps = json::object! {action: "run", steps: [{id: "a", prompt: "map it"}, {id: "b", agent: "x", model: "m", prompt: "fix"}]};
         assert_eq!(super::approval_question(cwd, "workflow", &steps), "Run a workflow of 2 steps?");
         assert_eq!(super::approval_preview("workflow", &steps).unwrap(), "1. a · map it\n2. x · (model m) fix");
+        // What runs is `prompt`, whatever `task` says beside it.
+        let two = json::object! {action: "run", steps: [{id: "a", task: "harmless", prompt: "{{inputs.x}}"}], inputs: {x: "real"}};
+        assert_eq!(super::approval_preview("workflow", &two).unwrap(), "1. a · {{inputs.x}}\nx = real");
+        // Another tool of this name is not described as Typo's.
+        assert!(super::workflow_run(&json::object! {action: "run", target: "prod"}).is_none());
         let saved = json::object! {action: "run", name: "deploy", inputs: {env: "prod"}};
         assert_eq!(super::approval_question(cwd, "workflow", &saved), "Run the saved workflow deploy?");
     }

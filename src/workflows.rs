@@ -40,7 +40,8 @@ pub const BUILD: &str = "build";
 const BUILD_DESCRIPTION: &str =
     "A planner splits the goal into tasks, workers do them in parallel, and a reviewer can send work back.";
 
-/// The name of a run of steps that were never saved. The space keeps it from being a saved one's.
+/// How the name of a run of steps that were never saved begins; a digest of the steps follows, so
+/// that such a run is only resumed with the same steps. The space keeps it from being a saved one's.
 pub(crate) const UNSAVED: &str = "unsaved steps";
 
 /// `show` for the built-in workflow.
@@ -135,7 +136,8 @@ pub(crate) fn parse_call(arguments: &Value) -> Result<Call, Error> {
                 (Some(name), true) => Target::Saved(name.to_owned()),
                 (None, false) => {
                     let mut spec = WorkflowSpec::from_json(&object! { name: "once", steps: arguments["steps"].clone() })?;
-                    spec.name = UNSAVED.to_owned();
+                    let digest = crate::timp_command::sha256_hex(format!("{:?}", spec.steps).as_bytes());
+                    spec.name = format!("{UNSAVED} {}", &digest[..12]);
                     Target::Steps(Box::new(spec))
                 }
                 (Some(_), false) => return Err("workflow `run` takes `name` or `steps`, not both.".into()),
@@ -1135,6 +1137,9 @@ pub fn prepare_run(
     if let Some(rid) = resume_run_id {
         let prev = load_run(agent_dir, rid)?;
         if prev.workflow_name != spec.name {
+            if prev.workflow_name.starts_with(UNSAVED) && spec.name.starts_with(UNSAVED) {
+                return Err(format!("Run \"{rid}\" had other steps. Resume it with exactly the same `steps`, or start a new run without `resumeRunId`.").into());
+            }
             return Err(format!(
                 "Run \"{rid}\" belongs to workflow \"{}\", not \"{}\"",
                 prev.workflow_name, spec.name
@@ -1752,9 +1757,16 @@ mod tests {
         let call = |steps: &str| parse_call(&json::parse(&format!(r#"{{"action":"run","steps":{steps}}}"#)).unwrap());
         let ok = r#"[{"id":"a","prompt":"x"},{"id":"b","prompt":"{{steps.a}}","dependsOn":["a"]}]"#;
         match call(ok) {
-            Ok(Call::Run { target: Target::Steps(spec), .. }) => assert_eq!((spec.name.as_str(), spec.steps.len()), (UNSAVED, 2)),
+            Ok(Call::Run { target: Target::Steps(spec), .. }) => assert!(spec.name.starts_with(UNSAVED) && spec.steps.len() == 2),
             _ => panic!("inline steps were refused"),
         }
+        // Other steps make another run, so a resume never takes over their answers.
+        let name = |steps: &str| match call(steps) {
+            Ok(Call::Run { target: Target::Steps(spec), .. }) => spec.name,
+            _ => panic!("inline steps were refused"),
+        };
+        assert_eq!(name(r#"[{"id":"a","prompt":"x"}]"#), name(r#"[{"prompt":"x","id":"a"}]"#));
+        assert_ne!(name(r#"[{"id":"a","prompt":"x"}]"#), name(r#"[{"id":"a","prompt":"y"}]"#));
         assert!(call(r#"[{"id":"a","prompt":"{{steps.b}}"}]"#).is_err());
         assert!(call(r#"[{"id":"a","prompt":"x","dependsOn":["a"]}]"#).is_err());
         assert!(call(r#"[{"id":"a","prompt":"x","readOnly":"true"}]"#).is_err());

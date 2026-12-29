@@ -279,7 +279,8 @@ pub(super) fn execute(
         let mut content: Vec<Value> = result["content"].members().cloned().collect();
         content.insert(1.min(content.len()), object! {"type": "text", "text": summary.as_str()});
         result["content"] = content.into();
-        result["details"]["review"] = summary.into();
+        // For people: without the part that tells the model what to do.
+        result["details"]["review"] = summary.split(FOR_THE_MODEL).next().unwrap_or_default().into();
     }
     if stopped {
         // The reports of those that had finished are not lost.
@@ -698,6 +699,8 @@ fn fix_message(problems: &[String]) -> String {
     )
 }
 
+const FOR_THE_MODEL: &str = "\nYou accept the result, not the user. Tell the user in a sentence or two what was built and ";
+
 /// What the coordinating model is told. Plain, so it can be passed on to the user in a sentence or two.
 fn review_summary(outcome: Outcome, reviews: usize, tasks: &[PlanTask], open: &[(usize, String)], fixed: &[String]) -> String {
     let plural = |n: usize| if n == 1 { "review" } else { "reviews" };
@@ -720,7 +723,7 @@ fn review_summary(outcome: Outcome, reviews: usize, tasks: &[PlanTask], open: &[
     if !fixed.is_empty() {
         text.push_str(&format!("\nFixed (a later review no longer lists them):\n{}", list(fixed)));
     }
-    text.push_str("\nYou accept the result, not the user. Tell the user in a sentence or two what was built and ");
+    text.push_str(FOR_THE_MODEL);
     text.push_str(if matches!(outcome, Outcome::Accepted) { "that it passed review. Do not ask them to approve it." } else { "what is still open. Do not ask them to approve it." });
     text
 }

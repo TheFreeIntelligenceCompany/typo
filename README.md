@@ -136,7 +136,7 @@ Typo ships with a native, `#![forbid(unsafe_code)]` Rust subagent runtime (`src/
 
 - **Built-in orchestration tools** (enabled by default in interactive TUI; opt-in via `--subagents` / `--peer-bus` in headless `--mode rpc`, `--mode json`, `-p`, or `AgentBuilder::with_subagents(...)` in the Rust SDK):
   - `subagent` — spawn focused child agents concurrently in parallel (`parallel_tool_batch`) or asynchronously (`background: true`), with real-time `tool_execution_update` & `subagent_update` streaming.
-  - [Delegate a group](docs/FREEPI.md#subagent-delegation) with up to 100 parallel tasks or eight chained ones. For a larger goal, let a planner divide the work and a reviewer check the results. The parent controls permissions and can cancel the group.
+  - [Delegate a group](docs/FREEPI.md#subagent-delegation) with up to 100 parallel tasks. For steps in order, or a larger goal that a planner divides and a reviewer checks, use a [workflow](src/guide/subagents.md#workflows). The parent controls permissions and can cancel the group.
   - `send_message` — send authenticated messages to another subagent (`handle` / `id`), `"coordinator"`, `"siblings"`, `"tree"`, `"session:<id>"` (same-folder peer session), or `"workspace"`.
   - `list_peers` — inspect active/completed subagents in the tree plus discovered same-folder peer sessions.
   - `wait_subagent` — await, inspect, or abort background subagents.

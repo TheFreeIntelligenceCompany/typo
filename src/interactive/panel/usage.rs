@@ -313,20 +313,22 @@ mod tests {
 
     #[test]
     fn plan_rows_do_not_round_partial_availability_to_full() {
-        let row = |used| super::plan_row(
-            &crate::plan_usage::Plan {
-                windows: vec![crate::plan_usage::Window {
-                    key: (300, String::new()),
-                    used,
-                    resets: 0,
-                }],
-                reset_credits: 0,
-            },
-            0,
-            0,
-        )
-        .unwrap()
-        .1;
+        let row = |used| {
+            super::plan_row(
+                &crate::plan_usage::Plan {
+                    windows: vec![crate::plan_usage::Window {
+                        key: (300, String::new()),
+                        used,
+                        resets: 0,
+                    }],
+                    reset_credits: 0,
+                },
+                0,
+                0,
+            )
+            .unwrap()
+            .1
+        };
 
         assert_eq!(row(0.5), "over 99% left");
         assert_eq!(row(0.01), "over 99% left");

@@ -1345,7 +1345,11 @@ fn price_amount(value: f64) -> String {
     } else {
         let precision = if value > 0.0 && value < 0.001 { 6 } else { 3 };
         let mut text = format!("{value:.precision$}");
-        while text.ends_with('0') && text.split_once('.').is_some_and(|(_, fraction)| fraction.len() > 2) {
+        while text.ends_with('0')
+            && text
+                .split_once('.')
+                .is_some_and(|(_, fraction)| fraction.len() > 2)
+        {
             text.pop();
         }
         text

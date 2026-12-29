@@ -4679,6 +4679,12 @@ impl Agent {
             if cancel.aborted() { return Err("Operation aborted".into()); }
             return crate::freepi::choice::execute(name, &args, false);
         }
+        if name == crate::subagent::review::SUBMIT_REVIEW_TOOL
+            && self.subagents.config().is_workflow_reviewer(&self.args)
+        {
+            if cancel.aborted() { return Err("Operation aborted".into()); }
+            return crate::subagent::review::execute(&args);
+        }
         if name == crate::subagent::git_inspect::NAME && self.subagents.config().is_child() {
             return crate::subagent::git_inspect::execute(&args, &self.settings.shell.cwd, &self.permissions);
         }

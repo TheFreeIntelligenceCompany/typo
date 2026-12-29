@@ -15,6 +15,7 @@ pub(crate) mod ask;
 pub(crate) mod git_inspect;
 mod group;
 mod group_result;
+pub(crate) mod review;
 mod workflow;
 pub(crate) use workflow::wants_background;
 
@@ -3181,15 +3182,24 @@ impl SubagentManager {
         // Only the internal read-only workflow planner gets a channel for its plan.
         let generation = match &launch {
             LaunchKind::Single => None,
-            LaunchKind::Member(generation) | LaunchKind::Workflow(generation, _) => Some(*generation),
+            LaunchKind::Member(generation) | LaunchKind::Workflow(generation, ..) => Some(*generation),
         };
         let group_member = generation.is_some();
         let number = group_member.then(|| args["number"].as_u64()).flatten();
         let workflow = matches!(launch, LaunchKind::Workflow(..));
         if workflow {
-            child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL);
+            child_tools.retain(|name| name != crate::freepi::choice::SUBMIT_PLAN_TOOL && name != review::SUBMIT_REVIEW_TOOL);
         }
-        let plan = if let LaunchKind::Workflow(_, Some(plan)) = launch {
+        let review = if let LaunchKind::Workflow(_, _, Some(review)) = &launch {
+            if args["harness"].as_str().is_some_and(|h| h != "typo") {
+                return Err("A reviewer that can send work back must be a native child".into());
+            }
+            child_tools.push(review::SUBMIT_REVIEW_TOOL.to_owned());
+            Some(review.clone())
+        } else {
+            None
+        };
+        let plan = if let LaunchKind::Workflow(_, Some(plan), _) = launch {
             if !child_read_only || args["harness"].as_str().is_some_and(|h| h != "typo") {
                 return Err("Workflow planning requires a read-only native child".into());
             }
@@ -3543,6 +3553,7 @@ impl SubagentManager {
             policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
+            review,
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -3607,19 +3618,35 @@ impl SubagentManager {
         }
 
         // Foreground execution: link parent cancel into child cancel while running.
-        let parent_cancel = cancel.clone();
+        let deadline = (group_member
+            && (cfg!(not(unix)) || self.config.transport == SubagentTransportKind::InProcess))
+            .then(|| Instant::now() + Duration::from_secs(timeout_secs));
+        self.run_linked(spawn_spec, running_child, child_cancel, cancel, deadline, move |d| on_update(d))
+    }
+
+    /// Run a child in the foreground. It stops when `parent_cancel` aborts or `deadline` passes.
+    fn run_linked<F>(
+        self: &Arc<Self>,
+        spec: ChildLaunchSpec,
+        running_child: Arc<RunningChild>,
+        child_cancel: Cancellation,
+        parent_cancel: &Cancellation,
+        deadline: Option<Instant>,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        let parent_cancel = parent_cancel.clone();
         let linked_cancel = child_cancel.clone();
         let mgr_link = Arc::clone(self);
-        let id_link = id.clone();
+        let id_link = spec.id.clone();
         let stop_link = Arc::new(AtomicBool::new(false));
         let stop_link_t = stop_link.clone();
         // RPC children have their own watchdog. A native group member in the
         // SDK must also stop if it keeps calling tools past its inherited limit.
-        let deadline = (group_member
-            && (cfg!(not(unix)) || self.config.transport == SubagentTransportKind::InProcess))
-            .then(|| Instant::now() + Duration::from_secs(timeout_secs));
         let link_thread = std::thread::Builder::new()
-            .name(format!("typo-cancel-link-{id}"))
+            .name(format!("typo-cancel-link-{id_link}"))
             .spawn(move || {
                 while !stop_link_t.load(Ordering::Relaxed) {
                     if parent_cancel.aborted() || deadline.is_some_and(|at| Instant::now() >= at) {
@@ -3632,9 +3659,7 @@ impl SubagentManager {
             })
             .ok();
 
-        let outcome = self.run_child_sync(spawn_spec, &child_cancel, running_child, move |d| {
-            on_update(d)
-        });
+        let outcome = self.run_child_sync(spec, &child_cancel, running_child, on_update);
         stop_link.store(true, Ordering::Relaxed);
         if let Some(t) = link_thread {
             let _ = t.join();
@@ -3731,6 +3756,41 @@ impl SubagentManager {
     /// Continue a finished child with `message` as its next prompt, in the scope it started with.
     /// `Ok(None)` means `target` is not a finished child, so the message goes over the bus.
     fn resume_finished(self: &Arc<Self>, target: &str, message: &str, topic: Option<&str>) -> Result<Option<String>, Error> {
+        let Some((id, spec, running_child)) = self.prepare_continuation(target, message, topic, None)? else {
+            return Ok(None);
+        };
+        self.run_in_background(spec, running_child, |_| {})?;
+        Ok(Some(id))
+    }
+
+    /// Continue a finished native child of a workflow and wait for its answer.
+    /// It follows the rules of `resume_finished`: the same scope, limits and refusals.
+    pub(crate) fn continue_in_foreground<F>(self: &Arc<Self>, target: &str, message: &str, fg: Foreground<'_>, on_update: F) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        let Some((_, spec, running_child)) = self.prepare_continuation(target, message, None, Some(&fg))? else {
+            return Err(format!("Cannot continue {target}: it is not a finished subagent.").into());
+        };
+        let timeout = spec.timeout_secs;
+        let deadline = (cfg!(not(unix)) || self.config.transport == SubagentTransportKind::InProcess)
+            .then(|| Instant::now() + Duration::from_secs(timeout));
+        let own = running_child.cancel.clone();
+        if fg.cancel.aborted() || self.abort_generation.load(Ordering::Acquire) != fg.generation {
+            own.abort();
+        }
+        self.run_linked(spec, running_child, own, fg.cancel, deadline, on_update)
+    }
+
+    /// Everything that `resume_finished` and `continue_in_foreground` share, up to the start.
+    /// In the foreground the run waits for a free slot, as a member of a group does.
+    fn prepare_continuation(
+        self: &Arc<Self>,
+        target: &str,
+        message: &str,
+        topic: Option<&str>,
+        fg: Option<&Foreground<'_>>,
+    ) -> Result<Option<(String, ChildLaunchSpec, Arc<RunningChild>)>, Error> {
         let (id, handle, status, harness) = {
             let records = self.records.lock().unwrap();
             let Some(rec) = records
@@ -3742,7 +3802,7 @@ impl SubagentManager {
             };
             (rec.id.clone(), rec.handle.clone(), rec.status, rec.harness.clone())
         };
-        let refuse = |why: &str| -> Result<Option<String>, Error> {
+        let refuse = |why: &str| -> Result<Option<(String, ChildLaunchSpec, Arc<RunningChild>)>, Error> {
             Err(format!("Cannot message finished subagent {handle}: {why}").into())
         };
         match status {
@@ -3796,7 +3856,18 @@ impl SubagentManager {
                 self.config.max_total_in_tree
             ));
         }
-        if self.active_count.fetch_add(1, Ordering::SeqCst) >= self.config.max_concurrent {
+        let mut prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        while let Some(fg) = fg
+            && prev_active >= self.config.max_concurrent
+            && !fg.cancel.aborted()
+            && !self.shutdown_flag.load(Ordering::Acquire)
+            && self.abort_generation.load(Ordering::Acquire) == fg.generation
+        {
+            self.active_count.fetch_sub(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(25));
+            prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
+        }
+        if prev_active >= self.config.max_concurrent {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
             return refuse("too many subagents are running. Wait for one to finish first.");
@@ -3822,9 +3893,14 @@ impl SubagentManager {
         }
         spec.task = message.to_owned();
         spec.plan = None;
-        spec.allowed_tools.retain(|t| t != crate::freepi::choice::SUBMIT_PLAN_TOOL);
-        spec.background = true;
-        spec.result_file = self.result_file(&id);
+        spec.allowed_tools.retain(|t| t != crate::freepi::choice::SUBMIT_PLAN_TOOL && t != review::SUBMIT_REVIEW_TOOL);
+        // Only a workflow's own reviewer keeps its verdict tool, and only while it is asked for one.
+        spec.review = fg.and_then(|fg| fg.review.clone());
+        if spec.review.is_some() {
+            spec.allowed_tools.push(review::SUBMIT_REVIEW_TOOL.to_owned());
+        }
+        spec.background = fg.is_none();
+        spec.result_file = fg.is_none().then(|| self.result_file(&id)).flatten();
 
         let running_child = Arc::new(RunningChild::new(Cancellation::default(), self.working.lock().unwrap().upgrade()));
         let details = {
@@ -3834,13 +3910,18 @@ impl SubagentManager {
                 .find(|r| r.id == id && r.status == SubagentStatus::Completed);
             rec.map(|rec| {
                 rec.status = SubagentStatus::Running;
-                rec.background = true;
+                rec.background = fg.is_none();
                 rec.started_at = Instant::now();
                 rec.finished_at = None;
                 rec.final_output = None;
                 rec.error = None;
                 rec.result_file.clone_from(&spec.result_file);
                 rec.transcript.push('\n');
+                if let Some(fg) = fg {
+                    // The agent list shows the last line of this as what the agent is doing.
+                    rec.transcript.push_str(&fg.activity);
+                    rec.transcript.push('\n');
+                }
                 self.running.lock().unwrap().insert(id.clone(), running_child.clone());
                 rec.progress_details(None)
             })
@@ -3867,8 +3948,18 @@ impl SubagentManager {
             text: message.to_owned(),
             read: true,
         });
-        self.run_in_background(spec, running_child, |_| {})?;
-        Ok(Some(id))
+        Ok(Some((id, spec, running_child)))
+    }
+
+    /// Show on a finished agent's row what the review loop is doing with it.
+    pub(crate) fn note_activity(&self, id: &str, text: &str) {
+        let details = self.records.lock().unwrap().iter_mut().find(|r| r.id == id).map(|rec| {
+            rec.transcript.push_str(&format!("\n{text}\n"));
+            rec.progress_details(None)
+        });
+        if let Some(details) = details {
+            self.emit_hook(object! {"type": "subagent_update", "subagent": details});
+        }
     }
 
     fn run_child_sync<F>(
@@ -4063,6 +4154,10 @@ impl SubagentManager {
         if spec.plan.is_some() {
             prompt.push_str(
                 " Submit your plan once using the submit_plan tool. The coordinator will launch the workers and reviewer. Finish with a short summary after submission.",
+            );
+        } else if spec.review.is_some() {
+            prompt.push_str(
+                " Check the work against the goal. Give your verdict once with the submit_review tool: pass, or send_back with each problem and the number of the worker task it belongs to. The workers fix what you send back, and you may be asked to check again. Finish with a short summary after submission.",
             );
         } else if spec.workflow {
             prompt.push_str(
@@ -4878,6 +4973,7 @@ impl SubagentManager {
                 }
                 Some("tool_execution_end") => {
                     group::observe_plan(&spec.plan, &event);
+                    review::observe_review(&spec.review, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -5129,6 +5225,7 @@ impl SubagentManager {
         let mgr_ref = self.clone();
         let spec_id = spec.id.clone();
         let plan = spec.plan.clone();
+        let review = spec.review.clone();
         let response = session.prompt_with_raw_events(&spec.task, cancel.clone(), move |event| {
             let cb = |d: Value| on_update(d);
             match event["type"].as_str() {
@@ -5183,6 +5280,7 @@ impl SubagentManager {
                 }
                 Some("tool_execution_end") => {
                     group::observe_plan(&plan, &event);
+                    review::observe_review(&review, &event);
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
@@ -5237,7 +5335,18 @@ impl Drop for SubagentManager {
 enum LaunchKind {
     Single,
     Member(u64),
-    Workflow(u64, Option<group::PlanCapture>),
+    Workflow(u64, Option<group::PlanCapture>, Option<review::ReviewCapture>),
+}
+
+/// How a workflow continues one of its agents and waits for it.
+pub(crate) struct Foreground<'a> {
+    pub cancel: &'a Cancellation,
+    /// The abort generation the workflow started in.
+    pub generation: u64,
+    /// Where the continued reviewer's new verdict goes.
+    pub review: Option<review::ReviewCapture>,
+    /// What the agent list says the agent is doing.
+    pub activity: String,
 }
 
 #[derive(Clone)]
@@ -5245,6 +5354,7 @@ pub(crate) struct ChildLaunchSpec {
     policy: ParentPolicy,
     workflow: bool,
     plan: Option<group::PlanCapture>,
+    review: Option<review::ReviewCapture>,
     pub id: String,
     pub handle: String,
     pub role: String,

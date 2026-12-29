@@ -1,9 +1,10 @@
 //! Coordinate FreePi-style groups through the ordinary native child runner.
 //! Each child keeps its own budget, permissions, task record and cancellation.
+use super::review::{self, MAX_SEND_BACKS, ReviewCapture, SUBMIT_REVIEW_TOOL, Step, Stop, Verdict, next_step};
 use super::workflow;
 use super::{
     Cancellation, InheritedProvider, SubagentManager,
-    group_result::{ABORTED, bounded, finish, row},
+    group_result::{ABORTED, bounded, bounded_to, finish, row},
     workflow::{Request, TEXT_LIMIT, Task},
 };
 use crate::{
@@ -27,6 +28,16 @@ impl super::SubagentConfig {
             && !args.no_builtin_tools
             && args.tools.iter().any(|t| t == SUBMIT_PLAN_TOOL)
             && !args.exclude_tools.iter().any(|t| t == SUBMIT_PLAN_TOOL)
+    }
+
+    // submit_review is the same kind of channel, for a workflow's reviewer.
+    pub(crate) fn is_workflow_reviewer(&self, args: &crate::Args) -> bool {
+        self.is_child()
+            && args.tool_allowlist
+            && !args.no_tools
+            && !args.no_builtin_tools
+            && args.tools.iter().any(|t| t == SUBMIT_REVIEW_TOOL)
+            && !args.exclude_tools.iter().any(|t| t == SUBMIT_REVIEW_TOOL)
     }
 
     pub(crate) fn apply_child_tools(
@@ -54,6 +65,12 @@ impl super::SubagentConfig {
             && let Value::Array(definitions) = tools
         {
             definitions.push(super::git_inspect::definition());
+        }
+        if self.is_workflow_reviewer(args)
+            && let Value::Array(definitions) = tools
+            && !definitions.iter().any(|d| d["function"]["name"] == SUBMIT_REVIEW_TOOL)
+        {
+            definitions.push(review::definition());
         }
         if !self.is_workflow_planner(args) {
             return Ok(());
@@ -231,6 +248,7 @@ pub(super) fn execute(
         limits,
     };
     let mut planned = 0;
+    let mut review_summary = None;
     let (mode, goal, rows) = match request {
         Request::Single => unreachable!("the parent dispatches single requests"),
         Request::Parallel(tasks) => {
@@ -244,7 +262,8 @@ pub(super) fn execute(
         }
         Request::Workflow { goal, read_only } => {
             let group = group("workflow");
-            let runs = group.workflow(&goal, read_only)?;
+            let (runs, summary) = group.workflow(&goal, read_only)?;
+            review_summary = summary;
             (group.mode, Some(goal), runs)
         }
     };
@@ -255,6 +274,13 @@ pub(super) fn execute(
         return Err(ABORTED.into());
     }
     let mut result = finish(mode, goal.as_deref(), rows, planned, start.elapsed().as_millis() as u64);
+    if let Some(summary) = review_summary {
+        // Right after the title, so that it is read first.
+        let mut content: Vec<Value> = result["content"].members().cloned().collect();
+        content.insert(1.min(content.len()), object! {"type": "text", "text": summary.as_str()});
+        result["content"] = content.into();
+        result["details"]["review"] = summary.into();
+    }
     if stopped {
         // The reports of those that had finished are not lost.
         result["isError"] = true.into();
@@ -376,7 +402,7 @@ impl Group<'_> {
         }
     }
 
-    fn run(&self, number: Option<u64>, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>) -> Value {
+    fn run(&self, number: Option<u64>, role: &str, title: Option<&str>, task: &str, read_only: bool, plan: Option<PlanCapture>, review: Option<ReviewCapture>) -> Value {
         let _permit = match self.acquire() {
             Ok(permit) => permit,
             Err(error) => return row(role, Err(error)),
@@ -391,7 +417,7 @@ impl Group<'_> {
             self.provider,
             self.cancel,
             if self.mode == "workflow" {
-                super::LaunchKind::Workflow(self.generation, plan)
+                super::LaunchKind::Workflow(self.generation, plan, review)
             } else {
                 super::LaunchKind::Member(self.generation)
             },
@@ -421,7 +447,7 @@ impl Group<'_> {
             let first = self.manager.next_id.fetch_add(tasks.len() as _, Ordering::Relaxed);
             for (task, number) in tasks.iter().zip(first..) {
                 jobs.push(std::thread::Builder::new().spawn_scoped(scope, move || {
-                    self.run(Some(number as u64), &task.agent, task.title.as_deref(), &task.task, task.read_only, None)
+                    self.run(Some(number as u64), &task.agent, task.title.as_deref(), &task.task, task.read_only, None, None)
                 })?);
             }
             jobs.into_iter()
@@ -447,7 +473,7 @@ impl Group<'_> {
                     break;
                 }
             };
-            let result = self.run(None, &task.agent, task.title.as_deref(), &text, task.read_only, None);
+            let result = self.run(None, &task.agent, task.title.as_deref(), &text, task.read_only, None, None);
             let completed = result["status"] == "completed";
             previous = result["preview"].as_str().unwrap_or_default().to_owned();
             rows.push(result);
@@ -458,13 +484,13 @@ impl Group<'_> {
         Ok(rows)
     }
 
-    fn workflow(&self, goal: &str, read_only: bool) -> Result<Vec<Value>, Error> {
+    fn workflow(&self, goal: &str, read_only: bool) -> Result<(Vec<Value>, Option<String>), Error> {
         let capture = PlanCapture::default();
         let mut planner = self.run(None, "planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
-        ), true, Some(capture.clone()));
+        ), true, Some(capture.clone()), None);
         if planner["status"] != "completed" || self.check_cancel().is_err() {
-            return Ok(vec![planner]);
+            return Ok((vec![planner], None));
         }
         let submitted = capture.lock().unwrap().take();
         let tasks = match submitted
@@ -475,7 +501,7 @@ impl Group<'_> {
                 planner["status"] = "failed".into();
                 planner["error"] = message.into();
                 planner.remove("preview");
-                return Ok(vec![planner]);
+                return Ok((vec![planner], None));
             }
         };
         let full_plan = render_plan(&tasks);
@@ -492,30 +518,202 @@ impl Group<'_> {
                 read_only,
             })
             .collect();
-        let workers = self.parallel(&work)?;
+        let mut workers = self.parallel(&work)?;
         if self.check_cancel().is_err() {
-            return Ok(std::iter::once(planner).chain(workers).collect());
+            return Ok((std::iter::once(planner).chain(workers).collect(), None));
         }
         let report = tasks
             .iter()
             .zip(&workers)
-            .map(|(task, run)| {
+            .enumerate()
+            .map(|(n, (task, run))| {
                 let output = run["preview"]
                     .as_str()
                     .or_else(|| run["error"].as_str())
                     .unwrap_or_default();
-                bounded(&format!("{} ({}):\n{}", task.title, run["status"], output))
+                bounded(&format!("Task {} - {} ({}):\n{}", n + 1, task.title, run["status"], output))
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        let review = self.run(None, "reviewer", None, &format!(
-            "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly."
-        ), read_only, None);
+        // A read-only workflow has nothing to fix, so its reviewer only reports.
+        let can_edit = !read_only && !self.parent_read_only();
+        let capture = can_edit.then(ReviewCapture::default);
+        let verdict = if can_edit {
+            "\n\nThen give your verdict with submit_review: pass, or send_back with each problem and the number of the worker task it belongs to."
+        } else {
+            ""
+        };
+        let mut review = self.run(None, "reviewer", None, &format!(
+            "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly.{verdict}"
+        ), read_only, None, capture.clone());
+        let summary = match &capture {
+            Some(capture) if review["status"] == "completed" => {
+                self.review_loop(&tasks, &mut workers, &mut review, capture)
+            }
+            _ => None,
+        };
         let mut runs = vec![planner];
         runs.extend(workers);
         runs.push(review);
-        Ok(runs)
+        Ok((runs, summary))
     }
+
+    fn parent_read_only(&self) -> bool {
+        self.manager.config.read_only
+            || self.manager.parent_policy.lock().unwrap().mode == Some(crate::permissions::PermissionMode::ReadOnly)
+    }
+
+    /// Continue a finished agent of this workflow, with its own conversation, and wait.
+    fn resume(&self, role: &str, id: &str, message: &str, activity: String, review: Option<ReviewCapture>) -> Result<Value, Error> {
+        let _permit = self.acquire()?;
+        let update = self.update.clone();
+        let mode = self.mode;
+        let fg = super::Foreground { cancel: self.cancel, generation: self.generation, review, activity };
+        let result = self.manager.continue_in_foreground(id, message, fg, move |mut details| {
+            details["groupMode"] = mode.into();
+            update(details);
+        })?;
+        Ok(row(role, Ok(result)))
+    }
+
+    /// Send what the reviewer found back to the workers who built it, then have the same
+    /// reviewer check again, up to `MAX_SEND_BACKS` times. Returns what to tell the
+    /// coordinating model, or `None` when the reviewer gave no verdict and its text stands.
+    fn review_loop(&self, tasks: &[PlanTask], workers: &mut [Value], review: &mut Value, capture: &ReviewCapture) -> Option<String> {
+        let (mut reviews, mut sent_back) = (1, 0);
+        let mut open: Vec<(usize, String)> = Vec::new();
+        let mut fixed: Vec<String> = Vec::new();
+        let reviewer_id = review["subagentId"].as_str().unwrap_or_default().to_owned();
+        let stop = loop {
+            let verdict = capture.lock().unwrap().take();
+            if let Some(Ok(Verdict::SendBack(problems))) = &verdict {
+                open = problems.iter().map(|p| (p.task, p.text.clone())).collect();
+            }
+            let step = next_step(verdict, sent_back, tasks.len(), true, self.check_cancel().is_err());
+            let groups = match step {
+                Step::Report => return None,
+                Step::Accept => {
+                    return Some(review_summary(Outcome::Accepted, reviews, tasks, &open, &fixed));
+                }
+                Step::Stop(reason) => break reason,
+                Step::Fix(groups) => groups,
+            };
+            sent_back += 1;
+            self.manager.note_activity(&reviewer_id, &format!("Sent the work back {sent_back} time(s). Waiting for the fixes."));
+            let results: Vec<(usize, Result<Value, String>)> = std::thread::scope(|scope| {
+                let jobs: Vec<_> = groups
+                    .iter()
+                    .map(|(task, problems)| {
+                        let (task, problems) = (*task, problems.clone());
+                        let id = workers[task - 1]["subagentId"].as_str().unwrap_or_default().to_owned();
+                        let title = &tasks[task - 1].title;
+                        let message = fix_message(&problems);
+                        let activity = format!("Fixing the reviewer's problem: {}", bounded_to(problems[0].lines().next().unwrap_or_default(), 100));
+                        let ok = workers[task - 1]["status"] == "completed" && !id.is_empty();
+                        scope.spawn(move || {
+                            let outcome = if ok {
+                                self.resume("worker", &id, &message, activity, None).map_err(|e| e.to_string())
+                            } else {
+                                Err(format!("Cannot continue the worker for task {task} ({title}): it did not finish its work."))
+                            };
+                            (task, outcome)
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().filter_map(|job| job.join().ok()).collect()
+            });
+            let mut cannot = None;
+            for (task, outcome) in results {
+                match outcome {
+                    Ok(row) if row["status"] == "completed" => {
+                        workers[task - 1] = row;
+                        fixed.extend(groups.iter().filter(|(t, _)| *t == task).flat_map(|(_, p)| p).map(|p| format!("task {task} ({}): {}", tasks[task - 1].title, bounded_to(p, 160))));
+                    }
+                    Ok(row) => {
+                        let why = row["error"].as_str().unwrap_or("it did not finish");
+                        cannot.get_or_insert(format!("the worker for task {task} ({}) could not fix it: {why}", tasks[task - 1].title));
+                        workers[task - 1] = row;
+                    }
+                    Err(error) => {
+                        cannot.get_or_insert(error);
+                    }
+                }
+            }
+            if self.check_cancel().is_err() {
+                break Stop::Cancelled;
+            }
+            if let Some(why) = cannot {
+                break Stop::CannotContinue(why);
+            }
+            reviews += 1;
+            let reports = groups
+                .iter()
+                .map(|(task, _)| format!("Task {task} - {}:\n{}", tasks[task - 1].title, workers[task - 1]["preview"].as_str().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let message = bounded(&format!(
+                "Round {sent_back} of {MAX_SEND_BACKS}. The workers fixed the problems you sent back. Only these tasks changed. New reports:\n\n{reports}\n\nCheck each fix against your problems, and check that nothing else broke. Then call submit_review again: pass, or send_back with what is still wrong."
+            ));
+            let activity = format!("Checking the fixes. Sent the work back {sent_back} time(s).");
+            match self.resume("reviewer", &reviewer_id, &message, activity, Some(capture.clone())) {
+                Ok(row) if row["status"] == "completed" => *review = row,
+                Ok(row) => {
+                    let why = row["error"].as_str().unwrap_or("it did not finish").to_owned();
+                    *review = row;
+                    break Stop::CannotContinue(format!("the reviewer could not check again: {why}"));
+                }
+                Err(error) => break Stop::CannotContinue(error.to_string()),
+            }
+        };
+        let outcome = match stop {
+            Stop::Exhausted => Outcome::Exhausted,
+            Stop::Cancelled => Outcome::Other("the user stopped the workflow".into()),
+            Stop::UnknownTask(n) => Outcome::Other(format!("the reviewer named task {n}, which does not exist")),
+            Stop::NoVerdict(why) => Outcome::Other(format!("the reviewer gave no usable verdict ({why})")),
+            Stop::CannotContinue(why) => Outcome::Other(why),
+        };
+        Some(review_summary(outcome, reviews, tasks, &open, &fixed))
+    }
+}
+
+enum Outcome {
+    Accepted,
+    Exhausted,
+    Other(String),
+}
+
+fn fix_message(problems: &[String]) -> String {
+    let list = problems.iter().enumerate().map(|(n, p)| format!("{}. {p}", n + 1)).collect::<Vec<_>>().join("\n");
+    bounded(&format!(
+        "The reviewer checked your work and sent it back. Fix only these problems, then reply with a short report of what you changed.\n\nProblems:\n{list}"
+    ))
+}
+
+/// What the coordinating model is told. Plain, so it can be passed on to the user in a sentence or two.
+fn review_summary(outcome: Outcome, reviews: usize, tasks: &[PlanTask], open: &[(usize, String)], fixed: &[String]) -> String {
+    let plural = |n: usize| if n == 1 { "review" } else { "reviews" };
+    let list = |items: &[String]| items.iter().map(|i| format!("- {i}")).collect::<Vec<_>>().join("\n");
+    let open_list = || {
+        let items: Vec<String> = open
+            .iter()
+            .map(|(task, text)| format!("task {task} ({}): {}", tasks.get(task - 1).map_or("", |t| t.title.as_str()), bounded_to(text, 300)))
+            .collect();
+        list(&items)
+    };
+    let mut text = match &outcome {
+        Outcome::Accepted => format!("Review: accepted after {reviews} {}.", plural(reviews)),
+        Outcome::Exhausted => format!(
+            "Review: NOT accepted after {MAX_SEND_BACKS} rounds of sending the work back ({reviews} reviews). Open problems:\n{}",
+            open_list()
+        ),
+        Outcome::Other(why) => format!("Review: stopped after {reviews} {}, not accepted: {why}. Open problems:\n{}", plural(reviews), open_list()),
+    };
+    if !fixed.is_empty() {
+        text.push_str(&format!("\nFixed on the way:\n{}", list(fixed)));
+    }
+    text.push_str("\nYou accept the result, not the user. Tell the user in a sentence or two what was built and ");
+    text.push_str(if matches!(outcome, Outcome::Accepted) { "that it passed review. Do not ask them to approve it." } else { "what is still open. Do not ask them to approve it." });
+    text
 }
 
 fn expand_previous(task: &str, previous: &str) -> Result<String, Error> {

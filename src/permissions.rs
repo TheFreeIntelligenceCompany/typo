@@ -727,6 +727,7 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "bg_output"
             | "ask_user"
             | "submit_plan"
+            | "submit_review"
     )
 }
 

@@ -30,3 +30,15 @@
 ## Not done
 - Multi-process (real binary) races; full disk (`/dev/full`); clocks in the past; `claude_code.rs` process handling; TUI flows in tmux; chatgpt_oauth callback parsing.
 - The branch could not be pushed: `git push` returned 403 for this sandbox's credentials. The work is committed locally only.
+
+## Round 2
+
+Started from `50a8b7eb` on `cloudy-cloud/780eb922`. The line numbers below refer to that revision. No provider requests, keys or interactive sign-ins.
+
+| Severity | Exact trigger | Where | Status | Regression |
+|---|---|---|---|---|
+| Low | With 99.7% of the five-hour limit used, the footer said `5h 0% left` and the switch offer said `Claude · work has 0% left.` while the usage row said `under 1% left`. | `src/plan_usage.rs:288`, `src/accounts.rs:401,416` | Fixed | `a_fraction_left_is_not_zero_in_the_footer_or_switch_offer` |
+
+### Checks
+
+- Seed `0x5eeda221` generated 30,000 Claude report JSON inputs with usage from 0 to 99.99%, in hundredths. Compared the footer and switch offer to the usage row. Of 289 positive balances below 1%, the footer rounded 129 to zero and the offer rounded 127 to zero. Across the whole run 437 cases disagreed, including rounding ties. The regression failed before the change and passed afterward. The focused library run passed 73 tests and the real terminal panel suite passed both tests.

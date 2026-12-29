@@ -398,7 +398,7 @@ pub(crate) fn at_limit(accounts: &Accounts, left: impl Fn(&str) -> Option<Left>,
         (None, None) => std::cmp::Ordering::Equal,
     });
     match best {
-        Some((account, left)) => AtLimit::Switch(account.id.clone(), left.map(|left| (100.0 - left.used).max(0.0).round())),
+        Some((account, left)) => AtLimit::Switch(account.id.clone(), left.map(|left| (100.0 - left.used).max(0.0))),
         None => AtLimit::AllUsed(others.iter().filter_map(|(_, left)| left.map(|left| left.back)).filter(|back| *back > 0).min()),
     }
 }
@@ -413,7 +413,7 @@ pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, accou
     };
     let name = |id: &str| label(provider_label, accounts, id);
     match at_limit(accounts, left, signed_out) {
-        AtLimit::Switch(id, Some(left)) => Some((format!("{} has {left}% left.", name(&id)), Some(id))),
+        AtLimit::Switch(id, Some(left)) => Some((format!("{} has {}.", name(&id), crate::plan_usage::percent_left(left)), Some(id))),
         AtLimit::Switch(id, None) => Some((format!("You also have {}.", name(&id)), Some(id))),
         AtLimit::AllUsed(back) => {
             let now = crate::session::millis() / 1000;
@@ -564,9 +564,9 @@ pub(crate) fn menu(accounts: &Accounts, id: &str, signed_in: Option<bool>, has_m
 /// `used` gives each account's highest share used, 0 to 100.
 pub(crate) fn better_sentence(provider_label: &str, accounts: &Accounts, used: impl Fn(&str) -> Option<f64>) -> Option<String> {
     let other = accounts.better(&used)?;
-    let left = (100.0 - used(&other.id)?).clamp(0.0, 100.0).round();
-    Some(format!("{} is nearly used up. {} has {left}% left.",
-        label(provider_label, accounts, &accounts.active), label(provider_label, accounts, &other.id)))
+    let left = (100.0 - used(&other.id)?).clamp(0.0, 100.0);
+    Some(format!("{} is nearly used up. {} has {}.",
+        label(provider_label, accounts, &accounts.active), label(provider_label, accounts, &other.id), crate::plan_usage::percent_left(left)))
 }
 
 /// A new account's id, before it is added: its folder is made under this name. Random, so two
@@ -779,6 +779,20 @@ mod tests {
         crate::plan_usage::put(&crate::plan_usage::key(provider, "a1"), full(now + 7200));
         let (words, id) = other_account_at_limit(provider, "Claude", &accounts, |_| false).unwrap();
         assert!(id.is_none() && words.contains("used up too"), "{words}");
+    }
+
+    #[test]
+    fn a_fraction_left_is_not_zero_in_the_footer_or_switch_offer() {
+        let mut accounts = Accounts::first("home");
+        let work = accounts.add("work", None);
+        let provider = "fraction-left";
+        let key = crate::plan_usage::key(provider, &work);
+        crate::plan_usage::claude_report(&key, &json::object! {rate_limits:{five_hour:{utilization:99.7}}});
+        let footer = crate::plan_usage::footer(&key, false).unwrap();
+        let (offer, id) = other_account_at_limit(provider, "Claude", &accounts, |_| false).unwrap();
+        crate::plan_usage::forget(&key);
+        assert_eq!(id, Some(work));
+        assert_eq!((footer.as_str(), offer.as_str()), ("5h under 1% left", "Claude · work has under 1% left."));
     }
 
     #[test]

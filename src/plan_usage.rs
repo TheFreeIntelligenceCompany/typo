@@ -275,6 +275,15 @@ impl Window {
     }
 }
 
+/// Rounding never says that nothing is left, or that nothing was used.
+pub(crate) fn percent_left(left: f64) -> String {
+    match left {
+        l if l > 0.0 && l < 1.0 => "under 1% left".to_owned(),
+        l if l > 99.0 && l < 100.0 => "over 99% left".to_owned(),
+        l => format!("{l:.0}% left"),
+    }
+}
+
 /// `5h 88% left, resets in 3h · week 87% left, resets in 6d`
 fn line(plan: &Plan, resets: bool) -> String {
     plan.windows.iter().filter(|window| window.key.1.is_empty()).map(|window| {
@@ -285,7 +294,7 @@ fn line(plan: &Plan, resets: bool) -> String {
             minutes => format!("{}h", minutes.div_ceil(60)),
         };
         let resets = until(window.resets, now()).filter(|_| resets).map(|left| format!(", resets in {left}")).unwrap_or_default();
-        format!("{name} {:.0}% left{resets}", 100.0 - window.percent())
+        format!("{name} {}{resets}", percent_left(100.0 - window.percent()))
     }).collect::<Vec<_>>().join(" · ")
 }
 

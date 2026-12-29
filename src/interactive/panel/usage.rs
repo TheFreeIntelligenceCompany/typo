@@ -25,9 +25,7 @@ pub(crate) fn tone(left: f64) -> Tone {
 fn left_words(left: f64) -> String {
     match left {
         l if l <= 0.0 => "used up".to_owned(),
-        l if l < 1.0 => "under 1% left".to_owned(),
-        l if l > 99.0 && l < 100.0 => "over 99% left".to_owned(),
-        l => format!("{l:.0}% left"),
+        l => crate::plan_usage::percent_left(l),
     }
 }
 

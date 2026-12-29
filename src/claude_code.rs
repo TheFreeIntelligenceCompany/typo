@@ -1020,6 +1020,17 @@ fn as_message(reply: &Value) -> Value {
     object! { role: "assistant", content: content }
 }
 
+/// The account folder `claude` last ran in, in this process: `None` until it first runs.
+static LAST_CONFIG: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
+
+/// Records `now` as the account in use and says whether it differs from the last one.
+fn account_changed(last: &Mutex<Option<Option<PathBuf>>>, now: Option<&Path>) -> bool {
+    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = last.as_ref().is_some_and(|before| before.as_deref() != now);
+    *last = Some(now.map(Path::to_path_buf));
+    changed
+}
+
 /// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
 /// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
 pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::Status, Error> {
@@ -1111,6 +1122,10 @@ impl Claude {
         let config = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?);
         if let Some(dir) = &config {
             command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        // Figures read for one account never show for another.
+        if account_changed(&LAST_CONFIG, config.as_deref()) {
+            crate::plan_usage::forget(PROVIDER);
         }
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
@@ -1530,6 +1545,16 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn another_account_forgets_the_figures_of_the_last() {
+        let last = Mutex::new(None);
+        assert!(!account_changed(&last, None), "the first start");
+        assert!(!account_changed(&last, None));
+        assert!(account_changed(&last, Some(Path::new("/w"))));
+        assert!(!account_changed(&last, Some(Path::new("/w"))));
+        assert!(account_changed(&last, None));
     }
 
     #[test]

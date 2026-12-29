@@ -568,6 +568,29 @@ mod tests {
     }
 
     #[test]
+    fn git_does_not_print_tracked_hidden_files() {
+        let dir = project("print-hidden");
+        let commit = |message: &str| git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", message]);
+        commit("one");
+        std::fs::write(dir.join("src/lib.rs"), "fn a() {}\n").unwrap();
+        git(&dir, &["add", "src/lib.rs"]);
+        answers(&dir, &["git diff --cached", "git diff HEAD", "git show HEAD", "git show HEAD:src/lib.rs", "git log -p -- src/lib.rs"]);
+        std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+        git(&dir, &["add", "-f", ".env"]);
+        asks(&dir, &["git diff --cached", "git diff --staged -w", "git diff HEAD", "git log -p", "git log -p src", "git stash show -p", "git diff --cached --check"]);
+        answers(&dir, &["git diff", "git diff --cached --stat", "git diff --cached src/lib.rs", "git show HEAD", "git log --stat"]);
+        commit("two");
+        // A file moved out of hiding still prints what it held; an object id can be a file's.
+        let blob = repo::git_command().args(["rev-parse", "HEAD:.env"]).current_dir(&dir).output().unwrap();
+        let blob = String::from_utf8(blob.stdout).unwrap();
+        let blob = blob.trim();
+        asks(&dir, &["git show", "git show HEAD", "git diff HEAD~1", "git diff HEAD~1..HEAD", &format!("git show {blob}"), &format!("git diff {blob} HEAD:README")]);
+        answers(&dir, &["git show --stat", "git show HEAD~1", "git show HEAD -- src/lib.rs"]);
+        git(&dir, &["mv", ".env", "plain"]);
+        asks(&dir, &["git diff --cached"]);
+    }
+
+    #[test]
     fn routine_commands_may_be_answered_by_the_coordinator() {
         let cwd = project("routine");
         // A Windows path has backslashes, which always go to the user.

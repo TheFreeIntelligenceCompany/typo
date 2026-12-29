@@ -549,6 +549,9 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
     {
         return Some(why);
     }
+    if let Some(why) = printed_hidden_problem(sub, parsed, operands, root) {
+        return Some(why);
+    }
     if sub == "add" && operands.is_empty() {
         return Some("`git add` needs the files it stages.".into());
     }
@@ -592,6 +595,52 @@ fn tracked_hidden_problem(operands: &[&str], root: &Path) -> Option<String> {
         .split(|b| *b == 0)
         .any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted))
         .then_some(hidden)
+}
+
+/// `git diff`, `show`, `log -p` and `stash show -p` print what is in the files of a change, a
+/// tracked `.env` too. Only names and counts are always fine.
+fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Option<String> {
+    let hidden = || Some(format!("`git {sub}` could print hidden files, where settings, hooks and secrets live."));
+    let is_file = |o: &&str| std::fs::symlink_metadata(root.join(o)).is_ok_and(|m| m.is_file());
+    let patch = parsed.has(&["-p", "--patch"]);
+    match sub {
+        // Listing every commit's files could take minutes: named files only.
+        "log" if patch => return if operands.iter().any(is_file) { None } else { hidden() },
+        "stash" if patch => return hidden(),
+        "diff" | "show" => {}
+        _ => return None,
+    }
+    if parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) {
+        return None;
+    }
+    let git = |args: &[&str]| repo::git_command().args(args).current_dir(root).output().ok().filter(|out| out.status.success());
+    let (mut listed, mut contents) = (Vec::new(), false);
+    for operand in operands {
+        // `HEAD:src/lib.rs` names its file, which is judged like any path.
+        if operand.contains(':') {
+            contents = true;
+            continue;
+        }
+        // An object id can be a file's: only paths here and commits, or ranges of them.
+        let commit = |rev: &str| rev.is_empty() || git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")]).is_some();
+        if std::fs::symlink_metadata(root.join(operand)).is_err() && !operand.replace("...", "..").split("..").all(commit) {
+            return hidden();
+        }
+        listed.push(*operand);
+    }
+    if contents && listed.is_empty() {
+        return None;
+    }
+    let mut args = vec!["--literal-pathspecs", sub, "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"];
+    if sub == "show" {
+        args.push("--format=");
+    } else if parsed.has(&["--cached", "--staged"]) {
+        args.push("--cached");
+    }
+    args.extend(listed);
+    let Some(names) = git(&args) else { return hidden() };
+    let any = names.stdout.split(|b| *b == 0).any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted));
+    if any { hidden() } else { None }
 }
 
 /// `cp` and `mv`: no options, two plain operands, a source that is not a link (and for

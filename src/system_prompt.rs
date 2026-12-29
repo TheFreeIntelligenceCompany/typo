@@ -2,6 +2,7 @@ use crate::resources::{Resources, read_text};
 use std::{
     collections::HashSet,
     fs,
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -61,7 +62,45 @@ fn context_path(dir: &Path) -> Option<PathBuf> {
     CONTEXT_FILES
     .into_iter()
     .map(|f| dir.join(f))
-    .find(|p| p.is_file())
+    .find(|p| fs::symlink_metadata(p).is_ok_and(|metadata| metadata.file_type().is_file()))
+}
+
+/// Context files may live in an untrusted checkout. Open the file itself without
+/// following a link and cap the bytes read, including when it grows during startup.
+fn read_context_file(path: &Path) -> Option<String> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(
+            (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32,
+        );
+    }
+    let result = (|| -> std::io::Result<Vec<u8>> {
+        let file = options.open(path)?;
+        let metadata = file.metadata()?;
+        if !metadata.is_file() || metadata.len() > LIMIT {
+            return Err(std::io::Error::other("not a regular context file under 64 MiB"));
+        }
+        let mut bytes = Vec::new();
+        file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > LIMIT {
+            return Err(std::io::Error::other("context file grew beyond 64 MiB while reading"));
+        }
+        Ok(bytes)
+    })();
+    match result {
+        Ok(bytes) => Some(
+            String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
+                .into_owned(),
+        ),
+        Err(error) => {
+            eprintln!("Warning: Could not read {}: {error}", path.display());
+            None
+        }
+    }
 }
 
 /// In a nested linked worktree, the checked-out instruction file shadows its main-tree copy.
@@ -87,7 +126,7 @@ fn context(r: &Resources, loaded: &mut Vec<PathBuf>) -> (String, json::JsonValue
         if let Some(path) = context_path(dir)
             && skip.as_ref() != Some(&path)
             && paths.insert(path.clone())
-            && let Some(content) = read_text(&path)
+            && let Some(content) = read_context_file(&path)
         {
             loaded.push(path.clone());
             files.push(format!(

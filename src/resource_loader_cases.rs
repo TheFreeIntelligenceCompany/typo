@@ -612,6 +612,26 @@ fn skip_project_resources_that_require_trust_when_not_trusted() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn an_untrusted_agents_symlink_cannot_read_an_outside_file_into_the_prompt() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    fixture.write("outside.txt", "FUZZ_SECRET_OUTSIDE_PROJECT");
+    symlink(fixture.path("outside.txt"), fixture.project.join("AGENTS.md")).unwrap();
+    let resources = fixture.resources(Some(false));
+    let built = system_prompt::build(&resources, &[], &Default::default(), None, &[], false, "");
+    assert!(
+        !built.sections.dump().contains("FUZZ_SECRET_OUTSIDE_PROJECT"),
+        "an untrusted project's AGENTS.md symlink exposed an outside file to the prompt"
+    );
+    fs::remove_file(fixture.project.join("AGENTS.md")).unwrap();
+    let large = fs::File::create(fixture.project.join("AGENTS.md")).unwrap();
+    large.set_len(64 * 1024 * 1024 + 1).unwrap();
+    let built = system_prompt::build(&resources, &[], &Default::default(), None, &[], false, "");
+    assert!(built.context_files.members().next().is_none());
+}
+
 #[test]
 fn discover_append_system_md() {
     let fixture = Fixture::new();

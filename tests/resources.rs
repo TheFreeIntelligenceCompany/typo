@@ -1019,6 +1019,80 @@ fn extension_before_settle_projects_drafts_and_continues_once() {
 }
 
 #[test]
+fn an_extension_that_continues_on_failure_cannot_restart_the_truncated_call_bound() {
+    let p = Project::new("truncated-bound-continuations");
+    p.enable_node();
+    // Every reply cuts off mid tool call, and every request leaves a line to count.
+    let curl = p.dir.join("curl");
+    fs::write(
+        &curl,
+        "#!/bin/sh\ncat > /dev/null\necho . >> requests\nprintf 'data: %s\\n\\n' \
+         '{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"partial\",\"type\":\"function\",\
+         \"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"never\\\"}\"}}]},\
+         \"finish_reason\":\"length\"}]}'\nprintf 'data: [DONE]\\n\\n'\n",
+    )
+    .unwrap();
+    fs::set_permissions(&curl, fs::Permissions::from_mode(0o700)).unwrap();
+    let ext = p.cwd.join("continue.mjs");
+    fs::write(
+        &ext,
+        r#"
+        import {appendFileSync} from "node:fs";
+        export default pi => {
+            let continues = 0;
+            pi.on("agent_before_settle", event => {
+                if (event.outcome !== "error" || continues >= 3) return;
+                ++continues;
+                appendFileSync("continued", ".");
+                return {continue:true,entries:[
+                    {type:"custom_message",customType:"again",display:false,content:"try again"}
+                ]};
+            });
+        };
+    "#,
+    )
+    .unwrap();
+    // Not `request`: refusing the cut-off calls is the correct outcome, and it exits non-zero.
+    let out = Command::new(env!("CARGO_BIN_EXE_typo"))
+        .args(["--no-session", "-p", "-e", ext.to_str().unwrap(), "go"])
+        .env_clear()
+        .env("PATH", format!("{}:/usr/bin:/bin", p.dir.display()))
+        .env("HOME", &p.dir)
+        .env("PI_CODING_AGENT_DIR", &p.agent)
+        .env("OPENROUTER_API_KEY", "fixture")
+        .current_dir(&p.cwd)
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr).to_string()
+        + &String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains("three times in a row"),
+        "the run ended for some other reason: {said}"
+    );
+    // The stub runs in the agent's cwd, and a missing file must fail rather than count zero.
+    const MAX: usize = 3; // MAX_TRUNCATED_CALL_ATTEMPTS
+    let count = fs::read_to_string(p.cwd.join("requests"))
+        .expect("the provider stub never ran")
+        .lines()
+        .count();
+    assert!(count > 0, "no provider request was recorded");
+    // Three continuations must actually have been requested, or the request count below would
+    // be bounded by an extension that never ran rather than by the fix.
+    let continued = fs::read_to_string(p.cwd.join("continued")).unwrap_or_default().len();
+    assert_eq!(continued, 3, "the extension did not continue three times");
+    // The bound is three consecutive cut-off replies. The first run spends all three, and each
+    // continuation then costs exactly one more request before the carried count refuses it: six.
+    // Were the count per `run_turns` call, every continuation would start over and spend three of
+    // its own, which is twelve (#126). A continuation still costs one request; see the issue.
+    assert_eq!(
+        count,
+        MAX + 3,
+        "the truncated-call bound restarted across continuations"
+    );
+    assert!(!p.cwd.join("never").exists(), "a cut-off call must never run");
+}
+
+#[test]
 fn extension_before_settle_rejects_invalid_edits_and_unrunnable_continuations() {
     let p = Project::new("extension-before-settle-invalid");
     p.enable_node();

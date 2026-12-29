@@ -34,9 +34,60 @@ pub(crate) enum Verdict {
     AskUser(String),
 }
 
-/// The parent session's side call: (system, prompt, cancelled) → reply text.
+/// The parent session's side call: (system, prompt, cancelled) → (reply text, usage).
 pub(crate) type Coordinator =
-    std::sync::Arc<dyn Fn(&str, &str, &dyn Fn() -> bool) -> Result<String, crate::Error> + Send + Sync>;
+    std::sync::Arc<dyn Fn(&str, &str, &dyn Fn() -> bool) -> Result<(String, Value), crate::Error> + Send + Sync>;
+
+/// The coordinator on the parent session's own current connection: the child's call
+/// goes to no provider but the one the session already uses. The request runs on its
+/// own thread so a stop or the time limit ends the wait at once.
+pub(crate) fn live(conn: crate::connection::Connection) -> Coordinator {
+    std::sync::Arc::new(move |system: &str, prompt: &str, stopped: &dyn Fn() -> bool| {
+        let conn = conn.clone();
+        let messages = json::array![
+            json::object! { role: "system", content: system },
+            json::object! { role: "user", content: prompt }
+        ];
+        let sink = crate::events::Events::new(false);
+        let cancel = sink.cancel.clone();
+        let (done, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let options = crate::provider::RequestOptions {
+                message_start: None,
+                observer: None,
+                output_limit: 300,
+                block_images: true,
+                cache_retention: Some("none"),
+                cache_session: None,
+                sdk_hooks: None,
+                request_metadata: None,
+            };
+            let mut stream = crate::stream::Stream::default();
+            let reply = crate::provider::complete(&conn, &messages, &Value::new_array(), &options, &mut stream, &sink)
+                .map(|(reply, _)| reply)
+                .map_err(|e| e.to_string());
+            let _ = done.send(reply);
+        });
+        loop {
+            match result.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(Ok(reply)) => {
+                    let text = reply["content"]
+                        .members()
+                        .filter(|block| block["type"] == "text")
+                        .filter_map(|block| block["text"].as_str())
+                        .collect::<String>();
+                    return Ok((text, reply["usage"].clone()));
+                }
+                Ok(Err(e)) => return Err(e.into()),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if !stopped() => {}
+                Err(_) => {
+                    cancel.abort();
+                    return Err("stopped".into());
+                }
+            }
+        }
+    })
+}
 
 /// Why a call must go to the user, or `None` when the coordinator may answer it.
 /// `mode_only` is the child's `modeOnly` field: true only when nothing but the
@@ -278,16 +329,21 @@ pub(crate) fn parse(reply: &str) -> Result<Verdict, ()> {
 }
 
 /// Ask the coordinator, failing closed: an error, a timeout or a bad answer is `AskUser`.
-pub(crate) fn ask_coordinator(coordinator: &Coordinator, prompt: &str, stopped: &dyn Fn() -> bool) -> Verdict {
+/// The usage it cost is returned whatever the answer, so the session counts it.
+pub(crate) fn ask_coordinator(coordinator: &Coordinator, prompt: &str, stopped: &dyn Fn() -> bool) -> (Verdict, Value) {
     let started = std::time::Instant::now();
     let stop = || stopped() || started.elapsed() > ANSWER_TIMEOUT;
     let reply = coordinator(SYSTEM, prompt, &stop);
     if stop() {
-        return Verdict::AskUser("Typo could not decide in time.".into());
+        let usage = reply.map(|(_, usage)| usage).unwrap_or(Value::Null);
+        return (Verdict::AskUser("Typo could not decide in time.".into()), usage);
     }
-    match reply.map_err(|_| ()).and_then(|text| parse(&text)) {
-        Ok(verdict) => verdict,
-        Err(()) => Verdict::AskUser("Typo could not decide.".into()),
+    match reply {
+        Ok((text, usage)) => match parse(&text) {
+            Ok(verdict) => (verdict, usage),
+            Err(()) => (Verdict::AskUser("Typo could not decide.".into()), usage),
+        },
+        Err(_) => (Verdict::AskUser("Typo could not decide.".into()), Value::Null),
     }
 }
 

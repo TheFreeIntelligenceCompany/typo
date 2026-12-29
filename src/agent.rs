@@ -2475,6 +2475,16 @@ impl Agent {
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
         }
+        // The session answers its own agents' routine questions only where Typo itself asks
+        // the user: in "Ask me first" or "Ask when risky", with a terminal, not as a child
+        // (whose questions go up as before) and not with spending stopped.
+        let coordinator = self.connection.clone()
+            .filter(|_| matches!(self.permissions.mode, crate::permissions::PermissionMode::Ask | crate::permissions::PermissionMode::Auto))
+            .filter(|_| self.interactive_prompt_available && self.permission_prompter.is_none())
+            .filter(|_| self.spend_left_for_agents().is_none_or(|left| left > 0.0))
+            .map(crate::subagent::answer::live);
+        self.subagents.set_coordinator(coordinator);
+        self.subagents.set_user_said(self.user_intent().map(|said| vec![said.to_owned()]).unwrap_or_default());
     }
 
     pub(crate) fn active_parent_tool_names(&self) -> Vec<String> {

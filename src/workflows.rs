@@ -1264,6 +1264,18 @@ fn lock_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
         .ok_or_else(|| format!("Run \"{run_id}\" is already running; wait for it to finish").into())
 }
 
+/// Lock a run to resume it. A run that is not there is not locked: that would leave a lock file
+/// for every id a model tries.
+fn lock_existing_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
+    if !is_valid_id(run_id) {
+        return Err(format!("Invalid run id \"{run_id}\"").into());
+    }
+    if !runs_dir(agent_dir).join(format!("{run_id}.json")).is_file() {
+        return Err(format!("Workflow run \"{run_id}\" not found").into());
+    }
+    lock_run(agent_dir, run_id)
+}
+
 /// The `subagent` call one step makes: its prompt, its agent file, then its own settings.
 pub(crate) fn step_arguments(
     def: &WorkflowStep,
@@ -1373,7 +1385,7 @@ pub fn execute_workflow(
             .into());
         }
     }
-    let resumed_lock = resume_run_id.map(|id| lock_run(agent_dir, id)).transpose()?;
+    let resumed_lock = resume_run_id.map(|id| lock_existing_run(agent_dir, id)).transpose()?;
     let mut run = prepare_run(spec, provided_inputs, resume_run_id, agent_dir)?;
     let _run_lock = match resumed_lock {
         Some(lock) => lock,
@@ -1719,6 +1731,20 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resuming_a_run_that_does_not_exist_leaves_no_lock_file() {
+        let dir = tempfile_dir("nolock");
+        assert!(lock_existing_run(&dir, "nope").is_err());
+        let left: Vec<_> = std::fs::read_dir(runs_dir(&dir)).map(|d| d.flatten().collect()).unwrap_or_default();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
+    fn tempfile_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wf-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
     fn chain(n: usize) -> Value {
         let mut steps = Value::new_array();
         for i in 0..n {

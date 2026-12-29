@@ -16,7 +16,6 @@ mod shell;
 
 use crate::permissions::PromptChoice;
 use json::JsonValue as Value;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub(crate) use rules::must_ask_user;
@@ -165,15 +164,65 @@ pub(crate) fn file_key(tool: &str, args: &Value, cwd: &Path) -> Option<PathBuf> 
     Some(std::fs::canonicalize(&opened).unwrap_or(opened))
 }
 
+/// A file as it was when the agent's call on it finished: size, change time and, on
+/// Unix, inode. Any difference later means someone else may have changed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Stamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    inode: u64,
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        #[cfg(unix)]
+        let inode = std::os::unix::fs::MetadataExt::ino(&meta);
+        #[cfg(not(unix))]
+        let inode = 0;
+        Some(Self { len: meta.len(), modified: meta.modified().ok(), inode })
+    }
+}
+
+/// The files this agent read or wrote in its run, by resolved path.
+pub(crate) type Known = std::collections::HashMap<PathBuf, Stamp>;
+
+/// Note a successful `read` or `write`, keyed and stamped when it finished, so a file new
+/// at its start (reached through a linked folder) has its real path.
+pub(crate) fn remember_file(known: &mut Known, tool: &str, args: &Value, cwd: &Path) {
+    if let Some(key) = file_key(tool, args, cwd)
+        && let Some(stamp) = Stamp::of(&key)
+    {
+        known.insert(key, stamp);
+    }
+}
+
 /// A `write` over a file that exists: allowed to reach the coordinator only when this
-/// agent read or wrote that file earlier in the run (`known`, successful calls). `Ok(true)`
+/// agent read or wrote that file earlier in the run and it is unchanged since. `Ok(true)`
 /// means the call replaces an existing file.
-pub(crate) fn replace_problem(tool: &str, args: &Value, cwd: &Path, known: &HashSet<PathBuf>) -> Result<bool, String> {
+pub(crate) fn replace_problem(tool: &str, args: &Value, cwd: &Path, known: &Known) -> Result<bool, String> {
     let Some(key) = file_key(tool, args, cwd).filter(|_| tool == "write") else { return Ok(false) };
     if std::fs::symlink_metadata(&key).is_err() {
         return Ok(false);
     }
-    if known.contains(&key) { Ok(true) } else { Err("It replaces an existing file the agent has not read.".into()) }
+    match known.get(&key) {
+        Some(stamp) if Stamp::of(&key).as_ref() == Some(stamp) => Ok(true),
+        Some(_) => Err("It replaces a file that changed since the agent read it.".into()),
+        None => Err("It replaces an existing file the agent has not read.".into()),
+    }
+}
+
+/// Every fixed rule for one question: [`must_ask_user`], [`replace_problem`] and the batch
+/// rule. Run before the model is asked and again right before its "allow" is given.
+pub(crate) fn hard_rules(tool: &str, args: &Value, cwd: &Path, mode_only: bool, batch_changes: bool, known: &Known) -> Result<bool, String> {
+    if let Some(why) = must_ask_user(tool, args, cwd, mode_only) {
+        return Err(why);
+    }
+    let replaces = replace_problem(tool, args, cwd, known)?;
+    if batch_changes && moves_files(tool, args) {
+        return Err("Other calls that change files run together with it, all checked before any ran.".into());
+    }
+    Ok(replaces)
 }
 
 /// A copy, move, new folder, touched file or branch switch: steps whose effect depends on
@@ -447,10 +496,9 @@ mod tests {
     use super::*;
     use json::object;
     use std::path::PathBuf;
-    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git").args(args).current_dir(dir).status().unwrap();
+        let status = repo::git_command().args(args).current_dir(dir).status().unwrap();
         assert!(status.success(), "git {args:?}");
     }
 
@@ -521,7 +569,6 @@ mod tests {
             "ls",
             "grep -n foo src/lib.rs",
             "rg -n foo src",
-            "rg -g '*.rs' foo src",
             "head -n 20 README",
             "sort -k 2 README",
             "uniq -c README",
@@ -747,7 +794,7 @@ mod tests {
         }
         answers(&cwd, &["git status"]);
         git(&cwd, &["config", "core.hooksPath", "githooks"]);
-        asks(&cwd, &["git status", "git add src/lib.rs"]);
+        answers(&cwd, &["git status", "git add src/lib.rs"]);
         let write = |path: &str| must_ask_user("write", &object! { path: path, content: "x" }, &cwd, true);
         assert!(write("githooks/post-index-change").is_some());
         asks(&cwd, &["cp src/lib.rs githooks/post-index-change", "mkdir -p githooks", "touch githooks/x"]);
@@ -757,8 +804,9 @@ mod tests {
     #[test]
     fn rg_globs_name_only_plain_files() {
         let cwd = project("globs");
-        answers(&cwd, &["rg -g '*.rs' foo", "rg -g 'src/*.rs' foo", "rg -g '**' foo", "rg --glob '*.md' foo"]);
-        asks(&cwd, &["rg -g '*env' foo", "rg -g '{.env,x}' foo", "rg -g '[.]env' foo", "rg -g '?env' foo", "rg -g '*' foo", "rg -g '.x/*.rs' foo", "rg -g '*.r?' foo"]);
+        // Round 5, point 4: `-g '*.env'` prints `.env`; no glob or type option is checked.
+        answers(&cwd, &["rg foo src"]);
+        asks(&cwd, &["rg -g '*.rs' foo", "rg -g '*.env' foo", "rg --glob '*.md' foo", "rg -t rust foo", "rg --type rust foo", "rg -g '*env' foo", "rg -g '{.env,x}' foo", "rg -g '[.]env' foo", "rg -g '?env' foo", "rg -g '*' foo", "rg -g '.x/*.rs' foo", "rg -g '*.r?' foo"]);
     }
 
     /// Round 4, point 6: names that are not ASCII but open a protected file, and links to them.
@@ -794,16 +842,128 @@ mod tests {
     fn a_write_over_an_unread_file_goes_to_the_user() {
         let cwd = project("replace");
         let args = object! { path: "README", content: "new" };
-        let mut known = HashSet::new();
+        let mut known = Known::new();
         assert!(replace_problem("write", &args, &cwd, &known).is_err(), "never read");
         assert_eq!(replace_problem("write", &object! { path: "src/new.rs", content: "x" }, &cwd, &known), Ok(false));
-        known.insert(file_key("read", &object! { path: "./README" }, &cwd).unwrap());
+        remember_file(&mut known, "read", &object! { path: "./README" }, &cwd);
         assert_eq!(replace_problem("write", &args, &cwd, &known), Ok(true), "read earlier, by the same resolved path");
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink("README", cwd.join("readme-alias")).unwrap();
             assert_eq!(replace_problem("write", &object! { path: "readme-alias", content: "x" }, &cwd, &known), Ok(true));
         }
+        // Round 5, point 3: a file changed since the agent read it asks again.
+        std::fs::write(cwd.join("README"), "changed by someone else").unwrap();
+        assert!(replace_problem("write", &args, &cwd, &known).is_err(), "changed since it was read");
+        // The key is taken when the call ends: a new file reached through a link to a
+        // folder is the same file at the next question.
+        #[cfg(unix)]
+        {
+            let new = object! { path: "src-link/fresh.rs", content: "x" };
+            std::fs::write(cwd.join("src/fresh.rs"), "x").unwrap();
+            remember_file(&mut known, "write", &new, &cwd);
+            assert_eq!(replace_problem("write", &new, &cwd, &known), Ok(true));
+            assert_eq!(replace_problem("write", &object! { path: "src/fresh.rs", content: "y" }, &cwd, &known), Ok(true));
+        }
+    }
+
+    /// Round 5, point 2: the rules are run again after the model answered.
+    #[test]
+    fn the_rules_are_checked_again_after_the_answer() {
+        let cwd = project("recheck");
+        let args = object! { path: "src/late.rs", content: "x" };
+        let known = Known::new();
+        assert_eq!(hard_rules("write", &args, &cwd, true, false, &known), Ok(false));
+        // Another agent creates the file while the model thinks.
+        std::fs::write(cwd.join("src/late.rs"), "theirs").unwrap();
+        assert!(hard_rules("write", &args, &cwd, true, false, &known).is_err());
+        assert!(hard_rules("bash", &object! { command: "mkdir out/new" }, &cwd, true, true, &known).is_err(), "the batch rule");
+    }
+
+    /// Round 5, point 5: a protected name that is a link protects its target.
+    #[test]
+    fn the_target_of_a_linked_instruction_file_goes_to_the_user() {
+        let cwd = project("linkedclaude");
+        std::fs::write(cwd.join("src/notes.md"), "x").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("src/notes.md", cwd.join("CLAUDE.md")).unwrap();
+            let ask = |path: &str| must_ask_user("write", &object! { path: path, content: "x" }, &cwd, true);
+            assert!(ask("src/notes.md").is_some());
+            assert_eq!(ask("src/other.md"), None);
+        }
+    }
+
+    /// Round 5, point 1: git reads its own settings once the repository is known.
+    #[test]
+    fn git_settings_decide_for_every_git_command() {
+        let cwd = project("settings");
+        answers(&cwd, &["git status"]);
+        git(&cwd, &["config", "hook.lint.command", "touch hooked"]);
+        git(&cwd, &["config", "hook.lint.event", "pre-commit"]);
+        asks(&cwd, &["git status", "git add src/lib.rs"]);
+        git(&cwd, &["config", "--remove-section", "hook.lint"]);
+        answers(&cwd, &["git status"]);
+        // An include that resolves inside the work tree, existing or not.
+        for value in ["../inside.inc", "~user/x", "%(prefix)/x", ":(optional)x"] {
+            git(&cwd, &["config", "include.path", value]);
+            asks(&cwd, &["git status"]);
+            git(&cwd, &["config", "--unset-all", "include.path"]);
+        }
+        std::fs::write(cwd.join("src/x.inc"), "[core]\n\tabbrev = 9\n").unwrap();
+        git(&cwd, &["config", "includeIf.onbranch:main.path", "../src/x.inc"]);
+        asks(&cwd, &["git log -5"]);
+        git(&cwd, &["config", "--remove-section", "includeIf.onbranch:main"]);
+        let outside = std::env::temp_dir().join(format!("typo-answer-outside-{}.inc", std::process::id()));
+        git(&cwd, &["config", "include.path", outside.to_str().unwrap()]);
+        answers(&cwd, &["git status"]);
+        git(&cwd, &["config", "--unset-all", "include.path"]);
+        // A known hooks folder is checked, not refused.
+        std::fs::create_dir(cwd.join("githooks")).unwrap();
+        git(&cwd, &["config", "core.hooksPath", "githooks"]);
+        answers(&cwd, &["git status", "git commit -m x"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = cwd.join("githooks/pre-commit");
+            std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            answers(&cwd, &["git status"]);
+            asks(&cwd, &["git commit -m x"]);
+            std::fs::rename(&hook, cwd.join("githooks/post-index-change")).unwrap();
+            asks(&cwd, &["git status"]);
+        }
+        assert!(must_ask_user("write", &object! { path: "githooks/x", content: "x" }, &cwd, true).is_some());
+        git(&cwd, &["config", "--unset", "core.hooksPath"]);
+        git(&cwd, &["config", "core.fsmonitor", "src/watch.sh"]);
+        asks(&cwd, &["git status"]);
+        git(&cwd, &["config", "core.fsmonitor", "false"]);
+        answers(&cwd, &["git status"]);
+    }
+
+    /// Round 5, point 1: reading the settings starts no fsmonitor, hook, pager or alias.
+    #[test]
+    fn reading_git_settings_runs_nothing() {
+        let cwd = project("quiet");
+        let marker = cwd.join("ran");
+        let touch = format!("touch {}", marker.display());
+        git(&cwd, &["config", "core.fsmonitor", &touch]);
+        git(&cwd, &["config", "core.pager", &touch]);
+        git(&cwd, &["config", "pager.config", "true"]);
+        git(&cwd, &["config", "alias.config", &format!("!{touch}")]);
+        git(&cwd, &["config", "hook.x.command", &touch]);
+        git(&cwd, &["config", "hook.x.event", "post-index-change"]);
+        #[cfg(unix)]
+        for name in ["post-index-change", "reference-transaction"] {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = cwd.join(".git/hooks").join(name);
+            std::fs::write(&hook, format!("#!/bin/sh\n{touch}\n")).unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let repo = repo::find(&cwd).unwrap();
+        let settings = repo::settings(&repo, &cwd).unwrap();
+        assert!(settings.iter().any(|s| s.key == "hook.x.command"));
+        assert!(!marker.exists(), "something ran");
     }
 
     /// Round 4, point 9: a word that starts with `=` expands in zsh.
@@ -832,7 +992,9 @@ mod tests {
         std::fs::remove_file(&hook).unwrap();
         answers(&cwd, &["git commit -m x"]);
         git(&cwd, &["config", "core.hooksPath", "tools/hooks"]);
-        asks(&cwd, &["git commit -m x"]);
+        // Round 5: a known hooks folder is checked; this one does not exist yet.
+        answers(&cwd, &["git commit -m x"]);
+        assert!(must_ask_user("write", &object! { path: "tools/hooks/pre-commit", content: "x" }, &cwd, true).is_some());
     }
 
     /// S3: a folder that looks like a bare repository runs its own config.

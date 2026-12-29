@@ -187,10 +187,10 @@ const PROGRAMS: &[(&str, Spec)] = &[
         "rg",
         Spec {
             operands: Operands::PatternThenPaths,
-            path_values: &["-g", "--glob"],
+            // No `-g`/`--glob` or `-t`/`--type`: they can name hidden files (`-g '*.env'`).
             ..spec(
                 &["-n", "-N", "-i", "-S", "-s", "-l", "-c", "-v", "-w", "-x", "-F", "-H", "--no-heading", "--files", "--count", "--line-number", "--fixed-strings", "--ignore-case", "--smart-case", "--files-with-matches", "--word-regexp"],
-                &["-e", "--regexp", "-g", "--glob", "-t", "--type", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count"],
+                &["-e", "--regexp", "-T", "--type-not", "-A", "-B", "-C", "-m", "--max-count"],
             )
         },
     ),
@@ -488,11 +488,6 @@ fn lead_problem(cmd: &[Word], words: &[String], root: &Path) -> Option<String> {
         {
             return Some(why);
         }
-        if matches!(name.as_str(), "-g" | "--glob")
-            && let Some(why) = value.and_then(glob_problem)
-        {
-            return Some(why);
-        }
     }
     let kind = if std::ptr::eq(last, spec) { spec.operands } else { last.operands };
     let mut operands = &parsed.operands[..];
@@ -530,16 +525,6 @@ fn lead_problem(cmd: &[Word], words: &[String], root: &Path) -> Option<String> {
     }
 }
 
-/// An `rg` glob names only plain files: `**`, or plain folder names and `*.ext`.
-fn glob_problem(glob: &str) -> Option<String> {
-    let plain = |part: &str| !part.is_empty() && !part.starts_with('.') && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    let mut parts: Vec<&str> = glob.split('/').collect();
-    let last = parts.pop().unwrap_or_default();
-    let ext = last.strip_prefix("*.").is_some_and(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()));
-    let fine = (glob == "**") || (ext && parts.iter().all(|p| plain(p)));
-    (!fine).then(|| "The glob could name hidden files.".to_owned())
-}
-
 /// Git: a real repository, no bare-looking folder, no hook for commits and switches, and
 /// every operand (also the path after `rev:`) inside the folder.
 fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Option<String> {
@@ -550,7 +535,7 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
     // Commits and switches run many hooks; every git command may refresh the index or
     // move a ref, which runs `post-index-change` and `reference-transaction`.
     let only = if matches!(sub, "commit" | "switch") { None } else { Some(repo::EVERY_COMMAND_HOOKS) };
-    if let Some(why) = repo::hooks_problem(&repo, only) {
+    if let Some(why) = repo::hooks_problem(&repo, root, only) {
         return Some(why);
     }
     if sub == "switch" && !parsed.has(&["-c", "--create"]) {

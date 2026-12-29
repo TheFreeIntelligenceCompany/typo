@@ -74,82 +74,248 @@ pub(crate) fn find(root: &Path) -> Result<Repo, String> {
     Err("The folder is not inside a git repository.".into())
 }
 
-/// Every configuration file git reads for this repository, where Typo can know it.
-fn config_files(repo: &Repo) -> Vec<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| home.as_ref().map(|h| h.join(".config")));
-    let mut files = vec![repo.common_dir.join("config"), repo.git_dir.join("config.worktree")];
-    files.extend(home.map(|h| h.join(".gitconfig")));
-    files.extend(xdg.map(|x| x.join("git/config")));
-    // A git installed under another prefix reads `<prefix>/etc/gitconfig`.
-    for dir in std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default() {
-        if dir.join("git").is_file()
-            && let Some(prefix) = dir.parent()
-        {
-            files.push(prefix.join("etc/gitconfig"));
-        }
-    }
-    for system in [
-        "/etc/gitconfig",
-        "/usr/local/etc/gitconfig",
-        "/opt/homebrew/etc/gitconfig",
-        "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig",
-        "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig",
-    ] {
-        files.push(PathBuf::from(system));
-    }
-    files
+/// One of git's settings, as `git config --list --show-origin -z` gives it.
+pub(crate) struct Setting {
+    /// Where it was read: `file:<path>` (the path as git named it), or another source.
+    pub origin: String,
+    /// The key as git prints it: section and name in lower case.
+    pub key: String,
+    pub value: Option<String>,
 }
 
-/// Why `git commit` or `git switch` could run a hook, or `None` when none can run: the
-/// hooks folder git uses holds nothing executable but `.sample` files. A folder moved by
-/// `core.hooksPath`, or a configuration that includes others, cannot be followed safely.
-/// Hooks every git command may run: refreshing the index, or moving a ref.
-pub(crate) const EVERY_COMMAND_HOOKS: &[&str] = &["post-index-change", "reference-transaction"];
+/// How long git may take to list its settings, and how much it may print.
+const SETTINGS_TIME: std::time::Duration = std::time::Duration::from_secs(2);
+const SETTINGS_BYTES: u64 = 1 << 20;
 
-/// The hooks folders `core.hooksPath` names in the repository's settings, as git resolves
-/// them (relative to the work tree).
-fn named_hooks_folders(repo: &Repo) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for file in config_files(repo) {
-        let Ok(bytes) = std::fs::read(&file) else { continue };
-        for line in String::from_utf8_lossy(&bytes).lines() {
-            let line = line.trim();
-            let Some((key, value)) = line.split_once('=') else { continue };
-            if key.trim().eq_ignore_ascii_case("hookspath") {
-                let value = value.trim().trim_matches('"');
-                found.push(repo.top.join(value));
-            }
-        }
+thread_local! {
+    /// The settings read for the question being judged, by git folder: git runs once per
+    /// question, and nothing is kept for the next one.
+    static QUESTION: std::cell::RefCell<Option<std::collections::HashMap<PathBuf, Result<std::rc::Rc<Vec<Setting>>, String>>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Run `judge` as one question: git's settings are read at most once per repository in it.
+pub(crate) fn one_question<T>(judge: impl FnOnce() -> T) -> T {
+    let started = QUESTION.with(|q| {
+        let mut q = q.borrow_mut();
+        q.is_none().then(|| *q = Some(Default::default())).is_some()
+    });
+    let result = judge();
+    if started {
+        QUESTION.with(|q| *q.borrow_mut() = None);
     }
+    result
+}
+
+/// `git`, as the agent's own command would start it. Tests use a home of their own, so
+/// the settings of the computer they run on do not count.
+pub(crate) fn git_command() -> std::process::Command {
+    #[allow(unused_mut)]
+    let mut command = std::process::Command::new("git");
+    #[cfg(test)]
+    {
+        let home = std::env::temp_dir().join(format!("typo-answer-home-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&home);
+        command.env("HOME", &home).env("XDG_CONFIG_HOME", home.join(".config")).env("GIT_CONFIG_NOSYSTEM", "1");
+    }
+    command
+}
+
+/// Git's settings for the repository, read by git itself in the agent's folder. Only
+/// called after [`find`] accepted the repository: a planted one is never asked. Listing
+/// settings runs no hook, fsmonitor or alias, and no pager when the output is not a
+/// terminal (`--no-pager` as well).
+pub(crate) fn settings(repo: &Repo, root: &Path) -> Result<std::rc::Rc<Vec<Setting>>, String> {
+    let memo = QUESTION.with(|q| q.borrow().as_ref().and_then(|m| m.get(&repo.git_dir).cloned()));
+    if let Some(found) = memo {
+        return found;
+    }
+    let found = read_settings(root).map(std::rc::Rc::new);
+    QUESTION.with(|q| {
+        if let Some(m) = q.borrow_mut().as_mut() {
+            m.insert(repo.git_dir.clone(), found.clone());
+        }
+    });
     found
 }
 
-/// Why changing `path` could plant a hook: it is inside a hooks folder git would use.
+fn read_settings(root: &Path) -> Result<Vec<Setting>, String> {
+    use std::io::Read;
+    let unreadable = || "Git's settings could not be read.".to_owned();
+    let mut command = git_command();
+    command
+        .args(["--no-pager", "config", "--list", "--show-origin", "--includes", "-z"])
+        .current_dir(root)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command.spawn().map_err(|_| "Git could not be started to read its settings.".to_owned())?;
+    let stdout = child.stdout.take().ok_or_else(unreadable)?;
+    let reader = std::thread::Builder::new()
+        .name("typo-git-settings".into())
+        .spawn(move || {
+            let mut bytes = Vec::new();
+            let read = stdout.take(SETTINGS_BYTES + 1).read_to_end(&mut bytes);
+            read.ok().filter(|_| bytes.len() as u64 <= SETTINGS_BYTES).map(|_| bytes)
+        })
+        .map_err(|_| unreadable())?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() < SETTINGS_TIME => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let bytes = reader.join().ok().flatten();
+    let Some(status) = status else { return Err("Git took too long to list its settings.".into()) };
+    // Exit 1 with no output: there are no settings at all.
+    let (true, Some(bytes)) = (status.success() || status.code() == Some(1), bytes) else { return Err(unreadable()) };
+    let text = String::from_utf8(bytes).map_err(|_| unreadable())?;
+    let mut fields: Vec<&str> = text.split('\0').collect();
+    if fields.pop() != Some("") || fields.len() % 2 != 0 {
+        return Err(unreadable());
+    }
+    Ok(fields
+        .chunks(2)
+        .map(|pair| {
+            let (key, value) = match pair[1].split_once('\n') {
+                Some((key, value)) => (key, Some(value.to_owned())),
+                None => (pair[1], None),
+            };
+            Setting { origin: pair[0].to_owned(), key: key.to_owned(), value }
+        })
+        .collect())
+}
+
+/// `path` with `.` and `..` taken away as text.
+fn lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Whether `path` (that may not exist) lies in the work tree or the agent's folder, as
+/// written or after the links of its existing part.
+fn inside(path: &Path, repo: &Repo, root: &Path) -> bool {
+    let named = lexical(path);
+    let mut existing = named.as_path();
+    let mut rest = Vec::new();
+    let real = loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            break rest.iter().rev().fold(real, |p: PathBuf, n: &&std::ffi::OsStr| p.join(n));
+        }
+        match (existing.parent(), existing.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name);
+                existing = parent;
+            }
+            _ => break named.clone(),
+        }
+    };
+    [&named, &real].iter().any(|p| p.starts_with(&repo.top) || p.starts_with(root))
+}
+
+/// A path written in a setting: `~/` is the home folder; `~user/`, `%(prefix)/` and
+/// `:(optional)` forms are not followed. Relative ones start at `base`.
+fn setting_path(value: &str, base: &Path) -> Result<PathBuf, String> {
+    let odd = || Err("A git setting names a path in a form Typo does not follow.".to_owned());
+    let path = if let Some(rest) = value.strip_prefix("~/") {
+        let Some(home) = std::env::var_os("HOME") else { return odd() };
+        PathBuf::from(home).join(rest)
+    } else if value.is_empty() || value.starts_with('~') || value.starts_with(":(") || value.contains("%(") {
+        return odd();
+    } else {
+        PathBuf::from(value)
+    };
+    Ok(base.join(path))
+}
+
+fn last<'a>(settings: &'a [Setting], key: &str) -> Option<&'a Setting> {
+    settings.iter().rev().find(|s| s.key == key)
+}
+
+/// Why git's settings make any git command unsafe here, or the hooks folder they give.
+fn hooks_dir(repo: &Repo, root: &Path, settings: &[Setting]) -> Result<PathBuf, String> {
+    if settings.iter().any(|s| s.key.starts_with("hook.")) {
+        return Err("Git's settings define hooks.".into());
+    }
+    let own = [lexical(&repo.common_dir.join("config")), lexical(&repo.git_dir.join("config.worktree"))];
+    for setting in settings {
+        // Files are named as git named them: relative ones from the work tree's top,
+        // where git moves before reading them.
+        let Some(file) = setting.origin.strip_prefix("file:") else {
+            return Err("A git setting comes from somewhere Typo does not check.".into());
+        };
+        let file = lexical(&repo.top.join(file));
+        if !own.contains(&file) && inside(&file, repo, root) {
+            return Err("Git reads settings from a file in the project.".into());
+        }
+        let include = setting.key == "include.path" || (setting.key.starts_with("includeif.") && setting.key.ends_with(".path"));
+        if include {
+            let base = file.parent().unwrap_or(root);
+            let target = setting_path(setting.value.as_deref().unwrap_or(""), base)?;
+            if inside(&target, repo, root) {
+                return Err("Git's settings include a file in the project.".into());
+            }
+        }
+    }
+    if let Some(monitor) = last(settings, "core.fsmonitor").and_then(|s| s.value.as_deref()) {
+        let boolean = matches!(monitor.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
+        if !boolean {
+            let program = setting_path(monitor, &repo.top)?;
+            if !Path::new(monitor).is_absolute() && !monitor.starts_with("~/") || inside(&program, repo, root) {
+                return Err("Git's fsmonitor setting runs a program from the project.".into());
+            }
+        }
+    }
+    match last(settings, "core.hookspath").and_then(|s| s.value.as_deref()) {
+        Some(folder) => setting_path(folder, &repo.top),
+        None => Ok(repo.common_dir.join("hooks")),
+    }
+}
+
+/// Hooks every git command may run: refreshing the index, or moving a ref.
+pub(crate) const EVERY_COMMAND_HOOKS: &[&str] = &["post-index-change", "reference-transaction"];
+
+/// Why changing `path` could plant a hook: it is inside a hooks folder git would use, or
+/// git's settings cannot tell which one that is.
 pub(crate) fn hooks_folder_problem(path: &Path) -> Option<String> {
     let start = path.ancestors().find(|p| p.is_dir())?;
     let repo = find(start).ok()?;
+    let folder = match settings(&repo, start).and_then(|s| hooks_dir(&repo, start, &s)) {
+        Ok(folder) => folder,
+        Err(why) => return Some(why),
+    };
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let target = real(start).join(path.strip_prefix(start).ok()?);
-    let inside = std::iter::once(repo.common_dir.join("hooks"))
-        .chain(named_hooks_folders(&repo))
-        .any(|folder| path.starts_with(&folder) || target.starts_with(real(&folder)));
+    let inside = [repo.common_dir.join("hooks"), folder]
+        .iter()
+        .any(|folder| path.starts_with(folder) || target.starts_with(real(folder)));
     inside.then(|| "It changes the folder git runs hooks from.".to_owned())
 }
 
-/// `only`: just these hooks matter (`None`: any hook).
-pub(crate) fn hooks_problem(repo: &Repo, only: Option<&[&str]>) -> Option<String> {
-    for file in config_files(repo) {
-        let text = match std::fs::read(&file) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).to_ascii_lowercase(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Some("Git's settings could not be read.".into()),
-        };
-        if text.contains("hookspath") || text.contains("[include") {
-            return Some("Git's hooks folder cannot be found for certain.".into());
-        }
-    }
-    let hooks = repo.common_dir.join("hooks");
+/// Why a git command could run a hook or a program from the project, after git's own
+/// settings are read. `only`: just these hooks in the hooks folder matter (`None`: any).
+pub(crate) fn hooks_problem(repo: &Repo, root: &Path, only: Option<&[&str]>) -> Option<String> {
+    let hooks = match settings(repo, root).and_then(|s| hooks_dir(repo, root, &s)) {
+        Ok(folder) => folder,
+        Err(why) => return Some(why),
+    };
     let entries = match std::fs::read_dir(&hooks) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,

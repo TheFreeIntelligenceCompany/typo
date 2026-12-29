@@ -1838,7 +1838,7 @@ impl SubagentManager {
         // True: other calls that can change files were sent with this one.
         batch_changes: bool,
         // Files this agent read or wrote earlier in the run, by resolved path.
-        known: &std::collections::HashSet<PathBuf>,
+        known: &answer::Known,
         stopped: &dyn Fn() -> bool,
         // Set only while the user is asked: time spent with the model counts toward the
         // agent's time limit, time waiting for a person does not.
@@ -1854,13 +1854,10 @@ impl SubagentManager {
         // Checked when the question arrives: while a `/plan` waits, nothing that changes
         // the project is answered by the model.
         let planning = self.parent_planning.load(Ordering::Relaxed);
-        let replaces = answer::replace_problem(tool, args, &spec.cwd, known);
-        let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only).or_else(|| replaces.clone().err()) {
+        let replaces = answer::hard_rules(tool, args, &spec.cwd, mode_only, batch_changes, known);
+        let why = match replaces.clone().err() {
             Some(why) => why,
             None if answer::blocked_by_plan(planning, tool) => "You asked for a plan first.".into(),
-            None if batch_changes && answer::moves_files(tool, args) => {
-                "Other calls that change files run together with it, all checked before any ran.".into()
-            }
             None => match &coordinator {
                 None => String::new(),
                 // Checked right before each request: the limit may have been reached since.
@@ -1900,6 +1897,15 @@ impl SubagentManager {
                         summary: answer::summary(args),
                         outcome,
                         reason: answer::short(reason, 200),
+                    };
+                    // The model may take seconds, and another agent may have changed the
+                    // folder meanwhile: the fixed rules are run again before an "allow".
+                    let verdict = match verdict {
+                        answer::Verdict::Allow(_) => match answer::hard_rules(tool, args, &spec.cwd, mode_only, batch_changes, known) {
+                            Err(why) => answer::Verdict::AskUser(why, Some("the folder changed while it decided")),
+                            Ok(_) => verdict,
+                        },
+                        other => other,
                     };
                     let choice = answer::choice(&verdict);
                     match verdict {
@@ -5005,8 +5011,8 @@ impl SubagentManager {
         let mut turn_error: Option<String> = None;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         // `read` and `write` calls by id, and the files they opened once they succeeded.
-        let mut file_starts: HashMap<String, PathBuf> = HashMap::new();
-        let mut known_files: std::collections::HashSet<PathBuf> = Default::default();
+        let mut file_starts: HashMap<String, (String, Value)> = HashMap::new();
+        let mut known_files = answer::Known::new();
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut over_limit = false;
@@ -5170,8 +5176,8 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
-                    if let Some(key) = answer::file_key(&tname, &event["args"], &spec.cwd) {
-                        file_starts.insert(call_id.clone(), key);
+                    if matches!(tname.as_str(), "read" | "write") {
+                        file_starts.insert(call_id.clone(), (tname.clone(), event["args"].clone()));
                     }
                     tool_starts.insert(call_id, Instant::now());
                     self.update_record_and_emit(
@@ -5199,10 +5205,11 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
-                    if let Some(key) = file_starts.remove(call_id)
+                    // Keyed and stamped now that the call is over.
+                    if let Some((tool, args)) = file_starts.remove(call_id)
                         && !is_err
                     {
-                        known_files.insert(key);
+                        answer::remember_file(&mut known_files, &tool, &args, &spec.cwd);
                     }
                     let dur = tool_starts
                         .remove(call_id)

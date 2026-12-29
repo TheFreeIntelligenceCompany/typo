@@ -73,6 +73,10 @@ fn edits_shape(args: &Value) -> bool {
 /// `mode_only` is the child's `modeOnly` field: true only when nothing but the permission
 /// mode asked, about Typo's own built-in tool. Missing means false.
 pub(crate) fn must_ask_user(tool: &str, args: &Value, cwd: &Path, mode_only: bool) -> Option<String> {
+    super::repo::one_question(|| judge(tool, args, cwd, mode_only))
+}
+
+fn judge(tool: &str, args: &Value, cwd: &Path, mode_only: bool) -> Option<String> {
     if !mode_only {
         return Some("A permission rule, a hook or a tool Typo does not provide asks for this.".into());
     }
@@ -158,8 +162,29 @@ fn file_problem(raw: &str, cwd: &Path, root: &Path, tool: &str) -> Option<String
             return None;
         }
         // A link is judged by the file it opens as well as by its own name.
-        written_name_problem(&opened).or_else(|| std::fs::canonicalize(&opened).ok().and_then(|real| written_name_problem(&real)))
+        written_name_problem(&opened)
+            .or_else(|| std::fs::canonicalize(&opened).ok().and_then(|real| written_name_problem(&real)))
+            .or_else(|| linked_protected(&opened, root))
     })
+}
+
+/// A protected name in the agent's folder or the project's top folder that is a link to
+/// `opened`: writing the target changes the protected file.
+fn linked_protected(opened: &Path, root: &Path) -> Option<String> {
+    let target = std::fs::canonicalize(opened).ok()?;
+    let top = root.ancestors().find(|d| std::fs::symlink_metadata(d.join(".git")).is_ok());
+    for dir in std::iter::once(root).chain(top) {
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let link = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_symlink())
+                && std::fs::canonicalize(&link).is_ok_and(|real| real == target)
+                && let Some(why) = protected_name(&link)
+            {
+                return Some(why);
+            }
+        }
+    }
+    None
 }
 
 /// A path as a shell command sees it: the text joined to the agent's folder.
@@ -232,6 +257,11 @@ const BARE_PARTS: [&str; 4] = ["HEAD", "config", "objects", "refs"];
 /// files, cargo's build script, toolchain, manifest and lock file, and the parts of a
 /// repository beside the others. `path` is where it would be created or changed.
 pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
+    protected_name(path).or_else(|| super::repo::hooks_folder_problem(path))
+}
+
+/// The name part of [`written_name_problem`]: no git or settings are read.
+fn protected_name(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().into_owned();
     // A file system may fold case or normalise (`AGENTſ.md` opens `AGENTS.md` on macOS):
     // a name that is not ASCII is judged in every form it could take.
@@ -242,15 +272,12 @@ pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
             let ascii: String = form.chars().filter(char::is_ascii).collect();
             for candidate in [form.as_str(), ascii.as_str()] {
                 if candidate != name && candidate.is_ascii() && !candidate.is_empty()
-                    && let Some(why) = written_name_problem(&path.with_file_name(candidate))
+                    && let Some(why) = protected_name(&path.with_file_name(candidate))
                 {
                     return Some(why);
                 }
             }
         }
-    }
-    if let Some(why) = super::repo::hooks_folder_problem(path) {
-        return Some(why);
     }
     if instruction_file(&name) {
         return Some("It changes instructions that Typo or other agents load.".into());

@@ -1835,6 +1835,8 @@ impl SubagentManager {
         args: &Value,
         reason: &str,
         mode_only: bool,
+        // True: other calls that can change files were sent with this one.
+        batch_changes: bool,
         stopped: &dyn Fn() -> bool,
         // Set only while the user is asked: time spent with the model counts toward the
         // agent's time limit, time waiting for a person does not.
@@ -1853,6 +1855,9 @@ impl SubagentManager {
         let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only) {
             Some(why) => why,
             None if answer::blocked_by_plan(planning, tool) => "You asked for a plan first.".into(),
+            None if batch_changes && answer::moves_files(tool, args) => {
+                "Other calls that change files run together with it, all checked before any ran.".into()
+            }
             None => match &coordinator {
                 None => String::new(),
                 // Checked right before each request: the limit may have been reached since.
@@ -4548,7 +4553,7 @@ impl SubagentManager {
             }
             // An outside harness says only that it wants approval, not why: never a
             // routine mode question, so the hard rules send it to the user.
-            let (choice, _) = self.answer_child(spec, tool, args, "", false, &|| cancel.aborted(), &asking, on_update);
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, &|| cancel.aborted(), &asking, on_update);
             if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
@@ -5049,6 +5054,7 @@ impl SubagentManager {
                         &event["args"],
                         event["reason"].as_str().unwrap_or(""),
                         event["modeOnly"] == true,
+                        event["batchChanges"] == true,
                         &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
                         &asking,
                         on_update,

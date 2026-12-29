@@ -35,12 +35,20 @@ thread_local! {
     /// permission mode asked (no ask rule, hook, room or plan step).
     static MODE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Why the parent's coordinator refused the last call, for the agent to read.
+    /// Set by the agent while it checks a batch of calls that run together, when more
+    /// than one of them can change files: each was judged before any of them ran.
+    static BATCH_CHANGES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static REFUSAL: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Mark the next question as asked only because of the permission mode.
 pub(crate) fn set_mode_only(mode_only: bool) {
     MODE_ONLY.with(|m| m.set(mode_only));
+}
+
+/// Mark the questions asked while checking a batch with more than one changing call.
+pub(crate) fn set_batch_changes(batch: bool) {
+    BATCH_CHANGES.with(|m| m.set(batch));
 }
 
 /// The coordinator's reason for the last refusal on this thread, once.
@@ -103,6 +111,8 @@ pub(crate) fn child_prompter() -> PermissionPrompter {
             reason: reason,
             // Missing or false: the parent asks its user, never its own model.
             modeOnly: MODE_ONLY.with(|m| m.replace(false)),
+            // True: other calls that can change files were sent with this one.
+            batchChanges: BATCH_CHANGES.with(|m| m.get()),
         };
         if crate::rpc::write(request).is_err() {
             return Ok(PromptChoice::Deny);

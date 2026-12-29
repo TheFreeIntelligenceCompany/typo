@@ -4869,6 +4869,13 @@ impl Agent {
             if !already_started {
                 self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
             }
+            // Every call in a batch is checked before any runs: tell the parent when more
+            // than one of them can change files, so moves and copies go to the user.
+            let changing = calls
+                .members()
+                .filter(|c| matches!(c["function"]["name"].as_str(), Some("edit" | "write" | "bash")))
+                .count();
+            crate::subagent::ask::set_batch_changes(changing > 1);
             let validation = if already_started {
                 Ok(PreparedToolCall::Ready {
                     input: args.clone(),
@@ -4943,6 +4950,7 @@ impl Agent {
                     result_event: None,
                 })
             };
+            crate::subagent::ask::set_batch_changes(false);
             match validation {
                 Ok(PreparedToolCall::Ready {
                     input,

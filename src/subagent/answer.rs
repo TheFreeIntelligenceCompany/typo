@@ -153,6 +153,18 @@ pub(crate) fn may_coordinate(mode: crate::permissions::PermissionMode, interacti
     matches!(mode, PermissionMode::Ask | PermissionMode::Auto) && interactive && !is_child && descriptor["api"] != "pi-virtual"
 }
 
+/// A copy, move, new folder, touched file or branch switch: steps whose effect depends on
+/// what other calls in the same batch did first.
+pub(crate) fn moves_files(tool: &str, args: &Value) -> bool {
+    tool == "bash"
+        && args["command"].as_str().is_some_and(|command| {
+            command.split("&&").any(|step| {
+                let words: Vec<&str> = step.split_whitespace().collect();
+                matches!(words.first(), Some(&("cp" | "mv" | "mkdir" | "touch"))) || words.starts_with(&["git", "switch"])
+            })
+        })
+}
+
 /// While a `/plan` waits for a go-ahead, nothing that changes the project is answered by
 /// the model: the user is asked, as for the session's own calls.
 pub(crate) fn blocked_by_plan(planning: bool, tool: &str) -> bool {
@@ -742,6 +754,16 @@ mod tests {
             assert!(ask("notes.md").is_some(), "a link to an instruction file");
             assert!(must_ask_user("edit", &object! { path: "notes.md", edits: [object! { oldText: "x", newText: "y" }] }, &cwd, true).is_some());
         }
+    }
+
+    /// Round 4, point 3: calls sent together are all checked before any runs.
+    #[test]
+    fn moves_in_a_batch_with_other_changes_go_to_the_user() {
+        for command in ["mv a b", "cp c b", "mkdir -p x", "touch y", "git switch -c t", "cd . && mv a b"] {
+            assert!(moves_files("bash", &object! { command: command }), "{command}");
+        }
+        assert!(!moves_files("bash", &object! { command: "git status" }));
+        assert!(!moves_files("write", &object! { path: "a", content: "x" }));
     }
 
     /// Round 4, point 9: a word that starts with `=` expands in zsh.

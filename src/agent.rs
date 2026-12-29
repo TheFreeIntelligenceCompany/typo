@@ -11829,10 +11829,11 @@ impl Agent {
                     self.end_agent_run(new_messages, false, sink)?;
                     return Err(AssistantFailure(shown).into());
                 }
+                let claude = conn.provider == crate::claude_code::PROVIDER;
+                let codex = conn.provider == crate::plan_usage::CODEX;
                 if !offered_account && !sink.cancel.aborted()
-                    && conn.provider == crate::claude_code::PROVIDER
-                    && crate::claude_code::is_limit(&shown)
-                    && let Some((words, other)) = crate::claude_code::other_account_at_limit()
+                    && (claude && crate::claude_code::is_limit(&shown) || codex && crate::account_records::codex_limit(&shown))
+                    && let Some((words, other)) = if claude { crate::claude_code::other_account_at_limit() } else { crate::account_records::codex_at_limit() }
                 {
                     offered_account = true;
                     let interactive = sink.mode() == "tui" && self.interactive_prompt_available;
@@ -11843,7 +11844,11 @@ impl Agent {
                             &format!("{words} Switch to it and send your message again?"),
                             &["Stay on this account", "Switch and resend"],
                         )?.as_deref() == Some("Switch and resend") => {
-                            crate::claude_code::use_account(&id)?;
+                            if claude {
+                                crate::claude_code::use_account(&id)?;
+                            } else {
+                                crate::account_records::use_account(&crate::resources::agent_dir()?, &conn.provider, &id)?;
+                            }
                             self.omit_last_attempt(sink)?;
                             self.start_turn(&mut turn_index, sink)?;
                             continue;

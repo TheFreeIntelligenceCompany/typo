@@ -49,11 +49,26 @@ fn account_of(id: &str) -> Option<&str> {
 
 /// The accounts of a provider that has two or more, else none: one account keeps one row.
 fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
-    if p.id != crate::claude_code::PROVIDER {
+    if !crate::accounts::several(&p.id) {
         return None;
     }
     let dir = crate::resources::agent_dir().ok()?;
-    Some(crate::accounts::claude(&dir)).filter(|accounts| accounts.list.len() > 1)
+    Some(crate::accounts::load(&dir, &p.id, crate::accounts::FIRST_NAME)).filter(|accounts| accounts.list.len() > 1)
+}
+
+/// What is known of an account's sign-in: Claude Code's answer, or what a Codex sign-in's token
+/// names. Codex needs no program: a record without a token is not signed in.
+pub(super) fn sign_in_of(provider: &str, id: &str) -> Option<crate::accounts::Status> {
+    if provider == crate::claude_code::PROVIDER {
+        return crate::claude_code::status_of(id);
+    }
+    let dir = crate::resources::agent_dir().ok()?;
+    let auth = crate::resources::usable_auth_config(&dir).ok()?;
+    let active = crate::accounts::in_use_id(&dir, provider);
+    match crate::account_records::record(&auth, provider, id, &active)["access"].as_str() {
+        Some(token) => Some(crate::codex_responses::who(token)),
+        None => Some(crate::accounts::Status::default()),
+    }
 }
 
 fn short_name(p: &SavedProvider) -> String {
@@ -190,7 +205,7 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                     let key = crate::plan_usage::key(&p.id, &each.id);
                     let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
-                        None if crate::claude_code::status_of(&each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
+                        None if sign_in_of(&p.id, &each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
                         None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
                         None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
                     };
@@ -325,13 +340,13 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
     let width = width.min(46);
     let mut lines = Vec::new();
     let in_use = account.id == accounts.active;
-    let status = crate::claude_code::status_of(id);
+    let status = sign_in_of(&p.id, id);
     let signed_out = status.as_ref().is_some_and(|status| !status.signed_in);
     match plan(&crate::plan_usage::key(&p.id, id)) {
         Some(plan) => lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow)),
         None if signed_out => {}
         None if in_use && claude.is_some_and(|c| c.reading) => lines.extend([dim("Reading its limits…"), plain("")]),
-        None => lines.extend([dim("Its limits show here once Claude Code gives them."), plain("")]),
+        None => lines.extend([dim(if p.id == crate::claude_code::PROVIDER { "Its limits show here once Claude Code gives them." } else { "Its limits show here once Codex gives them." }), plain("")]),
     }
     // The title names the account: here only what Claude Code says of it.
     match status {

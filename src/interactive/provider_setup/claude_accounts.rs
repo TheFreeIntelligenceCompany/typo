@@ -69,7 +69,7 @@ fn capitalised(text: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-fn ask_name(title: &str, prefill: &str) -> Result<Option<String>, Error> {
+pub(super) fn ask_name(title: &str, prefill: &str) -> Result<Option<String>, Error> {
     // A text field: Ctrl+U, Ctrl+A and the other editing keys work as in Typo's other fields
     // (in the tree's mode they would filter the tree).
     let mut term = Terminal::open(Mode::DialogInput)?;

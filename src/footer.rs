@@ -653,8 +653,8 @@ impl Footer {
     /// How much of the subscription in use is used up.
     fn plan(&self, resets: bool) -> Option<String> {
         let model = self.model.as_ref().filter(|_| self.subscription)?;
-        if model.provider == crate::claude_code::PROVIDER {
-            let (id, name) = crate::accounts::claude_footer();
+        if crate::accounts::several(&model.provider) {
+            let (id, name) = crate::accounts::footer_account(&model.provider);
             let limits = crate::plan_usage::footer(&crate::plan_usage::key(&model.provider, &id), resets);
             return crate::accounts::footer_words(name.as_deref(), limits);
         }

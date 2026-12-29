@@ -406,7 +406,7 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
     content
 }
 
-fn about(seconds: u64) -> String {
+pub(crate) fn about(seconds: u64) -> String {
     let (count, unit) = match seconds.div_ceil(60) {
         minutes @ ..=90 => (minutes, "minute"),
         minutes @ ..=2880 => (minutes.div_ceil(60), "hour"),
@@ -423,33 +423,10 @@ pub(crate) fn is_limit(message: &str) -> bool {
     message.contains(LIMIT_REACHED)
 }
 
-/// Another Claude account to offer when the one in use is at its limit: words naming it, and its
-/// id when there is one to switch to. Nothing is switched here.
+/// Another Claude account to offer when the one in use is at its limit; see
+/// [`crate::accounts::other_account_at_limit`].
 pub(crate) fn other_account_at_limit() -> Option<(String, Option<String>)> {
-    let dir = crate::resources::agent_dir().ok()?;
-    let accounts = crate::accounts::claude(&dir);
-    let plans = crate::plan_usage::all();
-    let left = |id: &str| {
-        let key = crate::plan_usage::key(PROVIDER, id);
-        let (_, plan) = plans.iter().find(|(k, _)| *k == key)?;
-        let used = plan.windows.iter().map(|w| w.used).reduce(f64::max)?;
-        let back = plan.windows.iter().filter(|w| w.used >= 100.0).map(|w| w.resets).max().unwrap_or(0);
-        Some(crate::accounts::Left { used, back })
-    };
-    let signed_out = |id: &str| status_of(id).is_some_and(|status| !status.signed_in);
-    let name = |id: &str| crate::accounts::label("Claude", &accounts, id);
-    match crate::accounts::at_limit(&accounts, left, signed_out) {
-        crate::accounts::AtLimit::Switch(id, Some(left)) => Some((format!("{} has {left}% left.", name(&id)), Some(id))),
-        crate::accounts::AtLimit::Switch(id, None) => Some((format!("You also have {}.", name(&id)), Some(id))),
-        crate::accounts::AtLimit::AllUsed(back) => {
-            let now = crate::session::millis() / 1000;
-            Some((match back.filter(|at| *at > now) {
-                Some(at) => format!("Your other Claude accounts are used up too; the first is back in {}.", about(at - now)),
-                None => "Your other Claude accounts are used up too.".to_owned(),
-            }, None))
-        }
-        crate::accounts::AtLimit::Nothing => None,
-    }
+    crate::accounts::other_account_at_limit(PROVIDER, "Claude", |id| status_of(id).is_some_and(|status| !status.signed_in))
 }
 
 /// The user chose another Claude account: it is used from the next message.

@@ -31,7 +31,8 @@ static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mut
 /// When a provider's figures last came in.
 static UPDATED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 /// When Codex was asked, and for which account.
-static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
+/// By figures key (`key(CODEX, id)`): when it was asked, and for which ChatGPT account.
+static ASKED: Mutex<BTreeMap<String, (Instant, String)>> = Mutex::new(BTreeMap::new());
 
 /// Figures are kept by account: the provider's id for its first account, `provider#id` for
 /// another, so that one account's answer never shows on another.
@@ -110,7 +111,7 @@ fn codex_plan(body: &Value) -> Plan {
     Plan { windows, reset_credits: body["rate_limit_reset_credits"]["available_count"].as_u64().unwrap_or(0) }
 }
 
-fn read_codex(token: &str, account: &str, cancel: &Cancellation) -> Result<(), Error> {
+fn read_codex(key: &str, token: &str, account: &str, cancel: &Cancellation) -> Result<(), Error> {
     let headers = [
         format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {account}"), "originator: pi".to_owned(),
         format!("User-Agent: {}", crate::connection::user_agent()), "Accept: application/json".to_owned(),
@@ -121,8 +122,10 @@ fn read_codex(token: &str, account: &str, cancel: &Cancellation) -> Result<(), E
     }
     let plan = codex_plan(&json::parse(&body)?);
     let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.as_ref().is_some_and(|(_, now)| now == account) {
-        plans().insert(CODEX.to_owned(), plan);
+    // Only while that record still holds this ChatGPT account: never on another.
+    if asked.get(key).is_some_and(|(_, now)| now == account) {
+        plans().insert(key.to_owned(), plan);
+        updated_now(key);
     }
     Ok(())
 }
@@ -130,32 +133,51 @@ fn read_codex(token: &str, account: &str, cancel: &Cancellation) -> Result<(), E
 /// Ask Codex in the background, when its subscription is signed in. What was known stays when it fails.
 /// The sign-in is used as it is: renewing it here could be cut off by the end of Typo and lose it.
 pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, offline: bool) {
+    let Ok(dir) = crate::resources::agent_dir() else { return };
     // An extension's own Codex sign-in is not for ChatGPT's address.
-    let signed_in = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
-        .then(|| crate::resources::usable_auth_config(&crate::resources::agent_dir().ok()?).ok())
-        .flatten()
-        .and_then(|auth| {
-            let token = auth[CODEX]["access"].as_str()?.to_owned();
-            Some((crate::codex_responses::account_id(&token)?, token, auth[CODEX]["expires"].as_u64().unwrap_or(0)))
-        });
+    let auth = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
+        .then(|| crate::resources::usable_auth_config(&dir).ok())
+        .flatten();
+    let accounts = crate::accounts::load(&dir, CODEX, crate::accounts::FIRST_NAME);
+    // Every saved sign-in, the one in use and those parked beside it, by its figures key.
+    let active = accounts.active.as_str();
+    let signed_in: Vec<(String, String, String, u64)> = auth.iter().flat_map(|auth| accounts.list.iter().filter_map(move |account| {
+        let record = crate::account_records::record(auth, CODEX, &account.id, active);
+        let token = record["access"].as_str()?.to_owned();
+        Some((key(CODEX, &account.id), crate::codex_responses::account_id(&token)?, token, record["expires"].as_u64().unwrap_or(0)))
+    })).collect();
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if asked.as_ref().map(|(_, account)| account) != signed_in.as_ref().map(|(account, ..)| account) {
-        // Signed out, or another account.
-        *asked = None;
-        forget(CODEX);
+    // Signed out, or another ChatGPT account in that place: what was known is forgotten.
+    let stale: Vec<String> = asked.iter().filter(|(k, (_, account))| !signed_in.iter().any(|(key, now, ..)| key == *k && now == account))
+        .map(|(k, _)| k.clone()).collect();
+    for k in stale {
+        asked.remove(&k);
+        forget(&k);
     }
-    let Some((account, token, expires)) = signed_in else { return };
-    if crate::resources::offline(offline) || expires <= crate::session::millis()
-        || asked.as_ref().is_some_and(|(at, _)| at.elapsed() < EVERY)
-    {
+    if crate::resources::offline(offline) || reading_codex() {
         return;
     }
-    *asked = Some((Instant::now(), account.clone()));
+    // A sign-in is used as it is: renewing a parked one here could be cut off by the end of Typo.
+    let due: Vec<(String, String, String)> = signed_in.into_iter()
+        .filter(|(key, _, _, expires)| *expires > crate::session::millis() && asked.get(key).is_none_or(|(at, _)| at.elapsed() >= EVERY))
+        .map(|(key, account, token, _)| (key, account, token)).collect();
+    if due.is_empty() {
+        return;
+    }
+    for (key, account, _) in &due {
+        asked.insert(key.clone(), (Instant::now(), account.clone()));
+    }
     drop(asked);
     let cancel = Cancellation::default();
     let stop = cancel.clone();
+    // One after another: one request at a time.
     let thread = std::thread::spawn(move || {
-        let _ = read_codex(&token, &account, &cancel);
+        for (key, account, token) in due {
+            if cancel.aborted() {
+                break;
+            }
+            let _ = read_codex(&key, &token, &account, &cancel);
+        }
     });
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some((stop, thread));
 }

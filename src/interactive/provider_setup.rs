@@ -1,5 +1,6 @@
 //! Guided interactive setup for adding providers, API keys, and custom models.
 mod claude_accounts;
+mod codex_accounts;
 mod endpoint;
 pub(crate) use endpoint::{crosses_internet_in_clear, is_local_host};
 mod keys;
@@ -1389,6 +1390,19 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let done = match picked {
             None => return Ok(false),
             Some(index) if saved.get(index).is_some_and(|p| p.id == crate::claude_code::PROVIDER) => claude_menu(agent, args, sink)?,
+            // A row of one of several Codex accounts: that account's menu.
+            Some(index) if saved.get(index).is_some_and(|p| p.id == crate::plan_usage::CODEX) && overview::opened_account().is_some() => {
+                let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == crate::plan_usage::CODEX);
+                match codex_accounts::menu(agent.settings.fullscreen, overview::opened_account().as_deref(), has_models)? {
+                    codex_accounts::Then::Model => {
+                        let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+                        let before = model(agent);
+                        super::select_model(agent, args, agent.settings.fullscreen, &format!("{}/", crate::plan_usage::CODEX), sink)?;
+                        before != model(agent)
+                    }
+                    _ => false,
+                }
+            }
             Some(index) if index < saved.len() => {
                 let provider = &saved[index];
                 // It may be renamed in there before it is removed.
@@ -1626,6 +1640,7 @@ fn provider_menu(
         RemoveKey,
         Edit,
         Account,
+        AddAccount,
         Remove,
     }
     let id = provider.id.as_str();
@@ -1638,6 +1653,9 @@ fn provider_menu(
     }
     if provider.account {
         choices.push(("Sign in again", Do::Account));
+        if id == crate::plan_usage::CODEX {
+            choices.push(("Add another account", Do::AddAccount));
+        }
     } else {
         if setup::can_list(id)? {
             choices.push(("Load its models", Do::Reload));
@@ -1720,6 +1738,10 @@ fn provider_menu(
         }
         Do::Account => {
             super::auth::login_account(agent, args, id, sink)
+        }
+        Do::AddAccount => {
+            note = codex_accounts::add(&resources::agent_dir()?)?.unwrap_or_default();
+            Ok(false)
         }
         // Once removed, the check below goes back to the list. Esc on the question stays here.
         Do::Remove => remove_provider(agent, provider).map(|_| false),

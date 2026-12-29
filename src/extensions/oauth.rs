@@ -297,10 +297,11 @@ pub(crate) fn credential_with_validity(
     // provider request and the write, so both implementations share one
     // rotation and a concurrent in-place Pi write cannot be read halfway.
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
-    let mut credential = resources::auth_config(dir)?.remove(provider);
-    // The account the record in use belongs to now: a switch while the refresh runs moves the
-    // record, and the refreshed sign-in goes back to it wherever it is.
-    let account = crate::accounts::in_use_id(dir, provider);
+    let doc = resources::auth_config(dir)?;
+    // The account whose sign-in this is: the one in use, or a subagent's own. A switch while the
+    // refresh runs moves the record, and the refreshed sign-in goes back to it wherever it is.
+    let account = crate::account_records::account_for_request(dir, provider);
+    let mut credential = crate::account_records::record(&doc, provider, &account, &crate::accounts::in_use_id(dir, provider)).clone();
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials

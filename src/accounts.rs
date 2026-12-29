@@ -213,12 +213,6 @@ pub(crate) fn name_of_folder(dir: &Path) -> String {
     clean_name(dir.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix(".claude-")).unwrap_or(""))
 }
 
-/// The `CLAUDE_CONFIG_DIR` Typo gives `claude` for the account in use: `None` keeps whatever the
-/// environment says, as Typo always did.
-pub(crate) fn claude_config_dir(agent_dir: &Path) -> Option<PathBuf> {
-    claude_in_use(agent_dir).dir
-}
-
 /// The Claude account in use now.
 pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
     claude(agent_dir).in_use().clone()
@@ -237,21 +231,27 @@ pub(crate) fn claude(agent_dir: &Path) -> Accounts {
     load(agent_dir, crate::claude_code::PROVIDER, FIRST_NAME)
 }
 
-/// For the footer, looked at once a second at most: the id of the Claude account in use, and
+/// For the footer, looked at once a second at most: the id of `provider`'s account in use, and
 /// its name when there are several.
-pub(crate) fn claude_footer() -> (String, Option<String>) {
+pub(crate) fn footer_account(provider: &str) -> (String, Option<String>) {
+    use std::collections::BTreeMap;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    static NOW: Mutex<Option<(Instant, String, Option<String>)>> = Mutex::new(None);
+    static NOW: Mutex<BTreeMap<String, (Instant, String, Option<String>)>> = Mutex::new(BTreeMap::new());
     let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, id, name)) = now.as_ref().filter(|(at, ..)| at.elapsed() < Duration::from_secs(1)) {
+    if let Some((_, id, name)) = now.get(provider).filter(|(at, ..)| at.elapsed() < Duration::from_secs(1)) {
         return (id.clone(), name.clone());
     }
-    let accounts = crate::resources::agent_dir().map(|dir| claude(&dir)).unwrap_or_else(|_| Accounts::first(FIRST_NAME));
+    let accounts = crate::resources::agent_dir().map(|dir| load(&dir, provider, FIRST_NAME)).unwrap_or_else(|_| Accounts::first(FIRST_NAME));
     let id = accounts.active.clone();
     let name = (accounts.list.len() > 1).then(|| accounts.in_use().name.clone());
-    *now = Some((Instant::now(), id.clone(), name.clone()));
+    now.insert(provider.to_owned(), (Instant::now(), id.clone(), name.clone()));
     (id, name)
+}
+
+/// The providers whose subscription can hold several accounts.
+pub(crate) fn several(provider: &str) -> bool {
+    provider == crate::claude_code::PROVIDER || provider == crate::plan_usage::CODEX
 }
 
 /// The footer's words: the account's name, only with several, before its limits.
@@ -302,6 +302,34 @@ pub(crate) fn at_limit(accounts: &Accounts, left: impl Fn(&str) -> Option<Left>,
     match best {
         Some((account, left)) => AtLimit::Switch(account.id.clone(), left.map(|left| (100.0 - left.used).max(0.0).round())),
         None => AtLimit::AllUsed(others.iter().filter_map(|(_, left)| left.map(|left| left.back)).filter(|back| *back > 0).min()),
+    }
+}
+
+/// Another account of `provider` to offer when the one in use is at its limit: words naming it,
+/// and its id when there is one to switch to. Nothing is switched here.
+pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, signed_out: impl Fn(&str) -> bool) -> Option<(String, Option<String>)> {
+    let dir = crate::resources::agent_dir().ok()?;
+    let accounts = load(&dir, provider, FIRST_NAME);
+    let plans = crate::plan_usage::all();
+    let left = |id: &str| {
+        let key = crate::plan_usage::key(provider, id);
+        let (_, plan) = plans.iter().find(|(k, _)| *k == key)?;
+        let used = plan.windows.iter().map(|w| w.used).reduce(f64::max)?;
+        let back = plan.windows.iter().filter(|w| w.used >= 100.0).map(|w| w.resets).max().unwrap_or(0);
+        Some(Left { used, back })
+    };
+    let name = |id: &str| label(provider_label, &accounts, id);
+    match at_limit(&accounts, left, signed_out) {
+        AtLimit::Switch(id, Some(left)) => Some((format!("{} has {left}% left.", name(&id)), Some(id))),
+        AtLimit::Switch(id, None) => Some((format!("You also have {}.", name(&id)), Some(id))),
+        AtLimit::AllUsed(back) => {
+            let now = crate::session::millis() / 1000;
+            Some((match back.filter(|at| *at > now) {
+                Some(at) => format!("Your other {provider_label} accounts are used up too; the first is back in {}.", crate::claude_code::about(at - now)),
+                None => format!("Your other {provider_label} accounts are used up too."),
+            }, None))
+        }
+        AtLimit::Nothing => None,
     }
 }
 

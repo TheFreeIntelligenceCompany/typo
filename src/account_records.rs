@@ -117,6 +117,37 @@ pub(crate) fn remove(doc: &mut Value, provider: &str, id: &str, active: &str) ->
     Some(next)
 }
 
+/// The account a request of this process uses: the one in use, except that a subagent keeps
+/// the account that was in use at its first request for as long as it runs.
+pub(crate) fn account_for_request(dir: &std::path::Path, provider: &str) -> String {
+    use std::{collections::BTreeMap, sync::Mutex};
+    static PINNED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    let in_use = crate::accounts::in_use_id(dir, provider);
+    let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
+    if !subagent || !crate::accounts::several(provider) {
+        return in_use;
+    }
+    let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
+    pinned.entry(provider.to_owned()).or_insert(in_use).clone()
+}
+
+/// Whether account `id` of `provider` has a sign-in saved.
+pub(crate) fn signed_in(dir: &std::path::Path, provider: &str, id: &str) -> bool {
+    let active = crate::accounts::in_use_id(dir, provider);
+    crate::resources::usable_auth_config(dir).is_ok_and(|auth| record(&auth, provider, id, &active)["access"].is_string())
+}
+
+/// The Codex account to offer when the one in use is at its limit.
+pub(crate) fn codex_at_limit() -> Option<(String, Option<String>)> {
+    let dir = crate::resources::agent_dir().ok()?;
+    crate::accounts::other_account_at_limit(crate::plan_usage::CODEX, "Codex", |id| !signed_in(&dir, crate::plan_usage::CODEX, id))
+}
+
+/// Whether a failed Codex reply says the account in use reached its limit.
+pub(crate) fn codex_limit(message: &str) -> bool {
+    message.contains("You have hit your ChatGPT usage limit")
+}
+
 /// Makes account `to` of `provider` the one in use: its sign-in takes the place older versions
 /// read, and accounts.json says so, both under the auth lock.
 pub(crate) fn use_account(dir: &std::path::Path, provider: &str, to: &str) -> Result<(), Error> {

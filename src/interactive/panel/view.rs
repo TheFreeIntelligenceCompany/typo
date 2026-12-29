@@ -202,6 +202,24 @@ mod meter_tests {
     }
 
     #[test]
+    fn a_sentence_too_long_for_the_title_row_wraps_below_it() {
+        let items = items();
+        let search = Search { text: "", typing: false, found: 2 };
+        let said = "Codex is nearly used up. It lasts until about 14:38 tomorrow.";
+        let list = List { items: &items, selected: 0, detail: &[], full: false, scroll: 0, empty: &[] };
+        let (rows, _) = titled("Providers", Some(said), body(&list, 60, 14), None, &search, 60, 20);
+        let text: Vec<String> = rows.iter().map(|r| crate::interactive::strip_ansi_and_controls(r, false)).collect();
+        let all = text.join(" ");
+        assert!(!all.contains('…'), "{text:#?}");
+        assert!(all.split_whitespace().collect::<Vec<_>>().join(" ").contains(said), "{text:#?}");
+        assert_eq!(text[0].trim(), "Providers");
+        assert_eq!(text.len(), 20);
+        // A short one stays beside the title.
+        let (rows, _) = titled("Providers", Some("Plenty left."), body(&list, 60, 14), None, &search, 60, 20);
+        assert!(crate::interactive::strip_ansi_and_controls(&rows[0], false).contains("Providers   Plenty left."));
+    }
+
+    #[test]
     fn nothing_breaks_at_one_or_two_columns() {
         let items = items();
         let detail = [plain("Balance"), plain("━━━━")];
@@ -471,7 +489,7 @@ pub(crate) fn screen(
         return small(width, height);
     }
     let (tabs, hits) = header(open, waiting, width - 2);
-    chrome(tabs, hits, body, notice, search, width, height)
+    chrome(vec![tabs], hits, body, notice, search, width, height)
 }
 
 /// A screen with a title instead of the tabs, such as `/provider`: the title, then a
@@ -480,11 +498,23 @@ pub(crate) fn titled(title: &str, said: Option<&str>, body: Body, notice: Option
     if width < MIN.0 || height < MIN.1 {
         return small(width, height);
     }
-    let inner = width - 2;
+    chrome(heading(title, said, width - 2), Vec::new(), body, notice, search, width, height)
+}
+
+/// The title, and the sentence beside it when it fits. A sentence that does not fit is read
+/// to decide, so it is never cut: it wraps on rows of its own under the title.
+pub(crate) fn heading(title: &str, said: Option<&str>, inner: usize) -> Vec<String> {
     let title = clean(title);
-    let said = said.map(clean).map(|s| crate::session_picker::clipped_ellipsis(&s, inner.saturating_sub(visible_width(&title) + 3))).unwrap_or_default();
-    let top = if said.is_empty() { Tone::Head.paint(&title) } else { format!("{}   {}", Tone::Head.paint(&title), Tone::Dim.paint(&said)) };
-    chrome(top, Vec::new(), body, notice, search, width, height)
+    let said = said.map(clean).unwrap_or_default();
+    if said.is_empty() {
+        return vec![Tone::Head.paint(&title)];
+    }
+    if visible_width(&title) + 3 + visible_width(&said) <= inner {
+        return vec![format!("{}   {}", Tone::Head.paint(&title), Tone::Dim.paint(&said))];
+    }
+    let mut rows = vec![Tone::Head.paint(&title)];
+    rows.extend(wrap(&[dim(said)], inner));
+    rows
 }
 
 fn small(width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
@@ -494,15 +524,19 @@ fn small(width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
     (rows, Vec::new())
 }
 
-fn chrome(top: String, mut hits: Vec<Hit>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+/// `top` is one row in the panel; the overview's sentence may add rows under its title.
+fn chrome(top: Vec<String>, mut hits: Vec<Hit>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
     let inner = width - 2;
-    let mut rows = vec![top, Tone::Dim.paint(&"─".repeat(inner))];
+    let above = top.len().saturating_sub(1);
+    let mut rows = top;
+    rows.push(Tone::Dim.paint(&"─".repeat(inner)));
     rows.extend([search.row(inner), String::new()]);
     if !search.typing {
-        hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });
+        hits.push(Hit { y: 2 + above, x: 0..inner, target: Target::Key(Key::Text('/')) });
     }
-    hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 4, ..h }));
+    hits.extend(body.hits.into_iter().map(|h| Hit { y: h.y + 4 + above, ..h }));
     rows.extend(body.rows);
+    // The body was given the room that is left; rows beyond it never push the keys away.
     rows.resize(height - 2, String::new());
     rows.push(notice.map(|(tone, text)| tone.paint(&crate::session_picker::clipped_ellipsis(&clean(text), inner))).unwrap_or_default());
     let keys: Vec<(&str, u8)> = body.keys.iter().map(|(k, rank)| (k.as_str(), *rank)).collect();

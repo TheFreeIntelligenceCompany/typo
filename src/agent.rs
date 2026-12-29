@@ -310,6 +310,10 @@ pub struct Agent {
     claude: Option<crate::claude_code::Shared>,
     /// What Ctrl+C in an approval stops: the whole reply, not only the call or script that asks.
     reply_cancel: provider::Cancellation,
+    /// Consecutive replies whose tool calls were cut off, counted across the automatic
+    /// continuations of one prompt rather than per `run_turns` call. An extension that
+    /// continues on failure would otherwise restart the bound with a fresh count (#126).
+    truncated_calls_in_a_row: u32,
     /// See [`Agent::tell_unasked`].
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
@@ -1643,6 +1647,7 @@ impl Agent {
             permission_call_id: Value::Null,
             claude: None,
             reply_cancel: Default::default(),
+            truncated_calls_in_a_row: 0,
             unasked_notice: Vec::new(),
             freehand,
         };
@@ -10992,6 +10997,9 @@ impl Agent {
                 self.rebuild_session_history()?;
             }
         }
+        // A new prompt starts the truncated-call bound over. Its continuations below do not:
+        // that is the whole point of the field (#126).
+        self.truncated_calls_in_a_row = 0;
         let mut result = self.run_turns(Some(input), before_start, sink, true);
         let mut stop_continues = 0u8;
         while !sink.cancel.aborted() {
@@ -11364,7 +11372,6 @@ impl Agent {
         // the model is told to send it again, which is right, but nothing counted the attempts: a
         // model that keeps truncating kept being asked, 52 paid requests in 45 seconds against an
         // endpoint that always reports a call of exactly the size it was allowed.
-        let mut truncated_calls_in_a_row: u32 = 0;
         // Whether this reply's calls were cut off, kept apart from the message that says so. An
         // extension may rewrite that message on `message_end` — turning an error back into a stop
         // is supported — and the calls come back with it through `decode`. The decision not to run
@@ -11670,8 +11677,8 @@ impl Agent {
                     // can all report a length stop alongside calls.
                     truncated_reply = !reply["tool_calls"].is_empty() && assistant["stopReason"] == "length";
                     if truncated_reply {
-                        truncated_calls_in_a_row += 1;
-                        if truncated_calls_in_a_row >= MAX_TRUNCATED_CALL_ATTEMPTS {
+                        self.truncated_calls_in_a_row += 1;
+                        if self.truncated_calls_in_a_row >= MAX_TRUNCATED_CALL_ATTEMPTS {
                             // Given up on, so it is an error and not a length stop. Said here,
                             // before the message is emitted and stored, because every caller that
                             // has to see the failure reads it from the message: print mode, RPC,
@@ -11680,7 +11687,7 @@ impl Agent {
                             assistant["errorMessage"] = TRUNCATED_CALL.into();
                         }
                     } else {
-                        truncated_calls_in_a_row = 0;
+                        self.truncated_calls_in_a_row = 0;
                     }
                     reply
                 }

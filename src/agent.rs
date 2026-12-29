@@ -8635,6 +8635,19 @@ impl Agent {
     /// A previous turn can exhaust the daily allowance after Enter was
     /// pressed. Review the actual batch just before appending it, after the
     /// queue lock has been released. Never retry a declined item automatically.
+    /// A limit error of a request with no terminal to ask (`-p`, `--mode json`, RPC), completed with
+    /// the other account and how to choose it; `None` when it is not a limit with another account.
+    fn limit_error_without_terminal(&self, provider: &str, shown: &str) -> Option<String> {
+        let claude = provider == crate::claude_code::PROVIDER;
+        let codex = provider == crate::plan_usage::CODEX;
+        if !(claude && crate::claude_code::is_limit(shown) || codex && crate::account_records::codex_limit(shown)) {
+            return None;
+        }
+        let pin = self.accounts.get(provider);
+        let (words, other) = if claude { crate::claude_code::other_account_at_limit(pin) } else { crate::account_records::codex_at_limit(pin) }?;
+        Some(crate::accounts::at_limit_error(shown, &words, other.is_some()))
+    }
+
     /// The accounts a user's message fixes for everything until the next one (`accounts::Pins`);
     /// a subagent keeps its parent's for its whole life.
     fn fix_accounts(&mut self) {
@@ -11892,6 +11905,14 @@ impl Agent {
                 sink.set_message_update_hook(None, &assistant);
                 return Err(error);
             }
+            // Without a terminal (`-p`, `--mode json`, RPC) the error itself names the other
+            // account: built before `message_end`, so the event and the saved message carry it.
+            if transport_failed && !offered_account && !sink.cancel.aborted() && sink.mode() != "tui"
+                && matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
+                && let Some(complete) = assistant["errorMessage"].as_str().and_then(|shown| self.limit_error_without_terminal(&conn.provider, shown))
+            {
+                assistant["errorMessage"] = complete.into();
+            }
             let stream_edited = sink.finish_message_updates(&mut assistant)?;
             sink.flush_updates()?;
             if (self.end_message(&mut assistant, sink)? || stream_edited)
@@ -11983,7 +12004,8 @@ impl Agent {
                         }
                         // Without a terminal (`-p`, `--mode json`, RPC) a notice reaches nobody: the
                         // other account is part of the error that is reported. No dialog opens.
-                        _ if sink.mode() != "tui" => shown = crate::accounts::at_limit_error(&shown, &words, other.is_some()),
+                        // The error already names it (`limit_error_without_terminal`, before `message_end`).
+                        _ if sink.mode() != "tui" => {}
                         Some(_) if !interactive => sink.notice(&crate::accounts::at_limit_error("", &words, true))?,
                         Some(_) => {}
                         None => sink.notice(&words)?,

@@ -1351,14 +1351,11 @@ fn complete_inner(
     };
     if codex && connection.transport != "sse" {
         use crate::codex_responses::websocket;
-        // A cached connection belongs to one ChatGPT workspace and user: two users of one
-        // workspace never share it.
+        // A cached connection belongs to one account: its id, and the workspace and user. A
+        // token that names no user is told apart by itself, so it is never shared.
         let workspace = crate::codex_responses::account_id(&key)
             .ok_or("Failed to extract accountId from token")?;
-        let account = match crate::codex_responses::identity(&key) {
-            Some((workspace, user)) => format!("{workspace}/{user}"),
-            None => workspace,
-        };
+        let account = socket_key(&workspace, crate::codex_responses::identity(&key), connection.accounts.get(crate::plan_usage::CODEX), &key);
         let ws = websocket::Options::new(connection, options.cache_session(), &headers, &account)?;
         if let Some(result) = websocket::complete(
             ws,
@@ -2382,5 +2379,29 @@ mod open_response_tests {
         std::fs::remove_dir_all(dir).unwrap();
         result.unwrap();
         assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+    }
+}
+
+/// The key of a cached Codex connection: the account's id, then its workspace and user, or
+/// for a token without a user a digest of that token, so that two people never share one.
+fn socket_key(workspace: &str, identity: Option<(String, String)>, account: Option<&str>, token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let who = match identity {
+        Some((workspace, user)) => format!("{workspace}/{user}"),
+        None => format!("{workspace}/token:{}", Sha256::digest(token.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()),
+    };
+    format!("{}#{who}", account.unwrap_or("-"))
+}
+
+#[cfg(test)]
+mod socket_key_tests {
+    #[test]
+    fn two_accounts_never_share_a_cached_connection() {
+        let key = |identity: Option<(&str, &str)>, account, token| super::socket_key("w", identity.map(|(w, u)| (w.into(), u.into())), account, token);
+        // Two people of one workspace whose tokens name no user: apart, by account and by token.
+        assert_ne!(key(None, Some("ca"), "made-up-a"), key(None, Some("cb"), "made-up-b"));
+        assert_ne!(key(None, None, "made-up-a"), key(None, None, "made-up-b"));
+        assert_ne!(key(Some(("w", "u1")), Some("ca"), "t"), key(Some(("w", "u1")), Some("cb"), "t"));
+        assert_eq!(key(Some(("w", "u1")), Some("ca"), "t1"), key(Some(("w", "u1")), Some("ca"), "t2"), "the same account reuses it");
     }
 }

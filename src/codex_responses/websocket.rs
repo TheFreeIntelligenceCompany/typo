@@ -513,9 +513,12 @@ pub(crate) fn age_session_cache_for_test(
     session: &str,
     age: Duration,
 ) {
+    // The key is the account's id, then its workspace and user: every entry of that workspace.
     let cache = shared_cache(Some(session));
-    if let Some(entry) = cache.lock().unwrap().entries.get_mut(account) {
-        entry.opened -= age;
+    for (key, entry) in cache.lock().unwrap().entries.iter_mut() {
+        if key == account || key.split_once('#').is_some_and(|(_, who)| who.split('/').next() == Some(account)) {
+            entry.opened -= age;
+        }
     }
 }
 

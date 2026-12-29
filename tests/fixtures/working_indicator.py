@@ -16,6 +16,20 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
 from pty_cells import Screen
 
+
+# The developer's own credentials and settings must not reach this fixture.
+# `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below (`resources::agent_dir`) and
+# `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped
+# rather than pinned. Names are matched by shape, not listed: thirty key-shaped variables
+# exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 plugin = r'''import fs from "node:fs";
 import {createAssistantMessageEventStream} from "@earendil-works/pi-ai";
 const wait=async(name)=>{while(!fs.existsSync(name))await new Promise(r=>setTimeout(r,10));};
@@ -92,7 +106,7 @@ for mode in ["regular", "fullscreen"]:
         fcntl.ioctl(s,termios.TIOCSWINSZ,struct.pack("HHHH",24,72,0,0))
         proc = subprocess.Popen([sys.argv[1], "--offline", "--no-session", "--tui-mode", mode,
                                  "-e", str(ext), "--model", "fixture/demo"],
-                                env=dict(os.environ, HOME=folder, PI_CODING_AGENT_DIR=folder, NO_COLOR="1"),
+                                env=dict(_inherited(), HOME=folder, PI_CODING_AGENT_DIR=folder, NO_COLOR="1"),
                                 cwd=folder, stdin=s, stdout=s, stderr=s)
         buf=bytearray()
         screen=Screen(72,24)

@@ -15,6 +15,20 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "reference"))
 from pty_cells import Screen
 
+
+# The developer's own credentials and settings must not reach this fixture.
+# `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below (`resources::agent_dir`) and
+# `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped
+# rather than pinned. Names are matched by shape, not listed: thirty key-shaped variables
+# exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     path=root/"transcripts/session.jsonl"
@@ -136,7 +150,7 @@ print("data: " + json.dumps(dict(choices=[dict(delta=m,finish_reason=reason)])) 
         rows = 60 if custom else 40
         fcntl.ioctl(slave,termios.TIOCSWINSZ,struct.pack("HHHH",rows,90,0,0))
         proc=subprocess.Popen([sys.argv[1],"--tui-mode","fullscreen","--session",str(path),"-e",str(ext)],
-            cwd=root,env=dict(os.environ,NO_COLOR="" if custom else "1",TERM="xterm-256color",PI_CODING_AGENT_DIR=tmp,OPENROUTER_API_KEY="fixture",PI_OFFLINE="1",
+            cwd=root,env=dict(_inherited(),NO_COLOR="" if custom else "1",TERM="xterm-256color",PI_CODING_AGENT_DIR=tmp,OPENROUTER_API_KEY="fixture",PI_OFFLINE="1",
                               PATH=tmp+os.pathsep+os.environ["PATH"]),stdin=slave,stdout=slave,stderr=slave)
         os.close(slave)
         return proc,master

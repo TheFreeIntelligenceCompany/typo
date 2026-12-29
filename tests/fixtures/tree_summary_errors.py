@@ -10,6 +10,20 @@ import tempfile
 import time
 
 
+# The developer's own credentials and settings must not reach this fixture.
+# `TYPO_AGENT_DIR` outranks the `PI_CODING_AGENT_DIR` set below (`resources::agent_dir`) and
+# `TYPO_OFFLINE` is honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped
+# rather than pinned. Names are matched by shape, not listed: thirty key-shaped variables
+# exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
 def run_scenario(root: Path, mode: str, expected: bytes) -> None:
     root = root / mode
     root.mkdir()
@@ -47,7 +61,7 @@ esac
 """)
     curl.chmod(0o700)
     master, slave = pty.openpty()
-    env = dict(os.environ, PI_CODING_AGENT_DIR=str(root),
+    env = dict(_inherited(), PI_CODING_AGENT_DIR=str(root),
                PATH=str(root) + os.pathsep + os.environ["PATH"],
                OPENROUTER_API_KEY="fixture")
     proc = subprocess.Popen([sys.argv[1], "--offline", "--session", str(path)], env=env,

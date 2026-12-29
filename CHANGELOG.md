@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **A workflow's reviewer can send work back.** It returns each problem to the worker that built that part, up to three times. Worker and reviewer keep their conversations, and the reviewer checks again after every fix. The session accepts the result and tells you in a sentence or two what was built, or what is still open.
+
 ## 0.1.55
 
 - **Zero-curl TIMP setup & full in-TUI wallet commands.** `/timp setup` (and `typo timp setup`) now automatically installs the local `timp` verifier + SHA-256-verified NVIDIA `nvattest 2.1.0` when missing, creates your Base wallet, and displays the funding QR code with suggested amounts — without interrupting regular non-TIMP Typo users on startup.

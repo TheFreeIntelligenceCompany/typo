@@ -1619,6 +1619,7 @@ mod tests {
                     pid: Some(12345),
                     persistent_session_id: None,
                     result_file: None,
+                    run: 0,
                 },
                 SubagentRecord {
                     sent: None,
@@ -1652,6 +1653,7 @@ mod tests {
                     pid: None,
                     persistent_session_id: None,
                     result_file: None,
+                    run: 0,
                 },
             ],
             messages: vec![BusMessageRecord {

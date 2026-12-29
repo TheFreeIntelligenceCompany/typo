@@ -96,11 +96,19 @@ fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
     let home = crate::path_input::home_dir().unwrap_or_default();
     let found: Vec<PathBuf> = accounts::claude_folders_in(&home).into_iter()
         .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
-    let mut labels: Vec<String> = found.iter().map(|folder| format!("~/{}", folder.file_name().unwrap_or_default().to_string_lossy())).collect();
+    // Claude Code says which account each folder holds; asked two at a time.
+    let statuses = statuses(found.iter().map(|folder| Some(folder.clone())).collect());
+    let mut labels: Vec<String> = found.iter().zip(&statuses).map(|(folder, status)| match status.as_ref().and_then(|s| s.email.clone()) {
+        Some(email) => email,
+        None => shown(&home, folder),
+    }).collect();
     labels.push(NEW.to_owned());
     let _esc = crate::modal::esc_says("back");
     let Some(picked) = crate::session_picker::select_provider("Add another Claude account", &labels, "")? else { return Ok(None) };
     if let Some(folder) = found.get(picked) {
+        if let Some(here) = statuses[picked].as_ref().and_then(|status| already_here(all, status)) {
+            return Ok(Some(format!("Already here as {here}.")));
+        }
         let id = all.add(&accounts::name_of_folder(folder), Some(folder.clone()));
         save(dir, all)?;
         claude_code::forget_status(&id);
@@ -121,11 +129,44 @@ fn add(dir: &Path, all: &mut Accounts) -> Result<Option<String>, Error> {
             _ => "The sign-in did not finish; no account was added.".to_owned(),
         }));
     }
+    if let Some(here) = claude_code::account_status(Some(&folder), false).ok().and_then(|status| already_here(all, &status)) {
+        // Claude Code signs its new folder out again; only then is the folder Typo made removed.
+        if let Ok(mut logout) = claude_code::auth_command(Some(&folder), "logout") {
+            let _ = logout.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+        }
+        if made && claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        return Ok(Some(format!("Already here as {here}.")));
+    }
     let suggested = format!("account {}", all.list.len() + 1);
     let name = ask_name("Name this account", &suggested)?.unwrap_or(suggested);
     let added = all.add(&name, Some(folder));
     save(dir, all)?;
     Ok(Some(format!("Added {}.", accounts::label("Claude", all, &added))))
+}
+
+/// A folder as the list shows it when its email is not known: from the home directory.
+fn shown(home: &Path, folder: &Path) -> String {
+    let path = folder.strip_prefix(home).map(|rest| format!("~/{}", rest.display())).unwrap_or_else(|_| folder.display().to_string());
+    crate::interactive::strip_ansi_and_controls(&path, false)
+}
+
+/// `claude auth status` of several folders, two at a time; `None` where it gave no answer.
+fn statuses(folders: Vec<Option<PathBuf>>) -> Vec<Option<accounts::Status>> {
+    let mut out = Vec::new();
+    for pair in folders.chunks(2) {
+        let threads: Vec<_> = pair.iter().cloned().map(|folder| std::thread::spawn(move || claude_code::account_status(folder.as_deref(), false).ok())).collect();
+        out.extend(threads.into_iter().map(|thread| thread.join().ok().flatten()));
+    }
+    out
+}
+
+/// The saved account that already is the account in `status`, by its label. The first counts.
+fn already_here(all: &Accounts, status: &accounts::Status) -> Option<String> {
+    let known: Vec<(String, accounts::Status)> = all.list.iter().zip(statuses(all.list.iter().map(|a| a.dir.clone()).collect()))
+        .filter_map(|(account, status)| Some((account.id.clone(), status?))).collect();
+    accounts::same_as(&known, status).map(|id| accounts::label("Claude", all, id))
 }
 
 /// Forgets the account; its folder stays, and Typo says where.

@@ -198,19 +198,34 @@ pub(crate) fn looks_like_claude_folder(dir: &Path) -> bool {
         .iter().any(|name| dir.join(name).exists())
 }
 
-/// Folders in `home` named `.claude-*` that Claude Code has used, for "Add another account".
+/// Folders that Claude Code has used, for "Add another account": `~/.claude-*`, and one level
+/// down in `~/.claude-*/accounts/*` and `~/.claude-accounts/*`, where other tools keep them.
 pub(crate) fn claude_folders_in(home: &Path) -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::fs::read_dir(home).into_iter().flatten().flatten()
+    let children = |dir: &Path| -> Vec<PathBuf> {
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir()).collect()
+    };
+    let tops: Vec<PathBuf> = std::fs::read_dir(home).into_iter().flatten().flatten()
         .filter(|entry| entry.file_name().to_str().is_some_and(|name| name.starts_with(".claude-") && name.len() > 8))
-        .map(|entry| entry.path())
-        .filter(|path| looks_like_claude_folder(path)).collect();
+        .map(|entry| entry.path()).filter(|path| path.is_dir()).collect();
+    let mut found: Vec<PathBuf> = Vec::new();
+    for top in &tops {
+        found.push(top.clone());
+        found.extend(children(&top.join("accounts")));
+        if top.file_name().is_some_and(|name| name == ".claude-accounts") {
+            found.extend(children(top));
+        }
+    }
+    let mut found: Vec<PathBuf> = found.into_iter().filter(|path| looks_like_claude_folder(path)).collect();
     found.sort();
+    found.dedup();
     found
 }
 
-/// The name an existing folder suggests: `~/.claude-work` is "work".
+/// The name an existing folder suggests: `~/.claude-work` is "work", `~/.claude-accounts/ops`
+/// is "ops".
 pub(crate) fn name_of_folder(dir: &Path) -> String {
-    clean_name(dir.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix(".claude-")).unwrap_or(""))
+    let name = dir.file_name().and_then(|name| name.to_str()).unwrap_or("");
+    clean_name(name.strip_prefix(".claude-").unwrap_or(name))
 }
 
 /// The Claude account in use now.
@@ -333,6 +348,13 @@ pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, signe
     }
 }
 
+/// The saved account that is the same vendor account as `new`: same email and organisation.
+/// Accounts are looked at in their order, so the first account counts first.
+pub(crate) fn same_as<'a>(known: &'a [(String, Status)], new: &Status) -> Option<&'a str> {
+    let email = new.email.as_deref()?;
+    known.iter().find(|(_, status)| status.signed_in && status.email.as_deref() == Some(email) && status.org == new.org).map(|(id, _)| id.as_str())
+}
+
 /// What an account's menu offers, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Entry {
@@ -397,12 +419,14 @@ pub(crate) struct Status {
     pub signed_in: bool,
     pub email: Option<String>,
     pub plan: Option<String>,
+    /// Claude Code's `orgId`: with the email, which account it is.
+    pub org: Option<String>,
 }
 
 impl Status {
     pub(crate) fn of(answer: &Value) -> Self {
         let text = |names: &[&str]| names.iter().find_map(|name| answer[*name].as_str()).map(clean_name).filter(|text| !text.is_empty());
-        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email"]), plan: text(&["subscriptionType"]) }
+        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email"]), plan: text(&["subscriptionType"]), org: text(&["orgId"]) }
     }
 
     /// The right side's words after the limits: email and plan when reported.
@@ -482,6 +506,15 @@ mod tests {
     }
 
     #[test]
+    fn the_same_account_in_another_folder_is_found() {
+        let status = |email: &str, org: &str| Status { signed_in: true, email: Some(email.into()), plan: None, org: Some(org.into()) };
+        let known = vec![(FIRST.to_owned(), status("me@example.com", "o1")), ("a2".to_owned(), status("me@example.com", "o1")), ("a3".to_owned(), status("me@work.example", "o2"))];
+        assert_eq!(same_as(&known, &status("me@example.com", "o1")), Some(FIRST), "the first account counts");
+        assert_eq!(same_as(&known, &status("me@example.com", "o2")), None, "another organisation is another account");
+        assert_eq!(same_as(&known, &Status { email: None, ..status("x", "o1") }), None);
+    }
+
+    #[test]
     fn names_come_clean_and_short() {
         assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work [31m acct");
         assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
@@ -552,6 +585,13 @@ mod tests {
         std::fs::create_dir_all(home.join(".claude")).unwrap();
         std::fs::write(home.join(".claude-file"), "").unwrap();
         assert_eq!(claude_folders_in(&home), vec![home.join(".claude-work")]);
+        // One level down, where other tools keep them.
+        std::fs::create_dir_all(home.join(".claude-tool/accounts/ops/projects")).unwrap();
+        std::fs::create_dir_all(home.join(".claude-accounts/lab")).unwrap();
+        std::fs::write(home.join(".claude-accounts/lab/settings.json"), "{}").unwrap();
+        std::fs::create_dir_all(home.join(".claude-accounts/empty")).unwrap();
+        assert_eq!(claude_folders_in(&home), vec![home.join(".claude-accounts/lab"), home.join(".claude-tool/accounts/ops"), home.join(".claude-work")]);
+        assert_eq!(name_of_folder(&home.join(".claude-accounts/lab")), "lab");
         assert_eq!(name_of_folder(&home.join(".claude-work")), "work");
         let made = new_claude_folder(&home, "a2").unwrap();
         assert_eq!(made, home.join(CLAUDE_FOLDERS).join("a2"));

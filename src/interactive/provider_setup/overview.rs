@@ -351,14 +351,16 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
         None => lines.extend([dim(if p.id == crate::claude_code::PROVIDER { "Its limits show here once Claude Code gives them." } else { "Its limits show here once Codex gives them." }), plain("")]),
     }
     // The title names the account: here only what Claude Code says of it.
-    match status {
+    match &status {
         Some(status) if !status.signed_in => lines.push(plain("Not signed in. Press Enter to sign in.")),
         Some(status) if !status.words().is_empty() => lines.push(plain(status.words())),
         _ => {}
     }
     // A folder the user had already is shown; one Typo made only in "Remove from Typo".
     let made = crate::resources::agent_dir().ok().map(|dir| dir.join(crate::accounts::CLAUDE_FOLDERS));
-    if let Some(dir) = account.dir.as_ref().filter(|dir| made.as_ref().is_none_or(|made| !dir.starts_with(made))) {
+    // The email says which account it is; the path only when it is not known.
+    let email_known = status.as_ref().is_some_and(|status| status.email.is_some());
+    if let Some(dir) = account.dir.as_ref().filter(|dir| !email_known && made.as_ref().is_none_or(|made| !dir.starts_with(made))) {
         lines.push(dim(crate::interactive::strip_ansi_and_controls(&dir.display().to_string(), false)));
     }
     match (in_use, p.active) {

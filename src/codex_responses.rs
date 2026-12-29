@@ -34,6 +34,7 @@ pub(crate) fn who(token: &str) -> crate::accounts::Status {
         signed_in: true,
         email: text(&claims["https://api.openai.com/profile"]["email"]).or_else(|| text(&claims["email"])),
         plan: text(&claims["https://api.openai.com/auth"]["chatgpt_plan_type"]),
+        org: None,
     }
 }
 

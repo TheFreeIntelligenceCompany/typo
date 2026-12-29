@@ -1432,7 +1432,7 @@ fn render(
     keys.push((if state.full_output { "Esc back" } else { "Esc close" }, 0));
 
     rows.truncate(body_h);
-    Body { rows, hits, keys: keys.into_iter().map(|(k, rank)| (k.to_owned(), rank)).collect(), max_scroll }
+    Body { rows, hits, keys: keys.into_iter().map(|(k, rank)| (k.to_owned(), rank)).collect(), max_scroll, page: 1 }
 }
 
 fn entry_hits(list: &[(String, Option<usize>)], top: usize, width: usize) -> Vec<Hit> {

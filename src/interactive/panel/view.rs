@@ -56,6 +56,9 @@ pub(crate) struct Item {
     pub title: String,
     pub note: (Tone, String),
     pub actions: Vec<super::Action>,
+    /// The note is a value at the right, after a hairline of this much left (0 to 100).
+    /// Below 0: the value at the right, without a hairline.
+    pub meter: Option<f64>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -80,6 +83,8 @@ pub(crate) struct Body {
     pub hits: Vec<Hit>,
     pub keys: Vec<(String, u8)>,
     pub max_scroll: usize,
+    /// How many lines of the detail a page is, wherever the detail is drawn.
+    pub page: usize,
 }
 
 pub(crate) struct List<'a> {
@@ -134,8 +139,26 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
         .collect()
 }
 
-fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> String {
+fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: usize) -> String {
     let note = clean(&item.note.1);
+    if let Some(left) = item.meter {
+        // Without a hairline the value may use the rest of the row.
+        let notes = if left < 0.0 { width.saturating_sub(5 + title_col + 1).max(notes) } else { notes };
+        let title = fit(&clean(&item.title), title_col);
+        let value = crate::session_picker::clipped_ellipsis(&note, notes);
+        let value = format!("{}{value}", " ".repeat(notes.saturating_sub(visible_width(&value))));
+        let room = width.saturating_sub(5 + title_col + 2 + notes);
+        // The hairline only where it can be read; the value always.
+        let meter = if room >= 4 && left >= 0.0 { crate::balance::meter(left, room.min(24)) } else { String::new() };
+        let gap = " ".repeat(width.saturating_sub(5 + title_col + 1 + visible_width(&meter) + notes).max(1));
+        let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
+        return if selected {
+            crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {meter}{gap}{value}"), width))
+        } else {
+            let tone = item.note.0;
+            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), tone.paint(&meter), tone.paint(&value)), width)
+        };
+    }
     // Without a note the title may use the whole row.
     let title_w = if note.is_empty() { width.saturating_sub(5) } else { title_col };
     let title = fit(&clean(&item.title), title_w);
@@ -145,6 +168,76 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize) -> Stri
         crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {note}"), width))
     } else {
         fit_styled(&format!("  {} {title} {}", item.mark.0.paint(mark), item.note.0.paint(&note)), width)
+    }
+}
+
+#[cfg(test)]
+mod meter_tests {
+    use super::*;
+
+    fn items() -> Vec<Item> {
+        let item = |id: &str, group: &'static str, meter| Item {
+            id: id.into(), group: group.into(), title: format!("Row {id}"), note: (Tone::Dim, "76%".into()), meter, ..Item::default()
+        };
+        vec![item("a", "One", Some(76.0)), item("b", "One", Some(-1.0)), item("c", "", None)]
+    }
+
+    #[test]
+    fn a_page_is_the_detail_as_drawn_in_every_layout() {
+        let items = items();
+        let detail: Vec<Line> = (0..80).map(|i| plain(format!("line {i}"))).collect();
+        let list = |full| List { items: &items, selected: 0, detail: &detail, full, scroll: 0, empty: &[] };
+        // Side by side and over the whole width the detail has the whole height.
+        assert_eq!(body(&list(false), 118, 29).page, 26);
+        assert_eq!(body(&list(true), 78, 18).page, 15);
+        // Stacked, it has what the list leaves: a page is that, not the whole body.
+        let stacked = body(&list(false), 78, 18);
+        let rule = |row: &String| {
+            let text = crate::interactive::strip_ansi_and_controls(row, false);
+            !text.is_empty() && text.chars().all(|c| c == '─')
+        };
+        let shown = stacked.rows.iter().skip_while(|r| !rule(r)).count() - 1;
+        assert_eq!(stacked.page, shown - 3);
+        assert!(stacked.page < 15);
+    }
+
+    #[test]
+    fn nothing_breaks_at_one_or_two_columns() {
+        let items = items();
+        let detail = [plain("Balance"), plain("━━━━")];
+        for width in 0..4 {
+            for height in 0..5 {
+                for full in [false, true] {
+                    let list = List { items: &items, selected: 1, detail: &detail, full, scroll: 3, empty: &[] };
+                    let _ = body(&list, width, height);
+                    let search = Search { text: "x", typing: true, found: 1 };
+                    let _ = titled("Providers", Some("Plenty left."), body(&list, width, height), None, &search, width, height);
+                }
+                let _ = item_row(&items[0], true, width, 4, 4);
+            }
+        }
+    }
+
+    fn row(left: f64, width: usize) -> String {
+        let item = Item { title: "Codex".into(), note: (Tone::Dim, "76%".into()), meter: Some(left), ..Item::default() };
+        crate::interactive::strip_ansi_and_controls(&item_row(&item, false, width, 8, 4), false)
+    }
+
+    #[test]
+    fn a_value_row_keeps_its_value_at_the_right_at_every_width() {
+        for width in [20, 24, 34, 46, 70] {
+            let text = row(76.0, width);
+            assert_eq!(visible_width(&text), width, "{text:?}");
+            assert!(text.trim_end().ends_with("76%"), "{text:?}");
+        }
+        // Too narrow for a hairline: the value alone.
+        assert!(!row(76.0, 20).contains('━'));
+        assert_eq!(row(76.0, 46).matches(['━', '─']).count(), 24);
+        assert!(!row(-1.0, 46).contains(['━', '─']));
+        // A value alone is not cut while the row has room for it.
+        let item = Item { title: "OpenRouter".into(), note: (Tone::Dim, "not available".into()), meter: Some(-1.0), ..Item::default() };
+        let text = crate::interactive::strip_ansi_and_controls(&item_row(&item, false, 38, 12, 12), false);
+        assert!(text.ends_with("not available"), "{text:?}");
     }
 }
 
@@ -162,11 +255,16 @@ fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<us
             if !rows.is_empty() {
                 rows.push((String::new(), None));
             }
+            // A group without a name is only set apart.
+            if group.trim().is_empty() {
+                rows.push((item_row(item, i == list.selected, width, title_col, notes), Some(i)));
+                continue;
+            }
             let n = list.items[i..].iter().take_while(|next| next.group == item.group).count();
             let size = if n > 1 { Tone::Dim.paint(&format!("  {n}")) } else { String::new() };
             rows.push((format!("{}{size}", Tone::Head.paint(group)), None));
         }
-        rows.push((item_row(item, i == list.selected, width, title_col), Some(i)));
+        rows.push((item_row(item, i == list.selected, width, title_col, notes), Some(i)));
     }
     if rows.len() <= height || height < 2 {
         rows.truncate(height);
@@ -223,6 +321,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
             .filter_map(|(y, (_, i))| i.map(|i| Hit { y, x: 0..w, target: Target::Row(i) }))
             .collect::<Vec<_>>()
     };
+    // The pane's title and blank row, and the row that says how much more there is.
+    let page = |h: usize| h.saturating_sub(3).max(1);
+    body.page = page(height);
     if list.full {
         (body.rows, body.max_scroll) = pane(width, height);
     } else if width + 2 >= WIDE {
@@ -253,6 +354,7 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
             let (side, max) = pane(width, left);
             body.rows.extend(side);
             body.max_scroll = max;
+            body.page = page(left);
         }
     }
     body
@@ -366,14 +468,35 @@ pub(crate) fn screen(
     height: usize,
 ) -> (Vec<String>, Vec<Hit>) {
     if width < MIN.0 || height < MIN.1 {
-        let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc close")], width.max(8));
-        rows.resize(height, String::new());
-        rows.truncate(height);
-        return (rows, Vec::new());
+        return small(width, height);
+    }
+    let (tabs, hits) = header(open, waiting, width - 2);
+    chrome(tabs, hits, body, notice, search, width, height)
+}
+
+/// A screen with a title instead of the tabs, such as `/provider`: the title, then a
+/// quiet sentence when there is one.
+pub(crate) fn titled(title: &str, said: Option<&str>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    if width < MIN.0 || height < MIN.1 {
+        return small(width, height);
     }
     let inner = width - 2;
-    let (tabs, mut hits) = header(open, waiting, inner);
-    let mut rows = vec![tabs, Tone::Dim.paint(&"─".repeat(inner))];
+    let title = clean(title);
+    let said = said.map(clean).map(|s| crate::session_picker::clipped_ellipsis(&s, inner.saturating_sub(visible_width(&title) + 3))).unwrap_or_default();
+    let top = if said.is_empty() { Tone::Head.paint(&title) } else { format!("{}   {}", Tone::Head.paint(&title), Tone::Dim.paint(&said)) };
+    chrome(top, Vec::new(), body, notice, search, width, height)
+}
+
+fn small(width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    let mut rows = wrap(&[plain("Make this window larger to use the panel."), dim("Esc close")], width.max(8));
+    rows.resize(height, String::new());
+    rows.truncate(height);
+    (rows, Vec::new())
+}
+
+fn chrome(top: String, mut hits: Vec<Hit>, body: Body, notice: Option<&Line>, search: &Search, width: usize, height: usize) -> (Vec<String>, Vec<Hit>) {
+    let inner = width - 2;
+    let mut rows = vec![top, Tone::Dim.paint(&"─".repeat(inner))];
     rows.extend([search.row(inner), String::new()]);
     if !search.typing {
         hits.push(Hit { y: 2, x: 0..inner, target: Target::Key(Key::Text('/')) });

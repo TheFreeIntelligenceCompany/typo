@@ -56,7 +56,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                 mark: if f.staged() { (Tone::Good, "✓") } else { (Tone::Dim, "·") },
                 title: f.path.clone(),
                 note: (tone, format!("{word}{part}{lines}")),
-                actions,
+                actions, meter: None
             }
         })
         .collect();
@@ -66,7 +66,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
         mark: (Tone::Dim, "○"),
         title: subject.clone(),
         note: (Tone::Dim, age.clone()),
-        actions: std::iter::once(Action::open("open")).chain(commit.clone()).collect(),
+        actions: std::iter::once(Action::open("open")).chain(commit.clone()).collect(), meter: None
     }));
     items
 }

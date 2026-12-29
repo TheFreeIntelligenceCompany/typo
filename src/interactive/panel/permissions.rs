@@ -48,7 +48,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Bad, "!"),
             title: "permissions.json is broken".into(),
             note: (Tone::Bad, "tools blocked".into()),
-            actions: vec![Action::open("open"), Action::new("R", "read it again", Act::Command("/permissions reload".into()))],
+            actions: vec![Action::open("open"), Action::new("R", "read it again", Act::Command("/permissions reload".into()))], meter: None
         });
     }
     let save = Action::new("S", "keep for next time", Act::Command("/permissions save".into()));
@@ -66,7 +66,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: if on { (Tone::Good, "✓") } else { (Tone::Dim, " ") },
             title: mode.named(),
             note: (if on { Tone::Good } else { Tone::Dim }, mode.about().into()),
-            actions,
+            actions, meter: None
         }
     }));
     let mut allowed: Vec<&String> = policy.session_allowed_tools.iter().collect();
@@ -86,7 +86,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark,
             title: rule_text(rule),
             note: (Tone::Dim, rule.reason.clone().unwrap_or_default()),
-            actions: vec![Action::open("open"), Action::new("R", "read rules again", Act::Command("/permissions reload".into()))],
+            actions: vec![Action::open("open"), Action::new("R", "read rules again", Act::Command("/permissions reload".into()))], meter: None
         }));
     }
     items

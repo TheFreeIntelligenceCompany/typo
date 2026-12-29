@@ -40,7 +40,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                     switch(job.enabled, |on| Act::Loop(job.id.clone(), on)),
                     delete(Act::DropLoop(job.id.clone()), &title),
                 ],
-                title,
+                title, meter: None
             }
         })
         .collect();
@@ -57,7 +57,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                     Action::open("open"),
                     switch(job.enabled, |on| Act::Job(job.id.clone(), on)),
                     delete(Act::DropJob(job.id.clone()), &job.name),
-                ],
+                ], meter: None
             }
         })),
         Err(e) => items.push(Item {
@@ -66,7 +66,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Bad, "!"),
             title: "Scheduled jobs can't be read".into(),
             note: (Tone::Bad, e.clone()),
-            actions: vec![Action::open("open")],
+            actions: vec![Action::open("open")], meter: None
         }),
     }
     items

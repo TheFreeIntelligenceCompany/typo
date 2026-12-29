@@ -83,8 +83,8 @@ with tempfile.TemporaryDirectory() as folder:
 
         # Esc on "Remove Groq?" stays on Groq; removing it is said on the list.
         send("/provider\r")
-        expect(b"Your providers")
-        send("Groq\r")
+        expect(b"Providers")
+        send("/Groq\r\r")
         expect(b"Replace the key")
         send("\x1b[F\r")
         expect(b"Remove Groq?")

@@ -8,7 +8,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let mut items = Vec::new();
     let src = ctx.src;
     let mut need = |id: &str, title: String, note: (Tone, String), actions: Vec<Action>| {
-        items.push(Item { id: id.to_owned(), group: "Needs you".into(), mark: (Tone::Warn, "●"), title, note, actions });
+        items.push(Item { id: id.to_owned(), group: "Needs you".into(), mark: (Tone::Warn, "●"), title, note, actions, meter: None });
     };
     for (id, question) in &ctx.waiting {
         need(&format!("ask:{id}"), question.clone(), (Tone::Warn, "waiting".into()), vec![Action::new("Enter", "answer", Act::Answer)]);
@@ -26,7 +26,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     }
 
     let mut running = |id: String, mark: (Tone, &'static str), title: String, note: (Tone, String), actions: Vec<Action>| {
-        items.push(Item { id, group: "Running".into(), mark, title, note, actions });
+        items.push(Item { id, group: "Running".into(), mark, title, note, actions, meter: None });
     };
     if let Some(goal) = src.goal.lock().unwrap().as_ref() {
         running(
@@ -80,7 +80,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             mark: (Tone::Dim, "$"),
             title: first(&shell.command),
             note: (Tone::Dim, shell.status.label()),
-            actions: vec![Action::open("open")],
+            actions: vec![Action::open("open")], meter: None
         });
     }
     if ran {
@@ -97,7 +97,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     }
 
     let mut here = |id: &str, title: &str, note: (Tone, String), action: Action| {
-        items.push(Item { id: id.into(), group: "This session".into(), mark: (Tone::Dim, "·"), title: title.into(), note, actions: vec![action] });
+        items.push(Item { id: id.into(), group: "This session".into(), mark: (Tone::Dim, "·"), title: title.into(), note, actions: vec![action], meter: None });
     };
     let changes = match &ctx.git.status {
         Some(Ok(s)) if s.files.is_empty() => (Tone::Dim, "no changes".to_owned()),

@@ -556,12 +556,18 @@ pub(crate) fn is_local_host(host: &str) -> bool {
 /// not on this computer, the local network or a private one such as Tailscale.
 pub(crate) fn crosses_internet_in_clear(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default().trim_matches(['[', ']']);
+    url.scheme() == "http" && !private_host(host) && host.contains(['.', ':'])
+}
+
+fn private_host(host: &str) -> bool {
     let shared = host.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64);
-    url.scheme() == "http"
-        && !shared
-        && !is_local_host(host)
-        && host.contains(['.', ':'])
-        && ![".lan", ".home", ".home.arpa", ".ts.net"].iter().any(|end| host.ends_with(end))
+    shared || is_local_host(host) || [".lan", ".home", ".home.arpa", ".ts.net"].iter().any(|end| host.ends_with(end))
+}
+
+/// An address on this computer, the local network or a private one such as Tailscale.
+pub(crate) fn is_private_address(address: &str) -> bool {
+    let address = if address.contains("://") { address.to_owned() } else { format!("http://{address}") };
+    Url::parse(&address).is_ok_and(|url| url.host_str().is_some_and(|host| private_host(host.trim_matches(['[', ']']))))
 }
 
 fn slug(value: &str) -> String {

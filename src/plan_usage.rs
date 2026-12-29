@@ -1,4 +1,4 @@
-//! How much of a subscription's 5-hour and weekly limits is used, for the footer and `/usage`.
+//! How much of a subscription's 5-hour and weekly limits is left, for the footer and `/usage`.
 //! Claude's figures come from the running Claude Code, Codex's from the address its own
 //! `/status` reads.
 use crate::{Error, provider::Cancellation};
@@ -28,6 +28,8 @@ pub(crate) struct Plan {
 
 static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
 static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mutex::new(None);
+/// When a provider's figures last came in.
+static UPDATED: Mutex<BTreeMap<&'static str, Instant>> = Mutex::new(BTreeMap::new());
 /// When Codex was asked, and for which account.
 static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
@@ -42,6 +44,16 @@ pub(crate) fn all() -> Vec<(&'static str, Plan)> {
 /// The sign-in changed: what is known belongs to another account.
 pub(crate) fn forget(provider: &str) {
     plans().remove(provider);
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).remove(provider);
+}
+
+fn updated_now(provider: &'static str) {
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).insert(provider, Instant::now());
+}
+
+/// When figures for `provider` last came in, in this process.
+pub(crate) fn updated(provider: &str) -> Option<Instant> {
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).get(provider).copied()
 }
 
 fn seconds(value: &Value) -> u64 {
@@ -63,6 +75,7 @@ pub(crate) fn claude_report(usage: &Value) {
         .filter_map(|limit| window(WEEK, limit["scope"]["model"]["display_name"].as_str()?, &limit["percent"], &limit["resets_at"])));
     if !windows.is_empty() {
         plans().insert(crate::claude_code::PROVIDER, Plan { windows, reset_credits: 0 });
+        updated_now(crate::claude_code::PROVIDER);
     }
 }
 
@@ -76,6 +89,7 @@ pub(crate) fn claude_event(info: &Value) {
         let key = (minutes, String::new());
         plan.windows.retain(|window| window.key != key);
         plan.windows.push(Window { key, used: used * 100.0, resets: seconds(&now["resetsAt"]) });
+        updated_now(crate::claude_code::PROVIDER);
     }
     plan.windows.sort_by(|a, b| a.key.cmp(&b.key));
 }
@@ -140,11 +154,17 @@ pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, of
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some((stop, thread));
 }
 
+/// Whether Codex is being asked now.
+pub(crate) fn reading_codex() -> bool {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+}
+
 /// Held while the chat is open. A request still running then ends with it.
 pub(crate) struct Open;
 
 impl Drop for Open {
     fn drop(&mut self) {
+        crate::claude_code::end_limits();
         let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((stop, thread)) = running {
             stop.abort();
@@ -182,25 +202,9 @@ impl Window {
     pub(crate) fn percent(&self) -> f64 {
         if self.resets > 0 && self.resets <= now() { 0.0 } else { self.used.clamp(0.0, 100.0) }
     }
-
-    pub(crate) fn resets_text(&self) -> String {
-        match until(self.resets, now()) {
-            Some(left) => {
-                let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
-                let (year, month, day, hour, minute, _) = crate::clock::civil(self.resets.saturating_mul(1000).saturating_add_signed(offset));
-                format!("Resets {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} (in {left})")
-            }
-            _ if self.resets > 0 => "Has reset".to_owned(),
-            _ => "Reset time not given".to_owned(),
-        }
-    }
 }
 
-/// `5h 12%, resets in 3h · week 13%, resets in 6d`
-pub(crate) fn short(plan: &Plan) -> String {
-    line(plan, true)
-}
-
+/// `5h 88% left, resets in 3h · week 87% left, resets in 6d`
 fn line(plan: &Plan, resets: bool) -> String {
     plan.windows.iter().filter(|window| window.key.1.is_empty()).map(|window| {
         let name = match window.key.0 {
@@ -210,7 +214,7 @@ fn line(plan: &Plan, resets: bool) -> String {
             minutes => format!("{}h", minutes.div_ceil(60)),
         };
         let resets = until(window.resets, now()).filter(|_| resets).map(|left| format!(", resets in {left}")).unwrap_or_default();
-        format!("{name} {:.0}%{resets}", window.percent())
+        format!("{name} {:.0}% left{resets}", 100.0 - window.percent())
     }).collect::<Vec<_>>().join(" · ")
 }
 
@@ -229,18 +233,18 @@ mod tests {
         let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");
         claude_report(&json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
             limits:[{kind:"weekly_all",percent:13},{kind:"weekly_scoped",percent:2,resets_at:at(60),scope:{model:{display_name:"Fable"}}}]}});
-        assert_eq!(footer("claude-code", true).unwrap(), "week 13%, resets in 6d");
+        assert_eq!(footer("claude-code", true).unwrap(), "week 87% left, resets in 6d");
         // A reply names both, and the limit for one model stays.
         claude_event(&json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
-        assert_eq!(footer("claude-code", true).unwrap(), "5h 50%, resets in 3h · week 0%");
-        assert_eq!(footer("claude-code", false).unwrap(), "5h 50% · week 0%");
+        assert_eq!(footer("claude-code", true).unwrap(), "5h 50% left, resets in 3h · week 100% left");
+        assert_eq!(footer("claude-code", false).unwrap(), "5h 50% left · week 100% left");
         let plan = plans()["claude-code"].clone();
         assert_eq!(plan.windows.iter().map(Window::name).collect::<Vec<_>>(), ["5 hours", "Week", "Week, Fable only"]);
 
         // The fields of Codex's own client.
         let plan = codex_plan(&json::object! {rate_limit:{secondary_window:{used_percent:40,limit_window_seconds:604800,reset_at:now()+86400*3-60},
             primary_window:{used_percent:7,limit_window_seconds:18000,reset_at:now()+1740}},rate_limit_reset_credits:{available_count:2}});
-        assert_eq!((short(&plan).as_str(), plan.reset_credits), ("5h 7%, resets in 29m · week 40%, resets in 3d", 2));
+        assert_eq!((line(&plan, true).as_str(), plan.reset_credits), ("5h 93% left, resets in 29m · week 60% left, resets in 3d", 2));
         assert_eq!(codex_plan(&json::object! {}), Plan::default());
     }
 }

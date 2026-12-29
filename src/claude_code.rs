@@ -1,7 +1,8 @@
 //! The user's own Claude Code as a way to reach Claude: a transport like the HTTP ones.
 //!
 //! Typo starts the installed `claude` program only after the user has chosen a `claude-code`
-//! model, and talks to it in JSON lines over stdin and stdout. Claude Code signs itself in; Typo
+//! model: for a message, or while `/provider` is open to read the limits, with no message
+//! ([`refresh_limits`]). It talks to it in JSON lines over stdin and stdout. Claude Code signs itself in; Typo
 //! never sees its token. The prompt, the tools and the permissions are Typo's: Claude Code is
 //! started without its own, and gets Typo's tools as an MCP server on the same pipe. When Claude
 //! calls a tool, the reply ends for Typo as it does over the API, and Claude Code waits for the
@@ -597,22 +598,39 @@ fn billing() -> Result<Option<bool>, Error> {
 /// Claude Code asks this in its own terminal and not when a program starts it: there a key in
 /// the environment always pays. Asked once, before the first message. `false`: do not send.
 pub(crate) fn choose_sign_in() -> Result<bool, Error> {
+    ask_payer(false)
+}
+
+/// The question of [`choose_sign_in`]; `again` asks also when it was answered, to change it.
+/// A new answer forgets what the other payer's limits were.
+pub(crate) fn ask_payer(again: bool) -> Result<bool, Error> {
     let Some(name) = key_in_env() else { return Ok(true) };
-    if use_key()?.is_some() {
+    let saved = use_key()?;
+    if saved.is_some() && !again {
         return Ok(true);
     }
     let options = ["My Claude Code sign-in", "The API key"];
     let answer = crate::session_picker::ask_over_chat(
         "What should pay for Claude Code?",
         Some(&format!("This terminal has an API key ({name}). Claude Code can use it, billed per use, or the account you signed in to with `claude auth login`.")),
-        &options, 0,
+        &options, usize::from(saved == Some(true)),
     )?;
     let Some(answer) = answer else { return Ok(false) };
-    crate::resources::update_global_settings(|settings| {
-        settings[USE_KEY] = (answer == options[1]).into();
-        Ok(())
-    })?;
+    let key = answer == options[1];
+    if saved != Some(key) {
+        crate::resources::update_global_settings(|settings| {
+            settings[USE_KEY] = key.into();
+            Ok(())
+        })?;
+        crate::plan_usage::forget(PROVIDER);
+        read_limits_soon();
+    }
     Ok(true)
+}
+
+/// When a key in the terminal could pay: the answer saved about it, if any.
+pub(crate) fn payer_choice() -> Option<Option<bool>> {
+    key_in_env().map(|_| use_key().ok().flatten())
 }
 
 /// Who pays for Claude Code, as it said itself the last time it ran in this process.
@@ -666,6 +684,207 @@ pub(crate) fn paid_by() -> (&'static str, &'static str) {
         Some(Payer::Cloud) => ("Claude cloud account", "your cloud account"),
         None => ("Claude Code sign-in", "your Claude sign-in"),
     }
+}
+
+/// The limits are read on their own at most this often, and a conversation's figures this
+/// young are fresh enough.
+const LIMITS_EVERY: Duration = Duration::from_secs(60);
+/// A read of the limits that takes longer is stopped.
+const LIMITS_TIMEOUT: Duration = Duration::from_secs(10);
+/// The expensive part of deciding is done at most this often.
+const LIMITS_CHECK: Duration = Duration::from_secs(5);
+/// Claude Code sometimes says it has limits and gives none: asked again this soon, this often.
+/// The page looks every 5 seconds, so the next read starts 10 to 15 seconds later.
+const LIMITS_RETRY: Duration = Duration::from_secs(10);
+const LIMITS_RETRIES: u8 = 2;
+
+/// What decides whether Claude Code may be started only to read its limits.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct LimitsCheck {
+    pub installed: bool,
+    /// The user chose it in Typo: it is in use now, or it has run in Typo before.
+    pub in_use: bool,
+    pub ran_before: bool,
+    /// A key is in the environment and the user has not said yet what pays.
+    pub unanswered_key: bool,
+    pub offline: bool,
+    /// A key or a cloud account pays: there are no limits.
+    pub billed: bool,
+    pub running: bool,
+    /// Since the last read on its own, and since a conversation last gave figures.
+    pub read_ago: Option<Duration>,
+    pub figures_ago: Option<Duration>,
+    /// How long to wait after the last read: a minute, or less to ask again.
+    pub wait: Option<Duration>,
+}
+
+/// Typo starts `claude` only when it is installed and the user has chosen it in Typo.
+pub(crate) fn may_read_limits(check: &LimitsCheck) -> bool {
+    let old = |ago: Option<Duration>, wait: Duration| ago.is_none_or(|ago| ago >= wait);
+    check.installed && (check.in_use || check.ran_before) && !check.unanswered_key && !check.offline && !check.billed
+        && !check.running && old(check.read_ago, check.wait.unwrap_or(LIMITS_EVERY)) && old(check.figures_ago, LIMITS_EVERY)
+}
+
+/// After a read: how long until the next, and how many times it was asked again. `empty`:
+/// Claude Code said it has limits and gave none.
+pub(crate) fn after_read(empty: bool, retries: u8) -> (Duration, u8) {
+    if empty && retries < LIMITS_RETRIES { (LIMITS_RETRY, retries + 1) } else { (LIMITS_EVERY, 0) }
+}
+
+/// Whether a `get_usage` answer has limits but did not give them.
+fn limits_withheld(answer: &Value) -> bool {
+    answer["rate_limits_available"] == true && answer["rate_limits"].is_null()
+}
+
+/// The words for Claude Code's row when no figures are known.
+pub(crate) fn status_words(ran_before: bool, in_use: bool, paid_by: &str) -> String {
+    if ran_before || in_use { paid_by.to_owned() } else { "installed, not used yet".to_owned() }
+}
+
+/// Whether Claude Code belongs with the subscriptions: unless a key or a cloud account pays.
+pub(crate) fn is_subscription(paid_by: &str) -> bool {
+    !matches!(paid_by, "Claude API key" | "Claude cloud account")
+}
+
+#[derive(Default)]
+struct Limits {
+    checked: Option<Instant>,
+    read: Option<Instant>,
+    running: Option<(crate::provider::Cancellation, std::thread::JoinHandle<()>)>,
+    /// Until the next read, and how often it was asked again for limits it withheld.
+    wait: Option<Duration>,
+    retries: u8,
+}
+
+static LIMITS: Mutex<Limits> = Mutex::new(Limits { checked: None, read: None, running: None, wait: None, retries: 0 });
+
+/// Claude Code withheld its limits, and Typo is about to ask again.
+pub(crate) fn limits_withheld_now() -> bool {
+    limits().retries > 0
+}
+
+/// Read again as soon as the page asks, as after a new answer about what pays.
+pub(crate) fn read_limits_soon() {
+    let mut state = limits();
+    (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+}
+
+fn limits() -> std::sync::MutexGuard<'static, Limits> {
+    LIMITS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the limits are being read now.
+pub(crate) fn reading_limits() -> bool {
+    limits().running.as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+}
+
+/// Whether Claude Code has run in Typo before: it left the models it reported.
+pub(crate) fn ran_before() -> bool {
+    crate::resources::agent_dir().is_ok_and(|dir| dir.join(CACHE).is_file())
+}
+
+/// Read the limits in the background, while `/provider` is open. `in_use` is the model in use
+/// when Claude Code is the provider in use. Nothing is sent but `initialize` and `get_usage`.
+pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
+    let mut state = limits();
+    let running = state.running.as_ref().is_some_and(|(_, thread)| !thread.is_finished());
+    if running || state.checked.is_some_and(|at| at.elapsed() < LIMITS_CHECK) {
+        return;
+    }
+    state.checked = Some(Instant::now());
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    let answer = use_key().ok().flatten();
+    let check = LimitsCheck {
+        installed: installed(),
+        in_use: in_use.is_some(),
+        ran_before: dir.join(CACHE).is_file(),
+        unanswered_key: key_in_env().is_some() && answer.is_none(),
+        offline: crate::resources::offline(offline),
+        billed: billed(),
+        running,
+        read_ago: state.read.map(|at| at.elapsed()),
+        figures_ago: crate::plan_usage::updated(PROVIDER).map(|at| at.elapsed()),
+        wait: state.wait,
+    };
+    if !may_read_limits(&check) {
+        return;
+    }
+    // The model changes nothing here; a normal request names one too.
+    let model = in_use.map(str::to_owned).unwrap_or_else(|| {
+        cache(&dir)["models"].members().filter_map(|m| m["value"].as_str()).find(|id| *id != "default").unwrap_or("sonnet").to_owned()
+    });
+    state.read = Some(Instant::now());
+    if let Some((_, thread)) = state.running.take() {
+        let _ = thread.join();
+    }
+    let cancel = crate::provider::Cancellation::default();
+    let stop = cancel.clone();
+    let cwd = cwd.to_path_buf();
+    let thread = std::thread::spawn(move || read_limits(&cwd, &model, answer, &cancel));
+    state.running = Some((stop, thread));
+}
+
+/// The page closed: the read stops, and the program is stopped and reaped in the background.
+pub(crate) fn stop_limits() {
+    if let Some((stop, _)) = &limits().running {
+        stop.abort();
+    }
+}
+
+/// Typo is leaving: wait until the program has been stopped and reaped.
+pub(crate) fn end_limits() {
+    let running = limits().running.take();
+    if let Some((stop, thread)) = running {
+        stop.abort();
+        let _ = thread.join();
+    }
+}
+
+/// The arguments of a normal request, without a conversation to keep.
+fn limit_arguments(model: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--model", model,
+        "--no-session-persistence",
+    ].map(str::to_owned).into();
+    args.extend(loadout().0);
+    args
+}
+
+fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation) {
+    let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None) else { return };
+    let deadline = Instant::now() + LIMITS_TIMEOUT;
+    let mut withheld = false;
+    while Instant::now() < deadline && !stop.aborted() {
+        match claude.lines.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => {
+                let id = &line["response"]["request_id"];
+                if line["type"] == "control_response" && *id == "typo-2" {
+                    withheld = limits_withheld(&line["response"]["response"]);
+                }
+                if line["type"] == "rate_limit_event" {
+                    crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                }
+                if line["type"] == "control_response" && *id == "typo-1" {
+                    // Only another account forgets what is known: the same one keeps its figures.
+                    let now = Payer::of(&line["response"]["response"]["account"]);
+                    if now.is_some() && now != payer() {
+                        Payer::note(now);
+                    }
+                }
+                let last = line["type"] == "control_response" && *id == "typo-2";
+                if claude.serve(&line).is_err() || last {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    // Dropping it closes its input, then stops its process group and reaps it.
+    drop(claude);
+    let mut state = limits();
+    let (wait, retries) = after_read(withheld && !stop.aborted(), state.retries);
+    (state.wait, state.retries) = (Some(wait), retries);
 }
 
 /// Stream one reply: up to its tool calls, or to the end of the turn.
@@ -1099,6 +1318,66 @@ impl Drop for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_is_started_for_its_limits_only_when_the_user_chose_it() {
+        let chosen = LimitsCheck { installed: true, in_use: true, ..LimitsCheck::default() };
+        assert!(may_read_limits(&chosen));
+        assert!(may_read_limits(&LimitsCheck { in_use: false, ran_before: true, ..chosen }));
+        // Installed but never chosen in Typo, or not installed.
+        assert!(!may_read_limits(&LimitsCheck { in_use: false, ..chosen }));
+        assert!(!may_read_limits(&LimitsCheck { installed: false, ..chosen }));
+        // A key whose use the user has not decided, offline, a key or cloud pays, already running.
+        assert!(!may_read_limits(&LimitsCheck { unanswered_key: true, ..chosen }));
+        assert!(!may_read_limits(&LimitsCheck { offline: true, ..chosen }));
+        assert!(!may_read_limits(&LimitsCheck { billed: true, ..chosen }));
+        assert!(!may_read_limits(&LimitsCheck { running: true, ..chosen }));
+        // Once a minute, and not while a conversation's figures are fresh.
+        let ago = |s| Some(Duration::from_secs(s));
+        assert!(!may_read_limits(&LimitsCheck { read_ago: ago(59), ..chosen }));
+        assert!(may_read_limits(&LimitsCheck { read_ago: ago(60), ..chosen }));
+        assert!(!may_read_limits(&LimitsCheck { figures_ago: ago(30), ..chosen }));
+        assert!(may_read_limits(&LimitsCheck { figures_ago: ago(61), ..chosen }));
+    }
+
+    #[test]
+    fn withheld_limits_are_asked_for_again_twice_then_after_a_minute() {
+        assert_eq!(after_read(true, 0), (LIMITS_RETRY, 1));
+        assert_eq!(after_read(true, 1), (LIMITS_RETRY, 2));
+        assert_eq!(after_read(true, 2), (LIMITS_EVERY, 0));
+        assert_eq!(after_read(false, 1), (LIMITS_EVERY, 0));
+        assert!((10..=15).contains(&LIMITS_RETRY.as_secs()));
+        // As Claude Code answered on 2026-12-29: limits exist, none given.
+        assert!(limits_withheld(&object! {rate_limits_available: true, rate_limits: Value::Null}));
+        assert!(!limits_withheld(&object! {rate_limits_available: true, rate_limits: {seven_day: {utilization: 88}}}));
+        assert!(!limits_withheld(&object! {rate_limits_available: false, rate_limits: Value::Null}));
+        // The shorter wait is what decides the next read.
+        let chosen = LimitsCheck { installed: true, in_use: true, read_ago: Some(Duration::from_secs(13)), ..LimitsCheck::default() };
+        assert!(!may_read_limits(&chosen));
+        assert!(may_read_limits(&LimitsCheck { wait: Some(LIMITS_RETRY), ..chosen }));
+    }
+
+    #[test]
+    fn claude_is_grouped_and_described_by_who_pays() {
+        assert!(is_subscription("Claude subscription"));
+        assert!(is_subscription("Claude Code sign-in"));
+        assert!(!is_subscription("Claude API key"));
+        assert!(!is_subscription("Claude cloud account"));
+        assert_eq!(status_words(false, false, "Claude Code sign-in"), "installed, not used yet");
+        assert_eq!(status_words(true, false, "Claude subscription"), "Claude subscription");
+        assert_eq!(status_words(false, true, "Claude Code sign-in"), "Claude Code sign-in");
+    }
+
+    #[test]
+    fn a_limits_read_keeps_no_conversation_and_loads_nothing_of_the_users() {
+        let args = limit_arguments("sonnet");
+        assert!(args.contains(&"--no-session-persistence".to_owned()));
+        for own in ["--setting-sources", "--strict-mcp-config", "--disable-slash-commands"] {
+            assert!(args.contains(&own.to_owned()), "{own}");
+        }
+        let at = args.iter().position(|a| a == "--setting-sources").unwrap();
+        assert_eq!(args[at + 1], "");
+    }
 
     #[test]
     fn handing_over_two_images_in_a_row_adds_no_empty_text() {

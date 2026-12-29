@@ -59,9 +59,11 @@ def lists(send):
     assert "parent-folder-name-)" in re.sub(r"[\s│]", "", saved), saved
     send("\x1b", "ask me first")
     # A provider's name leads to the row that connects one.
-    send("/provider\r", "Your providers")
-    screen = send("groq", "groq")
-    assert "+ Connect a provider" in screen and "No provider matches" not in screen, screen
+    send("/provider\r", "Search: press /")
+    # Letters are keys, as in /panel: "c" alone opens the ways to connect.
+    send("/groq", 'Nothing matches "groq"')
+    screen = send("\r", "+ Connect a provider")
+    assert "No provider matches" not in screen, screen
     send(b"\x15", "External coding agents")
     screen = send(b"\x1b[200~gsk_madeupmadeupmadeupmadeup\x1b[201~", "That looks like a key. Choose its provider")
     assert "gsk_" not in screen and "•••" not in screen, screen
@@ -73,8 +75,8 @@ def lists(send):
     send("zebra-1\r", "Context window")
     send("\x1b", "zebra-1")
     send("\x1b", "Add a model to which provider?")
-    send("\x1b", "Your providers")
-    send(b"\x15", "External coding agents")
+    send("\x1b", "Search: press /")
+    send("c", "External coding agents")
     send("external coding", "External coding agents")
     send("\r", "Add your own")
     send("add your own", "Add your own")

@@ -114,7 +114,8 @@ with tempfile.TemporaryDirectory() as tmp:
         # /provider -> custom server -> offline model setup (ollama / qwen3:32b)
         buf.clear()
         os.write(m, b"/provider\r")
-        wait_for(b"External coding agents")
+        # The overview's own row, whether or not Claude Code is installed and listed above it.
+        wait_for(b"Connect another")
         buf.clear()
         os.write(m, b"\x1b[27;1:1u")
         # Only what the dialog covered is painted again, so wait for the chat behind it.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.55
+
+- **Zero-curl TIMP setup & full in-TUI wallet commands.** `/timp setup` (and `typo timp setup`) now automatically installs the local `timp` verifier + SHA-256-verified NVIDIA `nvattest 2.1.0` when missing, creates your Base wallet, and displays the funding QR code with suggested amounts — without interrupting regular non-TIMP Typo users on startup.
+- **All TIMP wallet commands inside Typo:** added `/timp reclaim` and `/timp withdraw <0xDestination> [--confirm]` (preview by default) right inside the TUI, plus `typo timp reclaim` on the CLI.
+- **Zero-env `nvattest` discovery:** Typo prepends the verifier's `bin/` directory to the spawned proxy `PATH` so GPU attestation works out of the box without editing shell profiles.
+
 ## 0.1.54
 
 - **TIMP defaults to Base mainnet production contracts and adds `/timp setup`.** Typo now defaults TIMP to Base mainnet (`8453`, `https://base-rpc.publicnode.com`) with the production `MarketChannel`, `ProviderMarket`, and bundled market policy for `Jaython/Qwen4-35B-A3B-FP8-Uncensored`. Run `/timp setup` directly inside Typo to create a wallet and display the Base funding address and QR code.

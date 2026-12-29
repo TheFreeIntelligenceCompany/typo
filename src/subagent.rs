@@ -718,6 +718,7 @@ impl SubagentRecord {
             "status": self.status.as_str(),
             "snippet": self.latest_snippet(),
             "toolCalls": tool_calls,
+            "typoAnswered": answer::answers_json(&self.answered),
             "messagesCount": self.messages_count,
             "usage": self.usage.to_json(),
             "elapsedMs": self.elapsed_ms(),
@@ -928,6 +929,7 @@ fn record_json(r: &SubagentRecord) -> Value {
         error: r.error.clone(),
         pid: r.pid,
         resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        typoAnswered: answer::answers_json(&r.answered),
     }
 }
 
@@ -950,7 +952,8 @@ pub struct SubagentManager {
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
     /// The parent session's own model, which answers its agents' routine questions.
     /// `None` (no connection, a client that answers approvals itself) sends every question up.
-    coordinator: Mutex<Option<answer::Coordinator>>,
+    /// With the `provider/model` it asks, so a switch can be checked.
+    coordinator: Mutex<Option<(String, answer::Coordinator)>>,
     /// The user's own recent messages, given to the coordinator.
     user_said: Mutex<Vec<String>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
@@ -1451,6 +1454,9 @@ impl SubagentManager {
             if d["usage"].is_object() {
                 existing.usage = SubagentUsage::from_json(&d["usage"]);
             }
+            if d["typoAnswered"].is_array() {
+                existing.answered = answer::answers_from_json(&d["typoAnswered"]);
+            }
             if d["toolCalls"].is_array() {
                 existing.tool_calls = d["toolCalls"]
                     .members()
@@ -1475,7 +1481,7 @@ impl SubagentManager {
                 sent: None,
                 in_line: false,
                 stream_chars: 0,
-                answered: Vec::new(),
+                answered: answer::answers_from_json(&d["typoAnswered"]),
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -1773,8 +1779,13 @@ impl SubagentManager {
 
     /// The parent session's model for answering its agents' questions, or `None` to send
     /// every question to the user (or deny it where nobody can be asked).
-    pub(crate) fn set_coordinator(&self, coordinator: Option<answer::Coordinator>) {
+    pub(crate) fn set_coordinator(&self, coordinator: Option<(String, answer::Coordinator)>) {
         *self.coordinator.lock().unwrap() = coordinator;
+    }
+
+    /// The `provider/model` that answers agents' questions now, if any.
+    pub(crate) fn coordinator_model(&self) -> Option<String> {
+        self.coordinator.lock().unwrap().as_ref().map(|(model, _)| model.clone())
     }
 
     /// The user's own recent messages in this session, for the coordinator.
@@ -1794,17 +1805,23 @@ impl SubagentManager {
         reason: &str,
         mode_only: bool,
         stopped: &dyn Fn() -> bool,
+        // Set only while the user is asked: time spent with the model counts toward the
+        // agent's time limit, time waiting for a person does not.
+        asking: &AtomicBool,
         on_update: &F,
     ) -> (PromptChoice, Option<String>) {
         let tool = &*crate::interactive::strip_ansi_and_controls(tool, false);
         if !spec.policy.can_ask || stopped() {
             return (PromptChoice::Deny, None);
         }
-        let coordinator = self.coordinator.lock().unwrap().clone();
+        // Read when the question arrives: the session's model as it is now.
+        let coordinator = self.coordinator.lock().unwrap().as_ref().map(|(_, c)| c.clone());
         let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only) {
             Some(why) => why,
             None => match &coordinator {
                 None => String::new(),
+                // Checked right before each request: the limit may have been reached since.
+                Some(_) if self.spend_left().is_err() => "The spending limit is reached.".into(),
                 Some(coordinator) => {
                     self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("checking with Typo: {tool}")), on_update);
                     let prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &spec.cwd, tool, args);
@@ -1839,6 +1856,7 @@ impl SubagentManager {
             ("", w) => w.to_owned(),
             (r, w) => format!("{r}\n{w}"),
         };
+        asking.store(true, Ordering::Relaxed);
         let choice = crate::permissions::prompt_child_approval(
             &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
             &spec.cwd,
@@ -1848,6 +1866,7 @@ impl SubagentManager {
             stopped,
         )
         .unwrap_or(PromptChoice::Deny);
+        asking.store(false, Ordering::Relaxed);
         self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
         (choice, None)
     }
@@ -2210,7 +2229,7 @@ impl SubagentManager {
             sent: None,
             in_line: false,
             stream_chars: 0,
-            answered: Vec::new(),
+            answered: answer::answers_from_json(&item["typoAnswered"]),
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -4318,11 +4337,9 @@ impl SubagentManager {
             if !spec.policy.can_ask || cancel.aborted() {
                 return false;
             }
-            asking.store(true, Ordering::Relaxed);
             // An outside harness says only that it wants approval, not why: never a
             // routine mode question, so the hard rules send it to the user.
-            let (choice, _) = self.answer_child(spec, tool, args, "", false, &|| cancel.aborted(), on_update);
-            asking.store(false, Ordering::Relaxed);
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, &|| cancel.aborted(), &asking, on_update);
             if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
@@ -4815,7 +4832,6 @@ impl SubagentManager {
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
-                    asking.store(true, Ordering::Relaxed);
                     // Only a child that says the permission mode alone asked may be answered
                     // by the coordinator; a missing field means the user is asked.
                     let (choice, refusal) = self.answer_child(
@@ -4825,9 +4841,9 @@ impl SubagentManager {
                         event["reason"].as_str().unwrap_or(""),
                         event["modeOnly"] == true,
                         &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
+                        &asking,
                         on_update,
                     );
-                    asking.store(false, Ordering::Relaxed);
                     let mut reply = object! {
                         "type": "permission_response",
                         id: event["id"].clone(),

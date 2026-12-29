@@ -555,6 +555,7 @@ fn refresh_current_provider(agent: &mut Agent, provider: &str) -> Result<(), Err
     if let Some(old) = agent.connection.take_if(|c| c.provider == provider) {
         // The credential on disk has already changed. Never fall back to
         // the old authenticated connection when reloading fails.
+        agent.publish_coordinator();
         let mut next = Connection::load(
             provider,
             &old.model,
@@ -563,6 +564,7 @@ fn refresh_current_provider(agent: &mut Agent, provider: &str) -> Result<(), Err
         )?;
         next.thinking = old.thinking;
         agent.connection = Some(next);
+        agent.publish_coordinator();
     }
     Ok(())
 }

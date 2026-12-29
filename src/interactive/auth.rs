@@ -477,6 +477,7 @@ pub(super) fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), E
     {
         // A failed reload must not leave an old account connected.
         let old = agent.connection.take().unwrap();
+        agent.publish_coordinator();
         let mut next = Connection::load(
             &active,
             &old.model,
@@ -485,6 +486,7 @@ pub(super) fn refresh_current(agent: &mut Agent, provider: &str) -> Result<(), E
         )?;
         next.thinking = old.thinking;
         agent.connection = Some(next);
+        agent.publish_coordinator();
         if crate::freepi::is_freepi_provider(provider) {
             agent.sync_provider_tools()?;
         }
@@ -505,6 +507,7 @@ pub(super) fn after_removal(agent: &mut Agent, provider: &str) -> Result<&'stati
         return Ok("");
     }
     agent.connection = None;
+    agent.publish_coordinator();
     if crate::freepi::is_freepi_provider(provider) {
         agent.sync_provider_tools()?;
     }

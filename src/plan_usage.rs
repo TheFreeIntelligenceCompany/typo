@@ -373,6 +373,20 @@ mod tests {
     }
 
     #[test]
+    fn an_exhausted_plan_is_back_after_the_last_exhausted_window_resets() {
+        let mut plan = codex_plan(&json::object! {rate_limit:{
+            primary_window:{used_percent:100,limit_window_seconds:18000,reset_at:3600},
+            secondary_window:{used_percent:100,limit_window_seconds:604800,reset_at:90000}
+        }});
+        let row = |plan: &Plan, clock| crate::interactive::panel::usage_row(plan, clock, 0).unwrap().1;
+        assert_eq!(row(&plan, 0), "used up until 01:00 tomorrow");
+        plan.windows.reverse();
+        assert_eq!(row(&plan, 0), "used up until 01:00 tomorrow");
+        assert_eq!(row(&plan, 3600), "used up until 01:00 tomorrow");
+        assert_eq!(row(&plan, 90000), "100% left");
+    }
+
+    #[test]
     fn both_subscriptions_are_read_and_shown_alike() {
         // As Claude Code 2.1.358 answered `get_usage`, with the times moved.
         let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");

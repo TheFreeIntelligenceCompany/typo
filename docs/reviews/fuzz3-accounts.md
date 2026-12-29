@@ -38,7 +38,10 @@ Started from `50a8b7eb` on `cloudy-cloud/780eb922`. The line numbers below refer
 | Severity | Exact trigger | Where | Status | Regression |
 |---|---|---|---|---|
 | Low | With 99.7% of the five-hour limit used, the footer said `5h 0% left` and the switch offer said `Claude · work has 0% left.` while the usage row said `under 1% left`. | `src/plan_usage.rs:288`, `src/accounts.rs:401,416` | Fixed | `a_fraction_left_is_not_zero_in_the_footer_or_switch_offer` |
+| Medium | Both Codex windows are at 100%, resetting at 01:00 today and 01:00 tomorrow. The account row promised 01:00 today while the weekly limit would still block use. | `src/balance.rs:172` | Fixed | `an_exhausted_plan_is_back_after_the_last_exhausted_window_resets` |
 
 ### Checks
 
 - Seed `0x5eeda221` generated 30,000 Claude report JSON inputs with usage from 0 to 99.99%, in hundredths. Compared the footer and switch offer to the usage row. Of 289 positive balances below 1%, the footer rounded 129 to zero and the offer rounded 127 to zero. Across the whole run 437 cases disagreed, including rounding ties. The regression failed before the change and passed afterward. The focused library run passed 73 tests and the real terminal panel suite passed both tests.
+- Repeating the 30,000 inputs after the change gave zero differences.
+- Seed `0xc10c2026` generated 50,000 Codex JSON pairs of five-hour and weekly limits. Checked the usage row at the starting time, each reset, one hour before the start and one second after the start, in that order. Reference was the highest unexpired usage and the latest reset among exhausted windows. Of 250,000 readings, 37,149 had both exhausted. The original selected time was wrong 36,636 times and the displayed words differed 36,633 times. The regression failed before the change. The rerun had no differences, 74 focused library tests and both panel tests passed.

@@ -426,7 +426,8 @@ pub(crate) fn is_limit(message: &str) -> bool {
 /// Another Claude account to offer when the one in use is at its limit; see
 /// [`crate::accounts::other_account_at_limit`].
 pub(crate) fn other_account_at_limit() -> Option<(String, Option<String>)> {
-    crate::accounts::other_account_at_limit(PROVIDER, "Claude", |id| status_of(id).is_some_and(|status| !status.signed_in))
+    let accounts = crate::accounts::claude(&crate::resources::agent_dir().ok()?);
+    crate::accounts::other_account_at_limit(PROVIDER, "Claude", &accounts, |id| status_of(id).is_some_and(|status| !status.signed_in))
 }
 
 /// The user chose another Claude account: it is used from the next message.

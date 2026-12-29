@@ -52,6 +52,15 @@ fn claims(token: &str) -> Option<json::JsonValue> {
     json::parse(std::str::from_utf8(&decoded).ok()?).ok()
 }
 
+/// The ChatGPT workspace and user a token is for, as OpenAI's Codex tells sign-ins apart
+/// (`codex-rs/login/src/token_data.rs`); `None` unless both are said. Not secret.
+pub(crate) fn identity(token: &str) -> Option<(String, String)> {
+    let claims = claims(token)?;
+    let auth = &claims["https://api.openai.com/auth"];
+    let text = |value: &json::JsonValue| value.as_str().filter(|s| !s.is_empty()).map(str::to_owned);
+    Some((text(&auth["chatgpt_account_id"])?, text(&auth["chatgpt_user_id"]).or_else(|| text(&auth["user_id"]))?))
+}
+
 pub(crate) fn account_id(token: &str) -> Option<String> {
     let mut parts = token.split('.');
     let _header = parts.next()?;

@@ -297,11 +297,14 @@ pub(crate) fn credential_with_validity(
     // provider request and the write, so both implementations share one
     // rotation and a concurrent in-place Pi write cannot be read halfway.
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
-    let doc = resources::auth_config(dir)?;
-    // The account whose sign-in this is: the one in use, or a subagent's own. A switch while the
-    // refresh runs moves the record, and the refreshed sign-in goes back to it wherever it is.
-    let account = crate::account_records::account_for_request(dir, provider);
-    let mut credential = crate::account_records::record(&doc, provider, &account, &crate::accounts::in_use_id(dir, provider)).clone();
+    let mut doc = resources::auth_config(dir)?;
+    crate::account_records::reconcile(&mut doc, provider);
+    // The account whose sign-in this is: the one in use, or a subagent's own, by its id.
+    let account = crate::account_records::account_for_request(&doc, provider);
+    let mut credential = match &account {
+        Some(id) => crate::account_records::record(&doc, provider, id).clone(),
+        None => doc[provider].clone(),
+    };
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials
@@ -335,12 +338,14 @@ pub(crate) fn credential_with_validity(
             |doc| {
                 // Preserve a new login or logout which completed during the provider callback,
                 // and every other account's sign-in: only the record it came from is written.
-                let active = crate::accounts::in_use_id(dir, provider);
-                Ok(crate::account_records::write_back(doc, provider, &account, &active, &credential, &next))
+                crate::account_records::reconcile(doc, provider);
+                Ok(crate::account_records::write_back(doc, provider, account.as_deref(), &credential, &next))
             },
         )?;
-        let active = crate::accounts::in_use_id(dir, provider);
-        credential = crate::account_records::record(&latest, provider, &account, &active).clone();
+        credential = match &account {
+            Some(id) => crate::account_records::record(&latest, provider, id).clone(),
+            None => latest[provider].clone(),
+        };
         if validity.required && expires_soon(&credential, validity.trigger()) {
             return Err(format!(
                 "OAuth refresh returned a token that expires too soon for {provider}"

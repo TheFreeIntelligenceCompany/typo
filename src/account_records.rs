@@ -1,29 +1,262 @@
 //! Several sign-ins of one provider in auth.json, for example two ChatGPT accounts for Codex.
 //!
-//! The sign-in in use stays exactly where it always was, `auth[provider]`, so older versions of
-//! Typo and Pi keep working with it. The others are parked beside it in
-//! `auth["moreAccounts"][provider][<id>]`, by the id the account has in accounts.json. Older
-//! versions list only records with a `type`, so they leave `moreAccounts` alone, also when they
-//! refresh or replace the record in use. Which account the record in use belongs to is what
-//! accounts.json says is active.
+//! auth.json alone is the truth, so every change is one atomic write under the auth lock. The
+//! sign-in in use stays exactly where it always was, `auth[provider]`, so older versions of Typo
+//! and Pi keep working with it. Beside it, `auth["moreAccounts"][provider]` holds
+//! `inUse` (the id, name and identity of the account whose sign-in that is) and `parked` (the
+//! other accounts by id, each with its name, identity and sign-in). Older versions list only
+//! records with a `type`, so they leave `moreAccounts` alone.
 //!
-//! These rules work on the parsed file; callers read it again and write it under the auth lock.
+//! An identity is the ChatGPT workspace and user a sign-in's token names; it is not secret. It
+//! decides which saved account a sign-in belongs to. When it cannot be told, nothing is merged
+//! or overwritten: both are kept. Ids are random, never reused and never change.
 use crate::Error;
-use json::JsonValue as Value;
+use json::{JsonValue as Value, object};
+use std::path::Path;
 
 pub(crate) const PARKED: &str = "moreAccounts";
+const IN_USE: &str = "inUse";
+const OTHERS: &str = "parked";
 
-fn parked<'a>(doc: &'a mut Value, provider: &str) -> &'a mut Value {
+/// The workspace and user a ChatGPT sign-in is for, from its token; `Null` when either is not said.
+pub(crate) fn identity(sign_in: &Value) -> Value {
+    match sign_in["access"].as_str().and_then(crate::codex_responses::identity) {
+        Some((workspace, user)) => object! {workspace: workspace, user: user},
+        None => Value::Null,
+    }
+}
+
+/// Two identities are the same account only when both are known in full and equal.
+fn same(a: &Value, b: &Value) -> bool {
+    a["workspace"].as_str().is_some_and(|w| !w.is_empty()) && a["user"].as_str().is_some_and(|u| !u.is_empty())
+        && a["workspace"] == b["workspace"] && a["user"] == b["user"]
+}
+
+/// A new id: random, so it is never one an account had before.
+fn new_id(doc: &Value, provider: &str) -> String {
+    loop {
+        let mut bytes = [0u8; 6];
+        let _ = getrandom::getrandom(&mut bytes);
+        let id = format!("c{}", bytes.iter().map(|b| format!("{b:02x}")).collect::<String>());
+        let taken = id == crate::accounts::FIRST || doc[PARKED][provider][IN_USE]["id"] == id.as_str() || doc[PARKED][provider][OTHERS].has_key(&id);
+        if !taken {
+            return id;
+        }
+    }
+}
+
+fn store<'a>(doc: &'a mut Value, provider: &str) -> &'a mut Value {
     if !doc[PARKED].is_object() {
         doc[PARKED] = Value::new_object();
     }
     if !doc[PARKED][provider].is_object() {
         doc[PARKED][provider] = Value::new_object();
     }
+    if !doc[PARKED][provider][OTHERS].is_object() {
+        doc[PARKED][provider][OTHERS] = Value::new_object();
+    }
     &mut doc[PARKED][provider]
 }
 
+/// Brings the store in line with the sign-in in use, which an older Typo or `/logout` may have
+/// changed. A sign-in of a parked account makes it the one in use; an unknown one is a new
+/// account; a missing one leaves every parked account as it is, with none in use. Nothing saved
+/// is dropped: the account that was in use stays, parked without a sign-in, so it can be signed
+/// in again. Returns whether anything changed.
+pub(crate) fn reconcile(doc: &mut Value, provider: &str) -> bool {
+    let top = &doc[provider];
+    let known = &doc[PARKED][provider][IN_USE];
+    if !top.is_object() || top["type"] != "oauth" {
+        if known.is_null() {
+            return false;
+        }
+        park_without_sign_in(doc, provider);
+        return true;
+    }
+    let now = identity(top);
+    if known.is_object() && (same(&known["identity"], &now) || now.is_null() && known["identity"].is_null()) {
+        return false;
+    }
+    // Another sign-in than the one recorded: a parked account's, or a new account's.
+    let parked = doc[PARKED][provider][OTHERS].entries().find(|(_, entry)| same(&entry["identity"], &now)).map(|(id, _)| id.to_owned());
+    let entry = match parked {
+        Some(id) => {
+            let mut entry = store(doc, provider)[OTHERS].remove(&id);
+            entry.remove("record");
+            entry["id"] = id.into();
+            entry["identity"] = now;
+            entry
+        }
+        None => object! {id: new_id(doc, provider), name: "", identity: now},
+    };
+    park_without_sign_in(doc, provider);
+    store(doc, provider)[IN_USE] = entry;
+    true
+}
+
+/// The account recorded as in use lost its sign-in to another program: it stays, parked, with
+/// its id, name and identity and no sign-in.
+fn park_without_sign_in(doc: &mut Value, provider: &str) {
+    let mut entry = store(doc, provider).remove(IN_USE);
+    if let Some(id) = entry.remove("id").as_str().map(str::to_owned) {
+        store(doc, provider)[OTHERS][id.as_str()] = entry;
+    }
+}
+
+/// The accounts as the page and the footer show them, the one in use first.
+pub(crate) fn accounts(doc: &Value, provider: &str) -> crate::accounts::Accounts {
+    let mut list = Vec::new();
+    let mut active = String::new();
+    let entry = |id: &str, entry: &Value| crate::accounts::Account { id: id.to_owned(), name: entry["name"].as_str().map(crate::accounts::clean_name).filter(|n| !n.is_empty()).unwrap_or_else(|| "account".into()), dir: None };
+    let in_use = &doc[PARKED][provider][IN_USE];
+    if let Some(id) = in_use["id"].as_str() {
+        active = id.to_owned();
+        list.push(entry(id, in_use));
+    }
+    for (id, parked) in doc[PARKED][provider][OTHERS].entries() {
+        list.push(entry(id, parked));
+    }
+    crate::accounts::Accounts::of(list, active)
+}
+
+/// The sign-in of account `id`, wherever it is; `Null` when there is none.
+pub(crate) fn record<'a>(doc: &'a Value, provider: &str, id: &str) -> &'a Value {
+    if doc[PARKED][provider][IN_USE]["id"] == id {
+        &doc[provider]
+    } else {
+        &doc[PARKED][provider][OTHERS][id]["record"]
+    }
+}
+
+/// The id of the account in use, if one is.
+pub(crate) fn in_use(doc: &Value, provider: &str) -> Option<String> {
+    doc[PARKED][provider][IN_USE]["id"].as_str().map(str::to_owned)
+}
+
+/// Makes account `id` the one in use: its sign-in takes the place older versions read.
+pub(crate) fn use_account(doc: &mut Value, provider: &str, id: &str) -> Result<(), Error> {
+    if in_use(doc, provider).as_deref() == Some(id) {
+        return Ok(());
+    }
+    if !doc[PARKED][provider][OTHERS][id]["record"].is_object() {
+        return Err("That account has no sign-in saved.".into());
+    }
+    let mut next = store(doc, provider)[OTHERS].remove(id);
+    let record = next.remove("record");
+    if let Some(previous) = in_use(doc, provider) {
+        let mut parked = store(doc, provider).remove(IN_USE);
+        parked.remove("id");
+        parked["record"] = doc.remove(provider);
+        store(doc, provider)[OTHERS][previous.as_str()] = parked;
+    }
+    next["id"] = id.into();
+    doc[provider] = record;
+    store(doc, provider)[IN_USE] = next;
+    Ok(())
+}
+
+/// What a new sign-in did.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Added {
+    New(String),
+    Updated(String),
+}
+
+fn merge(target: &mut Value, sign_in: &Value) {
+    for (field, value) in sign_in.entries() {
+        target[field] = value.clone();
+    }
+}
+
+/// A sign-in that succeeded. One for a saved account (same identity) updates that account's
+/// sign-in, keeping fields Typo does not know; any other is a new account. With `use_it`, as
+/// for `/login`, it becomes the one in use and the previous one is parked; otherwise it is
+/// parked, unless nothing is in use.
+pub(crate) fn add(doc: &mut Value, provider: &str, sign_in: &Value, use_it: bool) -> Result<Added, Error> {
+    reconcile(doc, provider);
+    let who = identity(sign_in);
+    let saved = in_use(doc, provider).filter(|_| same(&doc[PARKED][provider][IN_USE]["identity"], &who))
+        .or_else(|| doc[PARKED][provider][OTHERS].entries().find(|(_, entry)| same(&entry["identity"], &who)).map(|(id, _)| id.to_owned()));
+    if let Some(id) = saved {
+        if in_use(doc, provider).as_deref() == Some(id.as_str()) {
+            merge(&mut doc[provider], sign_in);
+        } else {
+            merge(&mut store(doc, provider)[OTHERS][id.as_str()]["record"], sign_in);
+            if use_it {
+                use_account(doc, provider, &id)?;
+            }
+        }
+        return Ok(Added::Updated(id));
+    }
+    let id = new_id(doc, provider);
+    let entry = object! {name: "", identity: who};
+    if in_use(doc, provider).is_none() && !doc[provider].is_object() {
+        doc[provider] = sign_in.clone();
+        let mut entry = entry;
+        entry["id"] = id.as_str().into();
+        store(doc, provider)[IN_USE] = entry;
+    } else {
+        let mut entry = entry;
+        entry["record"] = sign_in.clone();
+        store(doc, provider)[OTHERS][id.as_str()] = entry;
+        if use_it {
+            use_account(doc, provider, &id)?;
+        }
+    }
+    Ok(Added::New(id))
+}
+
+/// Renames account `id`; nothing else changes.
+pub(crate) fn rename(doc: &mut Value, provider: &str, id: &str, name: &str) -> Result<(), Error> {
+    let name = crate::accounts::clean_name(name);
+    let target = if in_use(doc, provider).as_deref() == Some(id) { &mut store(doc, provider)[IN_USE] } else { &mut store(doc, provider)[OTHERS][id] };
+    if !target.is_object() || name.is_empty() {
+        return Err("That account is no longer saved.".into());
+    }
+    target["name"] = name.into();
+    Ok(())
+}
+
+/// Removes account `id` and its sign-in only. When it is the one in use, a parked account takes
+/// its place, keeping its own id; with none left the provider is signed out, as before.
+pub(crate) fn remove(doc: &mut Value, provider: &str, id: &str) -> Result<Option<String>, Error> {
+    if in_use(doc, provider).as_deref() != Some(id) {
+        if !doc[PARKED][provider][OTHERS].has_key(id) {
+            return Err("That account is no longer saved.".into());
+        }
+        store(doc, provider)[OTHERS].remove(id);
+        tidy(doc, provider);
+        return Ok(None);
+    }
+    doc.remove(provider);
+    store(doc, provider).remove(IN_USE);
+    let next = doc[PARKED][provider][OTHERS].entries().next().map(|(id, _)| id.to_owned());
+    if let Some(next) = &next {
+        use_account(doc, provider, next)?;
+    }
+    tidy(doc, provider);
+    Ok(next)
+}
+
+/// `/logout` of the account `id` that was confirmed: only when it is still the one in use. The
+/// others stay, reachable on `/provider`.
+pub(crate) fn logout(doc: &mut Value, provider: &str, id: Option<&str>) -> Result<(), Error> {
+    reconcile(doc, provider);
+    if in_use(doc, provider).as_deref() != id {
+        return Err("The account in use changed since you confirmed. Nothing was signed out.".into());
+    }
+    doc.remove(provider);
+    if doc[PARKED][provider].is_object() {
+        store(doc, provider).remove(IN_USE);
+    }
+    tidy(doc, provider);
+    Ok(())
+}
+
 fn tidy(doc: &mut Value, provider: &str) {
+    if doc[PARKED][provider][OTHERS].is_object() && doc[PARKED][provider][OTHERS].is_empty() {
+        doc[PARKED][provider].remove(OTHERS);
+    }
     if doc[PARKED][provider].is_object() && doc[PARKED][provider].is_empty() {
         doc[PARKED].remove(provider);
     }
@@ -32,67 +265,19 @@ fn tidy(doc: &mut Value, provider: &str) {
     }
 }
 
-/// The sign-in of account `id`, wherever it is.
-pub(crate) fn record<'a>(doc: &'a Value, provider: &str, id: &str, active: &str) -> &'a Value {
-    if id == active { &doc[provider] } else { &doc[PARKED][provider][id] }
-}
-
-/// The ids of parked sign-ins.
-pub(crate) fn parked_ids(doc: &Value, provider: &str) -> Vec<String> {
-    doc[PARKED][provider].entries().filter(|(_, record)| record.is_object()).map(|(id, _)| id.to_owned()).collect()
-}
-
-/// The account in use becomes `to`: the record in use is parked under `from`, and `to`'s record
-/// takes its place. Nothing changes when `to` has no sign-in.
-pub(crate) fn switch(doc: &mut Value, provider: &str, from: &str, to: &str) -> Result<(), Error> {
-    if from == to {
-        return Ok(());
-    }
-    if !doc[PARKED][provider][to].is_object() {
-        return Err("That account has no sign-in saved.".into());
-    }
-    let next = parked(doc, provider).remove(to);
-    let previous = doc.remove(provider);
-    if previous.is_object() {
-        parked(doc, provider)[from] = previous;
-    }
-    doc[provider] = next;
-    tidy(doc, provider);
-    Ok(())
-}
-
-/// Saves a new sign-in for account `id` beside the others, or as the one in use when the
-/// provider has none.
-pub(crate) fn add(doc: &mut Value, provider: &str, id: &str, active: &str, sign_in: Value) {
-    if id == active || !doc[provider].is_object() {
-        doc[provider] = sign_in;
-    } else {
-        parked(doc, provider)[id] = sign_in;
-    }
-}
-
-/// The account whose sign-in is for the same vendor account as `sign_in` (same `accountId`).
-pub(crate) fn same_account(doc: &Value, provider: &str, active: &str, sign_in: &Value) -> Option<String> {
-    let wanted = sign_in["accountId"].as_str().filter(|id| !id.is_empty())?;
-    if doc[provider]["accountId"].as_str() == Some(wanted) {
-        return Some(active.to_owned());
-    }
-    doc[PARKED][provider].entries().find(|(_, record)| record["accountId"].as_str() == Some(wanted)).map(|(id, _)| id.to_owned())
-}
-
-/// Writes a refreshed sign-in back to the record it came from, found by its id: in use or parked
-/// now, whichever it is after a switch. Fields Typo does not know are kept. Returns false, and
-/// writes nothing, when that record changed since it was read (another process refreshed it, or
-/// it was signed in again or removed).
-pub(crate) fn write_back(doc: &mut Value, provider: &str, id: &str, active: &str, before: &Value, next: &Value) -> bool {
-    let target = if id == active { &mut doc[provider] } else { &mut doc[PARKED][provider][id] };
+/// Writes a refreshed sign-in back to account `id`'s record, wherever it is now. Fields Typo
+/// does not know are kept for Codex. Returns false, and writes nothing, when that record changed
+/// since it was read.
+pub(crate) fn write_back(doc: &mut Value, provider: &str, id: Option<&str>, before: &Value, next: &Value) -> bool {
+    let target = match id {
+        Some(id) if in_use(doc, provider).as_deref() != Some(id) => &mut doc[PARKED][provider][OTHERS][id]["record"],
+        _ => &mut doc[provider],
+    };
     if !target.is_object() || target != before {
         return false;
     }
     if provider == crate::plan_usage::CODEX {
-        for (field, value) in next.entries() {
-            target[field] = value.clone();
-        }
+        merge(target, next);
     } else {
         // Other providers keep what their refresh gives, as always.
         *target = next.clone();
@@ -100,80 +285,47 @@ pub(crate) fn write_back(doc: &mut Value, provider: &str, id: &str, active: &str
     true
 }
 
-/// Removes account `id`'s sign-in only. When it is the one in use, a parked one takes its place
-/// and its id is returned; with none left the provider is signed out, as before.
-pub(crate) fn remove(doc: &mut Value, provider: &str, id: &str, active: &str) -> Option<String> {
-    if id != active {
-        if doc[PARKED][provider].is_object() {
-            doc[PARKED][provider].remove(id);
-        }
-        tidy(doc, provider);
-        return None;
-    }
-    doc.remove(provider);
-    let next = parked_ids(doc, provider).into_iter().next()?;
-    doc[provider] = parked(doc, provider).remove(&next);
-    tidy(doc, provider);
-    Some(next)
+/// Reads auth.json with the store brought in line, without writing. A damaged file is an error.
+pub(crate) fn read(dir: &Path, provider: &str) -> Result<Value, Error> {
+    let mut doc = crate::resources::auth_config(dir)?;
+    reconcile(&mut doc, provider);
+    Ok(doc)
+}
+
+/// One change of the accounts of `provider`: read again under the auth lock, brought in line,
+/// changed, and written at once.
+pub(crate) fn change<T>(dir: &Path, provider: &str, apply: impl FnOnce(&mut Value) -> Result<T, Error>) -> Result<T, Error> {
+    let mut out = None;
+    crate::resources::update_auth_json(dir, |doc| {
+        reconcile(doc, provider);
+        out = Some(apply(doc)?);
+        Ok(true)
+    })?;
+    out.ok_or_else(|| "auth.json was not changed".into())
 }
 
 /// The account a request of this process uses: the one in use, except that a subagent keeps
-/// the account that was in use at its first request for as long as it runs.
-pub(crate) fn account_for_request(dir: &std::path::Path, provider: &str) -> String {
+/// the account its parent started it with, or the one in use at its first request.
+pub(crate) fn account_for_request(doc: &Value, provider: &str) -> Option<String> {
     use std::{collections::BTreeMap, sync::Mutex};
     static PINNED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
-    let in_use = crate::accounts::in_use_id(dir, provider);
+    let now = in_use(doc, provider);
     let subagent = std::env::var_os(crate::subagent::ENV_SUBAGENT_ID).is_some_and(|id| !id.is_empty());
-    if !subagent || !crate::accounts::several(provider) {
-        return in_use;
+    if !subagent || provider != crate::plan_usage::CODEX {
+        return now;
     }
-    // The account its parent started it with, also when it is continued; else the one in use at
-    // its first request.
     let mut pinned = PINNED.lock().unwrap_or_else(|e| e.into_inner());
-    let from_parent = crate::accounts::pinned_here(dir, provider);
-    pinned.entry(provider.to_owned()).or_insert_with(|| from_parent.unwrap_or(in_use)).clone()
-}
-
-/// A sign-in from `/login` for `provider`. The same vendor account as the one in use updates it
-/// in place, as always; one of the parked accounts is updated and becomes the one in use; a new
-/// one is added as another account and used, with the previous one parked. A record in use that
-/// does not say which account it is is replaced, as before.
-pub(crate) fn login(doc: &mut Value, provider: &str, accounts: &mut crate::accounts::Accounts, mut sign_in: Value) {
-    let active = accounts.active.clone();
-    crate::connection::keep_extra_keys(&doc[provider], &mut sign_in);
-    let says_who = doc[provider]["accountId"].as_str().is_some_and(|id| !id.is_empty()) && sign_in["accountId"].is_string();
-    if !doc[provider].is_object() || !says_who {
-        doc[provider] = sign_in;
-        return;
-    }
-    match same_account(doc, provider, &active, &sign_in) {
-        Some(id) if id == active => doc[provider] = sign_in,
-        Some(id) => {
-            doc[PARKED][provider][id.as_str()] = sign_in;
-            if switch(doc, provider, &active, &id).is_ok() {
-                accounts.choose(&id);
-            }
-        }
-        None => {
-            let id = accounts.add("", None);
-            let previous = doc.remove(provider);
-            parked(doc, provider)[active.as_str()] = previous;
-            doc[provider] = sign_in;
-            accounts.choose(&id);
-        }
-    }
-}
-
-/// Whether account `id` of `provider` has a sign-in saved.
-pub(crate) fn signed_in(dir: &std::path::Path, provider: &str, id: &str) -> bool {
-    let active = crate::accounts::in_use_id(dir, provider);
-    crate::resources::usable_auth_config(dir).is_ok_and(|auth| record(&auth, provider, id, &active)["access"].is_string())
+    let from_parent = crate::accounts::pin_from_parent(provider).filter(|id| record(doc, provider, id).is_object());
+    let id = pinned.entry(provider.to_owned()).or_insert_with(|| from_parent.or(now.clone()).unwrap_or_default()).clone();
+    (!id.is_empty()).then_some(id)
 }
 
 /// The Codex account to offer when the one in use is at its limit.
 pub(crate) fn codex_at_limit() -> Option<(String, Option<String>)> {
     let dir = crate::resources::agent_dir().ok()?;
-    crate::accounts::other_account_at_limit(crate::plan_usage::CODEX, "Codex", |id| !signed_in(&dir, crate::plan_usage::CODEX, id))
+    let doc = read(&dir, crate::plan_usage::CODEX).ok()?;
+    let accounts = accounts(&doc, crate::plan_usage::CODEX);
+    crate::accounts::other_account_at_limit(crate::plan_usage::CODEX, "Codex", &accounts, |id| !record(&doc, crate::plan_usage::CODEX, id)["access"].is_string())
 }
 
 /// Whether a failed Codex reply says the account in use reached its limit.
@@ -181,88 +333,18 @@ pub(crate) fn codex_limit(message: &str) -> bool {
     message.contains("You have hit your ChatGPT usage limit")
 }
 
-/// Makes account `to` of `provider` the one in use: its sign-in takes the place older versions
-/// read, and accounts.json says so, both under the auth lock.
-pub(crate) fn use_account(dir: &std::path::Path, provider: &str, to: &str) -> Result<(), Error> {
-    crate::resources::update_auth_json(dir, |doc| {
-        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
-        if accounts.active == to {
-            return Ok(false);
-        }
-        switch(doc, provider, &accounts.active, to)?;
-        accounts.choose(to);
-        crate::accounts::save(dir, provider, &accounts)?;
-        Ok(true)
-    })?;
-    crate::plan_usage::forget(provider);
-    Ok(())
-}
-
-/// Saves a sign-in that succeeded beside the others. The same vendor account as one already
-/// saved updates that one instead of adding a double. Returns its id and whether it is new.
-pub(crate) fn add_sign_in(dir: &std::path::Path, provider: &str, sign_in: Value) -> Result<(String, bool), Error> {
-    let mut added = (String::new(), false);
-    crate::resources::update_auth_json(dir, |doc| {
-        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
-        if !doc[provider].is_object() {
-            // Signed out: this one is the sign-in in use, as with /login.
-            doc[provider] = sign_in.clone();
-            added = (accounts.active.clone(), false);
-            return Ok(true);
-        }
-        match same_account(doc, provider, &accounts.active, &sign_in) {
-            Some(id) => {
-                let target = if id == accounts.active { &mut doc[provider] } else { &mut doc[PARKED][provider][id.as_str()] };
-                for (field, value) in sign_in.entries() {
-                    target[field] = value.clone();
-                }
-                added = (id, false);
-            }
-            None => {
-                let id = accounts.add("", None);
-                add(doc, provider, &id, &accounts.active, sign_in.clone());
-                crate::accounts::save(dir, provider, &accounts)?;
-                added = (id, true);
-            }
-        }
-        Ok(true)
-    })?;
-    Ok(added)
-}
-
-/// Removes account `id`'s sign-in only; see [`remove`]. When the first account goes, the one
-/// left in use takes its place as the first, so the record in use always has an entry.
-pub(crate) fn remove_account(dir: &std::path::Path, provider: &str, id: &str) -> Result<(), Error> {
-    crate::resources::update_auth_json(dir, |doc| {
-        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
-        let active = accounts.active.clone();
-        let next = remove(doc, provider, id, &active);
-        if id != crate::accounts::FIRST {
-            accounts.remove(id);
-            if let Some(next) = &next {
-                accounts.choose(next);
-            }
-        } else if let Some(heir) = if active == crate::accounts::FIRST { next } else { Some(active) } {
-            let name = accounts.list.iter().find(|a| a.id == heir).map(|a| a.name.clone()).unwrap_or_default();
-            accounts.remove(&heir);
-            accounts.list[0].name = name;
-            accounts.active = crate::accounts::FIRST.into();
-        }
-        crate::accounts::save(dir, provider, &accounts)?;
-        Ok(true)
-    })?;
-    crate::plan_usage::forget(provider);
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use json::object;
+    use base64::Engine;
 
-    // Made-up strings only.
-    fn sign_in(name: &str) -> Value {
-        object! {"type":"oauth",access:format!("access-{name}"),refresh:format!("refresh-{name}"),expires:1,accountId:format!("acct-{name}")}
+    const P: &str = "openai-codex";
+
+    /// A made-up sign-in whose made-up token names `workspace` and `user`.
+    fn sign_in(workspace: &str, user: &str, tag: &str) -> Value {
+        let claims = object! {"https://api.openai.com/auth":{chatgpt_account_id:workspace,chatgpt_user_id:user}};
+        let token = format!("made-up.{}.made-up", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.dump()));
+        object! {"type":"oauth",access:token,refresh:format!("refresh-{tag}"),expires:1,accountId:workspace}
     }
 
     fn temp(name: &str) -> std::path::PathBuf {
@@ -272,147 +354,145 @@ mod tests {
         dir
     }
 
-    fn file(dir: &std::path::Path) -> Value {
-        crate::resources::auth_config(dir).unwrap()
+    #[test]
+    fn a_file_of_an_older_version_becomes_one_account_in_place() {
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one"),openai:{"type":"api_key",key:"k"}};
+        assert!(reconcile(&mut doc, P));
+        let id = in_use(&doc, P).unwrap();
+        assert_ne!(id, crate::accounts::FIRST);
+        assert_eq!(record(&doc, P, &id)["refresh"], "refresh-one");
+        assert!(!reconcile(&mut doc, P), "stable once recorded");
     }
 
     #[test]
-    fn signing_in_switching_and_removing_keep_the_files_together() {
-        let dir = temp("together");
-        std::fs::write(dir.join("auth.json"), object! {"openai-codex":sign_in("one"),openai:{"type":"api_key",key:"k"}}.dump()).unwrap();
-        let (two, new) = add_sign_in(&dir, "openai-codex", sign_in("two")).unwrap();
-        assert!(new);
-        // The same ChatGPT account again updates it, never a double.
-        let mut again = sign_in("two");
-        again["access"] = "access-two-again".into();
-        assert_eq!(add_sign_in(&dir, "openai-codex", again).unwrap(), (two.clone(), false));
-        assert_eq!(file(&dir)[PARKED]["openai-codex"][two.as_str()]["access"], "access-two-again");
-        use_account(&dir, "openai-codex", &two).unwrap();
-        assert_eq!(file(&dir)["openai-codex"]["access"], "access-two-again");
-        assert_eq!(crate::accounts::in_use_id(&dir, "openai-codex"), two);
-        // Removing the first, parked: the one in use becomes the first.
-        remove_account(&dir, "openai-codex", crate::accounts::FIRST).unwrap();
-        let accounts = crate::accounts::load(&dir, "openai-codex", "main");
-        assert_eq!((accounts.list.len(), accounts.active.as_str()), (1, crate::accounts::FIRST));
-        assert_eq!(file(&dir)["openai-codex"]["access"], "access-two-again");
-        assert!(!file(&dir).has_key(PARKED));
-        // The last one: signed out, other providers kept.
-        remove_account(&dir, "openai-codex", crate::accounts::FIRST).unwrap();
-        assert!(!file(&dir).has_key("openai-codex") && file(&dir)["openai"]["key"] == "k");
+    fn two_users_of_one_workspace_are_two_accounts() {
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};
+        let second = add(&mut doc, P, &sign_in("w", "u2", "two"), false).unwrap();
+        assert!(matches!(second, Added::New(_)));
+        assert_eq!(accounts(&doc, P).list.len(), 2);
+        assert_eq!(doc[P]["refresh"], "refresh-one", "the first is untouched");
+        // Same workspace and user again: that account is updated, unknown fields kept.
+        doc[P]["note"] = "kept".into();
+        let first = in_use(&doc, P).unwrap();
+        assert_eq!(add(&mut doc, P, &sign_in("w", "u1", "one-new"), false).unwrap(), Added::Updated(first));
+        assert_eq!((doc[P]["refresh"].as_str(), doc[P]["note"].as_str()), (Some("refresh-one-new"), Some("kept")));
+        // Without an identity nothing is merged: kept as another account.
+        let mut unknown = sign_in("w", "u1", "x");
+        unknown["access"] = "made-up-opaque".into();
+        assert!(matches!(add(&mut doc, P, &unknown, false).unwrap(), Added::New(_)));
+        assert_eq!(accounts(&doc, P).list.len(), 3);
+    }
+
+    #[test]
+    fn switching_moves_records_and_keeps_ids() {
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};
+        reconcile(&mut doc, P);
+        let one = in_use(&doc, P).unwrap();
+        let Added::New(two) = add(&mut doc, P, &sign_in("w2", "u2", "two"), false).unwrap() else { panic!() };
+        use_account(&mut doc, P, &two).unwrap();
+        assert_eq!((doc[P]["refresh"].as_str(), in_use(&doc, P)), (Some("refresh-two"), Some(two.clone())));
+        assert_eq!(record(&doc, P, &one)["refresh"], "refresh-one");
+        assert!(use_account(&mut doc, P, "nobody").is_err());
+        // Removing the one in use: the parked one takes its place under its own id.
+        assert_eq!(remove(&mut doc, P, &two).unwrap(), Some(one.clone()));
+        assert_eq!((in_use(&doc, P), doc[P]["refresh"].as_str()), (Some(one.clone()), Some("refresh-one")));
+        assert_eq!(remove(&mut doc, P, &one).unwrap(), None);
+        assert!(!doc.has_key(P) && !doc.has_key(PARKED));
+    }
+
+    #[test]
+    fn an_older_version_changing_the_sign_in_never_mixes_accounts() {
+        let mut doc = object! {"openai-codex":sign_in("w", "a", "a")};
+        reconcile(&mut doc, P);
+        let a = in_use(&doc, P).unwrap();
+        rename(&mut doc, P, &a, "personal").unwrap();
+        let Added::New(b) = add(&mut doc, P, &sign_in("w", "b", "b"), false).unwrap() else { panic!() };
+        // An older Typo signs in to C in place: C is a new account, not "personal".
+        doc[P] = sign_in("w", "c", "c");
+        assert!(reconcile(&mut doc, P));
+        let c = in_use(&doc, P).unwrap();
+        assert!(c != a && c != b);
+        assert_eq!(accounts(&doc, P).list.iter().find(|x| x.id == c).unwrap().name, "account");
+        assert_eq!(record(&doc, P, &b)["refresh"], "refresh-b", "B is kept");
+        // It signs in to B in place: B becomes the one in use, under B's id and name.
+        doc[P] = sign_in("w", "b", "b-new");
+        reconcile(&mut doc, P);
+        assert_eq!(in_use(&doc, P), Some(b.clone()));
+        // C lost its sign-in to the older version: it stays, not signed in.
+        assert!(record(&doc, P, &c).is_null() && accounts(&doc, P).list.iter().any(|x| x.id == c));
+        // `/logout` by an older version: nothing in use, every account still listed.
+        doc.remove(P);
+        assert!(reconcile(&mut doc, P));
+        assert_eq!(in_use(&doc, P), None);
+        assert_eq!(accounts(&doc, P).list.len(), 3);
+        // Signing in to C again finds C.
+        assert_eq!(add(&mut doc, P, &sign_in("w", "c", "c2"), true).unwrap(), Added::Updated(c.clone()));
+        assert_eq!((in_use(&doc, P), doc[P]["refresh"].as_str()), (Some(c), Some("refresh-c2")));
+    }
+
+    #[test]
+    fn logout_signs_out_only_the_confirmed_account() {
+        let mut doc = object! {"openai-codex":sign_in("w", "a", "a")};
+        reconcile(&mut doc, P);
+        let a = in_use(&doc, P).unwrap();
+        let Added::New(b) = add(&mut doc, P, &sign_in("w", "b", "b"), false).unwrap() else { panic!() };
+        use_account(&mut doc, P, &b).unwrap();
+        // Confirmed for A, but B is in use now: nothing happens.
+        assert!(logout(&mut doc, P, Some(&a)).is_err());
+        assert_eq!(doc[P]["refresh"], "refresh-b");
+        logout(&mut doc, P, Some(&b)).unwrap();
+        assert!(!doc.has_key(P));
+        assert_eq!(accounts(&doc, P).list.iter().map(|x| x.id.clone()).collect::<Vec<_>>(), [a.clone()], "A stays reachable");
+        // Signing in as A again finds A, also with nothing in use.
+        assert_eq!(add(&mut doc, P, &sign_in("w", "a", "a-new"), true).unwrap(), Added::Updated(a.clone()));
+        assert_eq!((in_use(&doc, P), doc[P]["refresh"].as_str()), (Some(a), Some("refresh-a-new")));
+    }
+
+    #[test]
+    fn a_refresh_goes_back_to_its_own_record_after_a_switch() {
+        let mut doc = object! {"openai-codex":sign_in("w", "a", "a")};
+        reconcile(&mut doc, P);
+        let a = in_use(&doc, P).unwrap();
+        let Added::New(b) = add(&mut doc, P, &sign_in("w", "b", "b"), false).unwrap() else { panic!() };
+        let before = doc[P].clone();
+        use_account(&mut doc, P, &b).unwrap();
+        assert!(write_back(&mut doc, P, Some(&a), &before, &object! {refresh:"refresh-a-new"}));
+        assert_eq!(record(&doc, P, &a)["refresh"], "refresh-a-new");
+        assert_eq!(doc[P]["refresh"], "refresh-b");
+        assert!(!write_back(&mut doc, P, Some(&a), &before, &object! {refresh:"stale"}), "changed since it was read");
+    }
+
+    #[test]
+    fn two_writers_on_the_real_file_each_keep_their_change() {
+        let dir = temp("writers");
+        std::fs::write(dir.join("auth.json"), object! {"openai-codex":sign_in("w", "a", "a")}.dump()).unwrap();
+        // Two independent writers, each reading the file again under the lock.
+        let writers: Vec<_> = (0..8).map(|n| {
+            let dir = dir.clone();
+            std::thread::spawn(move || change(&dir, P, |doc| add(doc, P, &sign_in("w", &format!("u{n}"), &format!("{n}")), false)).unwrap())
+        }).collect();
+        let ids: Vec<Added> = writers.into_iter().map(|w| w.join().unwrap()).collect();
+        let doc = read(&dir, P).unwrap();
+        assert_eq!(accounts(&doc, P).list.len(), 9, "{ids:?}");
+        assert_eq!(doc[P]["refresh"], "refresh-a");
+        // A rename in one writer and a switch in another: both survive.
+        let b = accounts(&doc, P).list[1].id.clone();
+        let a = in_use(&doc, P).unwrap();
+        change(&dir, P, |doc| use_account(doc, P, &b)).unwrap();
+        change(&dir, P, |doc| rename(doc, P, &a, "personal")).unwrap();
+        let doc = read(&dir, P).unwrap();
+        assert_eq!(in_use(&doc, P), Some(b));
+        assert_eq!(accounts(&doc, P).list.iter().find(|x| x.id == a).unwrap().name, "personal");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn login_never_replaces_another_account_silently() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        let mut accounts = crate::accounts::Accounts::first_for_tests();
-        // The same person: nothing visible changes.
-        let mut again = sign_in("one");
-        again["access"] = "access-one-new".into();
-        login(&mut doc, "openai-codex", &mut accounts, again);
-        assert_eq!((doc["openai-codex"]["access"].as_str(), accounts.list.len()), (Some("access-one-new"), 1));
-        assert!(!doc.has_key(PARKED));
-        // Someone new: added and used, the previous one parked.
-        login(&mut doc, "openai-codex", &mut accounts, sign_in("two"));
-        assert_eq!((accounts.list.len(), accounts.active.as_str()), (2, "a2"));
-        assert_eq!(doc["openai-codex"]["accountId"], "acct-two");
-        assert_eq!(doc[PARKED]["openai-codex"]["first"]["access"], "access-one-new");
-        // A parked one: updated and used.
-        let mut first = sign_in("one");
-        first["access"] = "access-one-newer".into();
-        login(&mut doc, "openai-codex", &mut accounts, first);
-        assert_eq!((accounts.list.len(), accounts.active.as_str()), (2, "first"));
-        assert_eq!(doc["openai-codex"]["access"], "access-one-newer");
-        assert_eq!(doc[PARKED]["openai-codex"]["a2"]["accountId"], "acct-two");
-        // A record that does not say who it is, as very old ones: replaced as before.
-        let mut old = object! {"openai-codex":{"type":"oauth",access:"x",refresh:"y",expires:1}};
-        let mut one = crate::accounts::Accounts::first_for_tests();
-        login(&mut old, "openai-codex", &mut one, sign_in("three"));
-        assert_eq!((old["openai-codex"]["accountId"].as_str(), one.list.len()), (Some("acct-three"), 1));
-    }
-
-    #[test]
-    fn a_file_of_an_older_version_is_the_first_account_in_place() {
-        let doc = object! {"openai-codex":sign_in("one"),openai:{"type":"api_key",key:"k"}};
-        assert_eq!(record(&doc, "openai-codex", "first", "first")["access"], "access-one");
-        assert!(parked_ids(&doc, "openai-codex").is_empty());
-    }
-
-    #[test]
-    fn switching_keeps_the_one_in_use_where_older_versions_look() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        assert_eq!(doc["openai-codex"]["access"], "access-one", "added beside, not in place");
-        switch(&mut doc, "openai-codex", "first", "a2").unwrap();
-        assert_eq!(doc["openai-codex"]["access"], "access-two");
-        assert_eq!(doc[PARKED]["openai-codex"]["first"]["access"], "access-one");
-        assert!(!doc[PARKED]["openai-codex"].has_key("a2"));
-        assert!(switch(&mut doc, "openai-codex", "a2", "a9").is_err());
-        switch(&mut doc, "openai-codex", "a2", "first").unwrap();
-        assert_eq!(doc["openai-codex"]["access"], "access-one");
-        assert_eq!(parked_ids(&doc, "openai-codex"), ["a2"]);
-    }
-
-    #[test]
-    fn a_parked_account_is_refreshed_in_its_own_record() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        doc[PARKED]["openai-codex"]["a2"]["note"] = "kept".into();
-        let before = doc[PARKED]["openai-codex"]["a2"].clone();
-        let next = object! {access:"access-two-new",expires:2};
-        assert!(write_back(&mut doc, "openai-codex", "a2", "first", &before, &next));
-        assert_eq!(doc[PARKED]["openai-codex"]["a2"]["access"], "access-two-new");
-        assert_eq!(doc[PARKED]["openai-codex"]["a2"]["note"], "kept", "unknown fields are kept");
-        assert_eq!(doc["openai-codex"], sign_in("one"), "the one in use is untouched");
-    }
-
-    #[test]
-    fn a_switch_during_a_refresh_writes_to_where_the_record_went() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        let before = doc["openai-codex"].clone();
-        switch(&mut doc, "openai-codex", "first", "a2").unwrap();
-        assert!(write_back(&mut doc, "openai-codex", "first", "a2", &before, &object! {access:"access-one-new"}));
-        assert_eq!(doc[PARKED]["openai-codex"]["first"]["access"], "access-one-new");
-        assert_eq!(doc["openai-codex"]["access"], "access-two");
-    }
-
-    #[test]
-    fn two_writers_never_overwrite_each_other() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        let (one, two) = (doc["openai-codex"].clone(), doc[PARKED]["openai-codex"]["a2"].clone());
-        // Each process read the file again under the lock before writing its own record.
-        assert!(write_back(&mut doc, "openai-codex", "first", "first", &one, &object! {access:"one-new"}));
-        assert!(write_back(&mut doc, "openai-codex", "a2", "first", &two, &object! {access:"two-new"}));
-        assert_eq!((doc["openai-codex"]["access"].as_str(), doc[PARKED]["openai-codex"]["a2"]["access"].as_str()), (Some("one-new"), Some("two-new")));
-        // A refresh of what another process already rotated is not written.
-        assert!(!write_back(&mut doc, "openai-codex", "a2", "first", &two, &object! {access:"stale"}));
-        assert_eq!(doc[PARKED]["openai-codex"]["a2"]["access"], "two-new");
-    }
-
-    #[test]
-    fn the_same_vendor_account_is_found_not_doubled() {
-        let mut doc = object! {"openai-codex":sign_in("one")};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        assert_eq!(same_account(&doc, "openai-codex", "first", &sign_in("two")).as_deref(), Some("a2"));
-        assert_eq!(same_account(&doc, "openai-codex", "first", &sign_in("one")).as_deref(), Some("first"));
-        assert_eq!(same_account(&doc, "openai-codex", "first", &sign_in("three")), None);
-    }
-
-    #[test]
-    fn removing_takes_only_that_sign_in() {
-        let mut doc = object! {"openai-codex":sign_in("one"),openai:{"type":"api_key",key:"k"}};
-        add(&mut doc, "openai-codex", "a2", "first", sign_in("two"));
-        add(&mut doc, "openai-codex", "a3", "first", sign_in("three"));
-        assert_eq!(remove(&mut doc, "openai-codex", "a3", "first"), None);
-        assert_eq!(parked_ids(&doc, "openai-codex"), ["a2"]);
-        // The one in use: another takes its place.
-        assert_eq!(remove(&mut doc, "openai-codex", "first", "first").as_deref(), Some("a2"));
-        assert_eq!(doc["openai-codex"]["access"], "access-two");
-        assert!(!doc.has_key(PARKED));
-        // The last one: signed out as before.
-        assert_eq!(remove(&mut doc, "openai-codex", "a2", "a2"), None);
-        assert!(!doc.has_key("openai-codex") && doc["openai"]["key"] == "k");
+    fn a_damaged_file_stops_changes() {
+        let dir = temp("damaged");
+        std::fs::write(dir.join("auth.json"), "{not json").unwrap();
+        assert!(read(&dir, P).is_err());
+        assert!(change(&dir, P, |doc| add(doc, P, &sign_in("w", "a", "a"), false)).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join("auth.json")).unwrap(), "{not json");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

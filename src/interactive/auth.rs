@@ -596,15 +596,15 @@ fn save_login(
     resources::update_auth_json(dir, |doc| {
         if provider == crate::plan_usage::CODEX {
             // Another ChatGPT account is kept beside the one in use, never put in its place silently.
-            if doc[provider] != *previous {
+            crate::account_records::reconcile(doc, provider);
+            if doc[provider] != *previous && !(previous.is_null() && !doc[provider].is_object()) {
                 return Err("Credentials changed during sign-in. Sign in again to continue.".into());
             }
-            let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
-            let before = accounts.clone();
-            crate::account_records::login(doc, provider, &mut accounts, stored.clone());
-            if accounts != before {
-                crate::accounts::save(dir, provider, &accounts)?;
-            }
+            // The same workspace and user updates that account; any other is added and used,
+            // with the previous one parked. One write, under this lock.
+            let mut next = stored.clone();
+            crate::connection::keep_extra_keys(previous, &mut next);
+            crate::account_records::add(doc, provider, &next, true)?;
             return Ok(true);
         }
         update_login_record(doc, provider, previous, stored, pre_persisted_freepi)?;

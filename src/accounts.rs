@@ -57,9 +57,9 @@ impl Accounts {
         Self { list: vec![Account { id: FIRST.into(), name: name.into(), dir: None }], active: FIRST.into() }
     }
 
-    #[cfg(test)]
-    pub(crate) fn first_for_tests() -> Self {
-        Self::first(FIRST_NAME)
+    /// Accounts as another store holds them.
+    pub(crate) fn of(list: Vec<Account>, active: String) -> Self {
+        Self { list, active }
     }
 
     pub(crate) fn in_use(&self) -> &Account {
@@ -243,7 +243,19 @@ pub(crate) const FIRST_NAME: &str = "main";
 
 /// The id of `provider`'s account in use; the first when none were added.
 pub(crate) fn in_use_id(agent_dir: &Path, provider: &str) -> String {
-    load(agent_dir, provider, FIRST_NAME).active
+    of_provider(agent_dir, provider).active
+}
+
+/// The accounts of `provider` where they are kept: Claude's in accounts.json, Codex's in
+/// auth.json beside its sign-in. For showing only: a damaged file shows as no accounts here and
+/// stops every change where it is changed.
+pub(crate) fn of_provider(agent_dir: &Path, provider: &str) -> Accounts {
+    if provider == crate::plan_usage::CODEX {
+        return crate::account_records::read(agent_dir, provider)
+            .map(|doc| crate::account_records::accounts(&doc, provider))
+            .unwrap_or_else(|_| Accounts::of(Vec::new(), String::new()));
+    }
+    load(agent_dir, provider, FIRST_NAME)
 }
 
 /// The saved Claude accounts.
@@ -262,9 +274,9 @@ pub(crate) fn footer_account(provider: &str) -> (String, Option<String>) {
     if let Some((_, id, name)) = now.get(provider).filter(|(at, ..)| at.elapsed() < Duration::from_secs(1)) {
         return (id.clone(), name.clone());
     }
-    let accounts = crate::resources::agent_dir().map(|dir| load(&dir, provider, FIRST_NAME)).unwrap_or_else(|_| Accounts::first(FIRST_NAME));
+    let accounts = crate::resources::agent_dir().map(|dir| of_provider(&dir, provider)).unwrap_or_else(|_| Accounts::first(FIRST_NAME));
     let id = accounts.active.clone();
-    let name = (accounts.list.len() > 1).then(|| accounts.in_use().name.clone());
+    let name = (accounts.list.len() > 1).then(|| accounts.list.iter().find(|a| a.id == id).map(|a| a.name.clone())).flatten();
     now.insert(provider.to_owned(), (Instant::now(), id.clone(), name.clone()));
     (id, name)
 }
@@ -327,9 +339,7 @@ pub(crate) fn at_limit(accounts: &Accounts, left: impl Fn(&str) -> Option<Left>,
 
 /// Another account of `provider` to offer when the one in use is at its limit: words naming it,
 /// and its id when there is one to switch to. Nothing is switched here.
-pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, signed_out: impl Fn(&str) -> bool) -> Option<(String, Option<String>)> {
-    let dir = crate::resources::agent_dir().ok()?;
-    let accounts = load(&dir, provider, FIRST_NAME);
+pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, accounts: &Accounts, signed_out: impl Fn(&str) -> bool) -> Option<(String, Option<String>)> {
     let plans = crate::plan_usage::all();
     let left = |id: &str| {
         let key = crate::plan_usage::key(provider, id);
@@ -338,8 +348,8 @@ pub(crate) fn other_account_at_limit(provider: &str, provider_label: &str, signe
         let back = plan.windows.iter().filter(|w| w.used >= 100.0).map(|w| w.resets).max().unwrap_or(0);
         Some(Left { used, back })
     };
-    let name = |id: &str| label(provider_label, &accounts, id);
-    match at_limit(&accounts, left, signed_out) {
+    let name = |id: &str| label(provider_label, accounts, id);
+    match at_limit(accounts, left, signed_out) {
         AtLimit::Switch(id, Some(left)) => Some((format!("{} has {left}% left.", name(&id)), Some(id))),
         AtLimit::Switch(id, None) => Some((format!("You also have {}.", name(&id)), Some(id))),
         AtLimit::AllUsed(back) => {
@@ -379,7 +389,13 @@ pub(crate) fn pinned(pins: &str, provider: &str, accounts: &Accounts) -> Option<
 /// This process's own pin for `provider`, when it is a subagent its parent gave accounts to.
 pub(crate) fn pinned_here(agent_dir: &Path, provider: &str) -> Option<String> {
     let pins = std::env::var(ENV_PINS).ok().filter(|pins| !pins.is_empty())?;
-    pinned(&pins, provider, &load(agent_dir, provider, FIRST_NAME))
+    pinned(&pins, provider, &of_provider(agent_dir, provider))
+}
+
+/// The id the parent named for `provider`, whether or not it is still saved.
+pub(crate) fn pin_from_parent(provider: &str) -> Option<String> {
+    let pins = std::env::var(ENV_PINS).ok()?;
+    pins.split(';').find_map(|pin| pin.strip_prefix(provider)?.strip_prefix('=')).filter(|id| !id.is_empty()).map(str::to_owned)
 }
 
 /// What an account's menu offers, in its order.

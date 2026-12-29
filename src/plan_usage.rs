@@ -112,8 +112,9 @@ fn codex_plan(body: &Value) -> Plan {
 }
 
 fn read_codex(key: &str, token: &str, account: &str, cancel: &Cancellation) -> Result<(), Error> {
+    let workspace = account.split('/').next().unwrap_or_default();
     let headers = [
-        format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {account}"), "originator: pi".to_owned(),
+        format!("Authorization: Bearer {token}"), format!("chatgpt-account-id: {workspace}"), "originator: pi".to_owned(),
         format!("User-Agent: {}", crate::connection::user_agent()), "Accept: application/json".to_owned(),
     ];
     let (status, body) = crate::catalog::fetch_endpoint(CODEX_URL, &headers, cancel)?;
@@ -136,15 +137,16 @@ pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, of
     let Ok(dir) = crate::resources::agent_dir() else { return };
     // An extension's own Codex sign-in is not for ChatGPT's address.
     let auth = (!registry.has_extension_oauth(CODEX) && crate::footer::using_subscription(CODEX, registry))
-        .then(|| crate::resources::usable_auth_config(&dir).ok())
+        .then(|| crate::account_records::read(&dir, CODEX).ok())
         .flatten();
-    let accounts = crate::accounts::load(&dir, CODEX, crate::accounts::FIRST_NAME);
-    // Every saved sign-in, the one in use and those parked beside it, by its figures key.
-    let active = accounts.active.as_str();
-    let signed_in: Vec<(String, String, String, u64)> = auth.iter().flat_map(|auth| accounts.list.iter().filter_map(move |account| {
-        let record = crate::account_records::record(auth, CODEX, &account.id, active);
+    let accounts = auth.as_ref().map(|auth| crate::account_records::accounts(auth, CODEX));
+    // Every saved sign-in, the one in use and those parked beside it, by its account's id. The
+    // workspace and user it is for decide whether figures still belong to it.
+    let signed_in: Vec<(String, String, String, u64)> = auth.iter().zip(accounts.iter()).flat_map(|(auth, accounts)| accounts.list.iter().filter_map(move |account| {
+        let record = crate::account_records::record(auth, CODEX, &account.id);
         let token = record["access"].as_str()?.to_owned();
-        Some((key(CODEX, &account.id), crate::codex_responses::account_id(&token)?, token, record["expires"].as_u64().unwrap_or(0)))
+        let who = crate::codex_responses::identity(&token).map(|(w, u)| format!("{w}/{u}"))?;
+        Some((key(CODEX, &account.id), who, token, record["expires"].as_u64().unwrap_or(0)))
     })).collect();
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     // Signed out, or another ChatGPT account in that place: what was known is forgotten.

@@ -11849,7 +11849,7 @@ impl Agent {
                             if claude {
                                 crate::claude_code::use_account(&id)?;
                             } else {
-                                crate::account_records::use_account(&crate::resources::agent_dir()?, &conn.provider, &id)?;
+                                crate::account_records::change(&crate::resources::agent_dir()?, &conn.provider, |doc| crate::account_records::use_account(doc, &conn.provider, &id))?;
                             }
                             self.omit_last_attempt(sink)?;
                             self.start_turn(&mut turn_index, sink)?;

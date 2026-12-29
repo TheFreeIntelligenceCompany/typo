@@ -53,7 +53,7 @@ fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
         return None;
     }
     let dir = crate::resources::agent_dir().ok()?;
-    Some(crate::accounts::load(&dir, &p.id, crate::accounts::FIRST_NAME)).filter(|accounts| accounts.list.len() > 1)
+    Some(crate::accounts::of_provider(&dir, &p.id)).filter(|accounts| accounts.list.len() > 1)
 }
 
 /// auth.json for the page, read again only when its file stamp changed: the page draws often.
@@ -65,7 +65,7 @@ fn auth_now(dir: &std::path::Path) -> Option<std::sync::Arc<json::JsonValue>> {
     if let Some((_, auth)) = read.as_ref().filter(|(known, _)| *known == stamp && stamp.is_some()) {
         return Some(auth.clone());
     }
-    let auth = std::sync::Arc::new(crate::resources::usable_auth_config(dir).ok()?);
+    let auth = std::sync::Arc::new(crate::account_records::read(dir, crate::plan_usage::CODEX).ok()?);
     *read = Some((stamp, auth.clone()));
     Some(auth)
 }
@@ -78,8 +78,7 @@ pub(super) fn sign_in_of(provider: &str, id: &str) -> Option<crate::accounts::St
     }
     let dir = crate::resources::agent_dir().ok()?;
     let auth = auth_now(&dir)?;
-    let active = crate::accounts::in_use_id(&dir, provider);
-    match crate::account_records::record(&auth, provider, id, &active)["access"].as_str() {
+    match crate::account_records::record(&auth, provider, id)["access"].as_str() {
         Some(token) => Some(crate::codex_responses::who(token)),
         None => Some(crate::accounts::Status::default()),
     }

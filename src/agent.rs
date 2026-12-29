@@ -8635,6 +8635,13 @@ impl Agent {
     /// A previous turn can exhaust the daily allowance after Enter was
     /// pressed. Review the actual batch just before appending it, after the
     /// queue lock has been released. Never retry a declined item automatically.
+    /// The accounts a user's message fixes for everything until the next one (`accounts::Pins`);
+    /// a subagent keeps its parent's for its whole life.
+    fn fix_accounts(&mut self) {
+        self.accounts = self.parent_accounts.clone()
+            .unwrap_or_else(|| crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default());
+    }
+
     pub(crate) fn dequeue_checked(
         &mut self,
         sink: &Events,
@@ -8642,6 +8649,10 @@ impl Agent {
     ) -> Result<Vec<crate::rpc::TurnInput>, Error> {
         use crate::{freepi::spending, rpc::TurnInput};
         let mut inputs = sink.dequeue(allow_follow)?;
+        // Every batch that begins with a user's message, a queued one too, fixes the accounts anew.
+        if inputs.iter().any(|item| matches!(item, TurnInput::User(_))) {
+            self.fix_accounts();
+        }
         if sink.mode() != "tui" || !self.interactive_prompt_available
             || resources::offline(self.args.offline)
             || !inputs.iter().any(|item| matches!(item, TurnInput::User(_)))
@@ -9192,17 +9203,23 @@ impl Agent {
         };
         let extensions = self.extensions.clone();
         let providers = self.prompt_resources.providers.clone();
+        // A summary inside a turn is sent on the turn's accounts, on every route.
+        let accounts = self.accounts.clone();
         Ok(move |selected: &Connection, messages: &Value| {
-            let Some(context) = &context else {
-                return Ok(selected.clone());
+            let mut target = match &context {
+                None => selected.clone(),
+                Some(context) => {
+                    let route = extensions.route_virtual_model(
+                        Self::direct_route_request(selected, messages),
+                        context.clone(),
+                        &cancel,
+                        |_| Ok(()),
+                    )?;
+                    Self::virtual_target(&route, &providers, selected)?
+                }
             };
-            let route = extensions.route_virtual_model(
-                Self::direct_route_request(selected, messages),
-                context.clone(),
-                &cancel,
-                |_| Ok(()),
-            )?;
-            Self::virtual_target(&route, &providers, selected)
+            target.accounts = accounts.clone();
+            Ok(target)
         })
     }
 
@@ -9218,11 +9235,14 @@ impl Agent {
         sink: &Events,
         cancel: &provider::Cancellation,
     ) -> Result<Connection, Error> {
-        if selected.descriptor["api"] != "pi-virtual" {
-            return Ok(selected.clone());
-        }
-        self.resolve_virtual_route(Self::direct_route_request(selected, messages), sink, cancel)
-            .map(|(target, _)| target)
+        // Compaction inside a turn is sent on the turn's accounts, on every route.
+        let mut target = if selected.descriptor["api"] != "pi-virtual" {
+            selected.clone()
+        } else {
+            self.resolve_virtual_route(Self::direct_route_request(selected, messages), sink, cancel)?.0
+        };
+        target.accounts = self.accounts.clone();
+        Ok(target)
     }
 
     fn provider_options<'a>(
@@ -11453,8 +11473,7 @@ impl Agent {
         // A user's message fixes the accounts of everything until the next one; a subagent
         // keeps its parent's.
         if user_prompt || self.accounts.is_empty() {
-            self.accounts = self.parent_accounts.clone()
-                .unwrap_or_else(|| crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default());
+            self.fix_accounts();
         }
         let mut turn_index = 0;
         self.start_turn(&mut turn_index, sink)?;

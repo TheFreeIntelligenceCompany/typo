@@ -328,11 +328,10 @@ fn add(dir: &Path, all: &Accounts) -> Result<Option<(bool, String)>, Error> {
             _ => "The sign-in did not finish; no account was added.".to_owned(),
         })));
     }
-    if let Some(here) = claude_code::account_status(Some(&folder), false).ok().and_then(|status| already_here(all, &status)) {
-        // Claude Code signs its new folder out again; only then is the folder Typo made removed.
-        if let Ok(mut logout) = claude_code::auth_command(Some(&folder), "logout") {
-            let _ = logout.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
-        }
+    if let Some(here) = already_here(all, &folder)? {
+        // Claude Code signs its new folder out again, bounded as its status is; only then is the
+        // folder Typo made removed.
+        let _ = claude_code::sign_out(&folder);
         if claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
             let _ = std::fs::remove_dir_all(&folder);
         }
@@ -353,27 +352,62 @@ fn shown(home: &Path, folder: &Path) -> String {
     crate::interactive::strip_ansi_and_controls(&path, false)
 }
 
-/// The saved account that already is the account in `status`, by its label. The first counts.
-/// What the page already knows is used; the rest is asked a few at a time, each bounded.
-fn already_here(all: &Accounts, status: &accounts::Status) -> Option<String> {
+/// What the check after a new sign-in knows so far: `Some(Some(label))` it is an account already
+/// here (the first match ends the check), `Some(None)` it is not, `None` not known yet.
+/// `new` is the new folder's answer, `known` the saved accounts' answers so far, `pending` how
+/// many are still asked.
+fn decided(all: &Accounts, known: &[(String, accounts::Status)], new: Option<&Option<accounts::Status>>, pending: usize) -> Option<Option<String>> {
+    let status = match new? {
+        None => return Some(None),
+        Some(status) => status,
+    };
+    if let Some(id) = accounts::same_as(known, status) {
+        return Some(Some(accounts::label("Claude", all, id)));
+    }
+    (pending == 0).then_some(None)
+}
+
+/// The saved account that already is the one just signed in to in `folder`, by its label. Asked in
+/// a loop that draws and reads keys: what the page already knows is used, the rest is asked a few
+/// at a time, each bounded, and the first match ends it. Esc ends it too and keeps the new account.
+fn already_here(all: &Accounts, folder: &Path) -> Result<Option<String>, Error> {
     let mut known: Vec<(String, accounts::Status)> = Vec::new();
-    let mut ask = Vec::new();
+    let new_at = all.list.len();
+    let mut ask = vec![(new_at, Some(folder.to_path_buf()))];
     for (at, account) in all.list.iter().enumerate() {
         match claude_code::status_of(&account.id) {
             Some(status) => known.push((account.id.clone(), status)),
             None => ask.push((at, account.dir.clone())),
         }
     }
-    let waiting = ask.len();
+    let mut pending = ask.len() - 1;
     let asking = Asking::start(ask);
-    for (at, answer) in asking.answers.iter().take(waiting) {
-        if let Some(answer) = answer {
-            known.push((all.list[at].id.clone(), answer));
+    let mut new = None;
+    let mut term = Terminal::open(Mode::Selector)?;
+    let _esc = crate::modal::esc_says("back");
+    loop {
+        while let Ok((at, answer)) = asking.answers.try_recv() {
+            if at == new_at {
+                new = Some(answer);
+            } else {
+                pending -= 1;
+                if let Some(answer) = answer {
+                    known.push((all.list[at].id.clone(), answer));
+                }
+            }
+        }
+        // In the accounts' order, so that the first counts first.
+        known.sort_by_key(|(id, _)| all.list.iter().position(|a| &a.id == id));
+        if let Some(found) = decided(all, &known, new.as_ref(), pending) {
+            return Ok(found);
+        }
+        let mut modal = crate::modal::Modal { title: ADD_TITLE.to_owned(), hint: format!("{} keep it", term.key_label(Key::Cancel, "Esc")), ..crate::modal::Modal::default() };
+        modal.rows.push(crate::canvas::muted("Checking whether it is already here…"));
+        modal.draw(&mut term)?;
+        if matches!(term.wait_key(std::time::Duration::from_millis(100))?, Some(Key::Cancel | Key::Interrupt | Key::Eof)) {
+            return Ok(None);
         }
     }
-    // In the accounts' order, so that the first counts first.
-    known.sort_by_key(|(id, _)| all.list.iter().position(|a| &a.id == id));
-    accounts::same_as(&known, status).map(|id| accounts::label("Claude", all, id))
 }
 
 /// Forgets the account; its folder stays, and Typo says where.
@@ -396,6 +430,19 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[test]
+    fn the_check_after_a_sign_in_ends_at_the_first_match() {
+        let mut all = Accounts::first("personal");
+        let work = all.add("work", Some(PathBuf::from("/made-up/work")));
+        let me = |email: &str| accounts::Status { signed_in: true, email: Some(email.into()), plan: None, org: Some("o".into()) };
+        let new = Some(me("me@work.example"));
+        assert_eq!(decided(&all, &[], None, 2), None, "the new folder has not answered");
+        assert_eq!(decided(&all, &[], Some(&None), 2), Some(None), "no answer from it: nothing to compare");
+        assert_eq!(decided(&all, &[], Some(&new), 1), None, "others still asked");
+        assert_eq!(decided(&all, &[(work.clone(), me("me@work.example"))], Some(&new), 1), Some(Some("Claude · work".into())), "a match ends it before the rest answer");
+        assert_eq!(decided(&all, &[(work, me("other@work.example"))], Some(&new), 0), Some(None));
+    }
 
     #[test]
     fn typing_in_the_add_list_finds_the_row_typed() {

@@ -60,7 +60,7 @@ pub(crate) fn label(provider_label: &str, accounts: &Accounts, id: &str) -> Stri
 }
 
 impl Accounts {
-    fn first(name: &str) -> Self {
+    pub(crate) fn first(name: &str) -> Self {
         Self { list: vec![Account { id: FIRST.into(), name: name.into(), dir: None }], active: FIRST.into() }
     }
 

@@ -1325,6 +1325,14 @@ pub(crate) fn account_status_until(config: Option<&Path>, stop: impl Fn() -> boo
     Ok(crate::accounts::Status::of(&json::parse(&answer.stdout).map_err(|_| "Claude Code's answer was not understood")?))
 }
 
+/// `claude auth logout` for the folder Typo made, bounded and tracked as [`account_status`] is.
+pub(crate) fn sign_out(config: &Path) -> Result<(), Error> {
+    let mut command = auth_command(Some(config), "logout")?;
+    process::configure_isolated_process_group(&mut command);
+    crate::proc::capture_until(command, "", std::time::Duration::from_secs(20), 64 * 1024, || false)
+        .map(|_| ()).map_err(|_| "Claude Code did not answer".into())
+}
+
 /// One running `claude`. Dropping it ends the program and everything it started.
 struct Claude {
     child: Child,

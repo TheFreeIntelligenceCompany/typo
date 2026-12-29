@@ -662,6 +662,8 @@ pub(crate) fn http_get_json_auth(
 }
 
 fn run_setup() -> Result<ExitCode, Error> {
+    // Install the verifier venv first so a fresh machine without `eth_account` can derive the wallet address.
+    let verifier = crate::timp_proxy::ensure_installed();
     let (key_path, address, created) = load_or_create_wallet_address()?;
     let rpc_url = timp::rpc_url();
     let rpc_display = timp::redact_rpc_url(&rpc_url);
@@ -713,13 +715,14 @@ fn run_setup() -> Result<ExitCode, Error> {
     }
 
     println!();
-    match crate::timp_proxy::ensure_installed() {
+    match &verifier {
         Ok(bin) => println!("Verifier:     installed ({})", bin.display()),
         Err(why) => println!("Verifier:     not installed ({why})"),
     }
     println!();
     println!("Next steps:");
-    println!("  1. Fund {address} with a little ETH (gas) + USDC{chain}");
+    println!("  1. Fund {address} with $1-$5 USDC + ~$0.05 ETH (gas){chain}");
+    println!("     (1,000+ short prompts per dollar; unused USDC is reclaimable via `/timp withdraw`)");
     if let Some(network) = net {
         println!("     USDC contract: {}", network.usdc);
         if let Err(why) = contract(network) {
@@ -2056,11 +2059,25 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
         }
         "setup" | "fund" | "qr" => {
             let mut out = String::new();
+            // On `/timp setup`, install the verifier venv first so a brand-new machine without
+            // `eth_account` can derive the wallet address and display the QR code immediately.
+            let verifier = if cmd == "setup" {
+                Some(crate::timp_proxy::ensure_installed())
+            } else {
+                None
+            };
             let network = network();
             let (key_path, address, created) = match load_or_create_wallet_address() {
                 Ok(v) => v,
                 Err(e) => {
                     let _ = writeln!(out, "{}", crate::canvas::bold_accent("TIMP Wallet Setup"));
+                    if let Some(Err(why)) = &verifier {
+                        let _ = writeln!(
+                            out,
+                            "  Verifier:     {}",
+                            crate::canvas::warning(&format!("install failed ({why})"))
+                        );
+                    }
                     let _ = writeln!(out, "  {}", crate::canvas::error(&format!("Failed to load wallet: {e}")));
                     return out.trim_end().to_owned();
                 }
@@ -2087,8 +2104,8 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                     );
                 }
             }
-            if cmd == "setup" {
-                match crate::timp_proxy::ensure_installed() {
+            if let Some(res) = verifier {
+                match res {
                     Ok(bin) => {
                         let _ = writeln!(out, "  Verifier:     installed ({})", bin.display());
                     }
@@ -2101,6 +2118,12 @@ pub(crate) fn render_tui_timp(arg: &str) -> String {
                     }
                 }
             }
+            let _ = writeln!(
+                out,
+                "  Suggested:    $1-$5 USDC + ~$0.05 {} ETH for gas, then switch models with {}",
+                network.name,
+                crate::canvas::accent("/model")
+            );
             out.trim_end().to_owned()
         }
         "reclaim" => match reclaim_wallet_text() {

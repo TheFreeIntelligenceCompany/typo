@@ -51,7 +51,7 @@ rows at every width 1–40.
 |---|---|---|---|---|
 | low | A saved or live `workflow`/subagent result in a terminal narrower than 36 columns used a 36-column minimum card; at width 4 the top border was 37 columns. At width 36, the full card border was also one column too wide. Background-start rows could also exceed narrow widths. | `src/interactive/transcript.rs` (`render_subagent_card`; the fixed minimum interior width and narrow receipt) | yes | `workflow_cards_fit_narrow_terminals` |
 | low | A message containing U+202E/U+202C, `ESC[2J`, or U+009B CSI was rendered by Markdown; bidi format controls and CSI parameter debris reached terminal output. Reproduced with a saved user message in the real pty run. | `src/interactive.rs:46` (`printable`, used by Markdown rendering) | yes | `untrusted_text_drops_bidi_and_terminal_controls_before_markdown` |
-| low (unresolved) | After 15 or more split key/paste/mouse steps with repeated resizes, or after `ESC [ M` then 2–4 Ctrl+C bytes, the saved-session pty stayed alive past the 1–5 second exit wait. | `src/terminal.rs:1308` (input reassembly; cause not isolated) | no | Python pty state sequence; no Rust regression test |
+| low (unresolved) | After 15 or more split key/paste/mouse steps with repeated resizes, after `ESC [ M` then 2–4 Ctrl+C bytes, and on a 5,000-entry session resized through 220, 40, 1, 13, 36 and 80 columns, the saved-session pty stayed alive past the 1–5 second exit wait. | `src/terminal.rs:1308` (input reassembly; cause not isolated) | no | Python pty state sequence; no Rust regression test |
 
 The Markdown regression failed before the fix with raw `U+202E`/`U+202C`, `[2J`,
 and `31mred` in its rendered value. It passed after `printable` reused the
@@ -68,6 +68,11 @@ arrived in 0.152 seconds. The process stayed alive through resizes to widths
 220, 40, 1, 13, 36 and 80 and split paste, mouse and key bytes, then exited 0.
 The injected OSC title did not appear in output. The pty run did not time an
 ordinary redraw separately from initial session load.
+
+A rebuilt-binary rerun with continuous pty output draining observed the final
+entry after 0.934 seconds and no bidi override bytes. It stayed alive after the
+six resizes and two Ctrl+C bytes and was forcibly killed after two seconds, so
+the shutdown outcome depends on the pty/input sequence and remains unresolved.
 
 A separate seeded pty input run used 30 split key/paste/mouse steps with
 interleaved resizes from 1–40 rows and 1–220 columns. The process did not exit

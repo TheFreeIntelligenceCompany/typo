@@ -2478,6 +2478,11 @@ impl Agent {
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
         }
+        // A reviewer cannot send work back when its verdict tool is switched off.
+        self.subagents.set_review_allowed(
+            !self.args.no_builtin_tools
+                && !self.args.exclude_tools.iter().any(|t| t == crate::subagent::review::SUBMIT_REVIEW_TOOL),
+        );
         // The session answers its own agents' routine questions only where Typo itself asks
         // the user: in "Ask me first" or "Ask when risky", with a terminal, not as a child
         // (whose questions go up as before) and not with spending stopped.
@@ -4718,6 +4723,12 @@ impl Agent {
         {
             if cancel.aborted() { return Err("Operation aborted".into()); }
             return crate::freepi::choice::execute(name, &args, false);
+        }
+        if name == crate::subagent::review::SUBMIT_REVIEW_TOOL
+            && self.subagents.config().is_workflow_reviewer(&self.args)
+        {
+            if cancel.aborted() { return Err("Operation aborted".into()); }
+            return crate::subagent::review::execute(&args);
         }
         if name == crate::subagent::git_inspect::NAME && self.subagents.config().is_child() {
             return crate::subagent::git_inspect::execute(&args, &self.settings.shell.cwd, &self.permissions);
@@ -7798,6 +7809,13 @@ impl Agent {
                 || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
         {
             return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+        }
+        // The workflow reviewer's own verdict tool changes nothing. A tool of the same name
+        // from an extension or the SDK is an ordinary tool and goes through approval.
+        if tool_name == crate::subagent::review::SUBMIT_REVIEW_TOOL
+            && self.subagents.config().is_workflow_reviewer(&self.args)
+        {
+            return Ok(None);
         }
         if let Some(selected) = &self.connection
             && selected.descriptor["api"] == "pi-virtual"

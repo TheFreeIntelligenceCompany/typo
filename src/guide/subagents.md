@@ -52,6 +52,14 @@ For example, this chain passes the scout's reply into the reviewer's instruction
 
 For a larger goal, use `workflow` with a single `goal` field. A planner submits the tasks, the workers run at once and a reviewer checks the results. Each member handles only its assigned work. Press Esc during the parent turn to stop running and queued tasks. The summary shows any failed steps.
 
+### Review loop
+
+In a workflow that can change files, the reviewer ends with `submit_review`: `pass`, or `send_back` with 1 to 8 problems, each with the number of the worker task it belongs to. Only that tool decides; the reviewer's text never does. Sent-back problems go to the worker that built that task, which continues its own conversation and gets only its own problems. Workers without problems do not run. Then the same reviewer, with its conversation, reads the new reports and gives a new verdict. The work goes back at most 3 times. The session accepts the result; you are not asked to approve it. The result says `accepted after N reviews`, or `NOT accepted` with the open problems, and what was fixed.
+
+The loop stops and says so when an agent cannot be continued (a failed or stopped agent, an external harness, the tree limit or the spending limit), when the reviewer names a task that does not exist, or when you press Esc. It never starts a replacement agent. A reviewer that does not call `submit_review` keeps the old behaviour: its text is the result. A read-only workflow does not loop. In the agent list the fixing worker shows the problem it works on, and the reviewer shows how many times it sent the work back. Each continued run counts against the tree limit and takes a slot, and the session's current permission mode applies.
+
+With a single `subagent` reviewer outside a workflow, do the same by hand: `send_message` the problems to the agent that built the work, then message the same reviewer to check again, up to 3 times, and tell the user only what matters.
+
 ## Git in read-only children
 
 A read-only native child has no shell. If it can `read`, it also gets `git_inspect`: `status` (staged, unstaged and untracked), `diff` (unstaged, `staged`, a revision, `a..b` or `a...b`), `log`, `show` and `blame`. It runs `git` directly, shows at most 50 KB per call and stops after 30 seconds. External diff tools, textconv and clean/smudge filters, fsmonitor, hooks and signature checks are switched off, so a file that depends on a filter (Git LFS, for example) can show as modified. Submodule contents are not compared. `diff`, `show` and `blame` leave out files that the `read` tool would refuse or ask about; `status` and `log` still name them. External harness children and custom agents with their own `tools` list do not get it unless the list names it.

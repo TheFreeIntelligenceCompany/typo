@@ -232,6 +232,32 @@ pub(crate) fn claude(agent_dir: &Path) -> Accounts {
     load(agent_dir, crate::claude_code::PROVIDER, FIRST_NAME)
 }
 
+/// For the footer, looked at once a second at most: the id of the Claude account in use, and
+/// its name when there are several.
+pub(crate) fn claude_footer() -> (String, Option<String>) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static NOW: Mutex<Option<(Instant, String, Option<String>)>> = Mutex::new(None);
+    let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, id, name)) = now.as_ref().filter(|(at, ..)| at.elapsed() < Duration::from_secs(1)) {
+        return (id.clone(), name.clone());
+    }
+    let accounts = crate::resources::agent_dir().map(|dir| claude(&dir)).unwrap_or_else(|_| Accounts::first(FIRST_NAME));
+    let id = accounts.active.clone();
+    let name = (accounts.list.len() > 1).then(|| accounts.in_use().name.clone());
+    *now = Some((Instant::now(), id.clone(), name.clone()));
+    (id, name)
+}
+
+/// The footer's words: the account's name, only with several, before its limits.
+pub(crate) fn footer_words(name: Option<&str>, limits: Option<String>) -> Option<String> {
+    match (name, limits) {
+        (Some(name), Some(limits)) => Some(format!("{name} · {limits}")),
+        (Some(name), None) => Some(name.to_owned()),
+        (None, limits) => limits,
+    }
+}
+
 /// What an account's menu offers, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Entry {
@@ -351,6 +377,14 @@ mod tests {
         let used = |id: &str| Some(if id == FIRST { 92.0 } else { 19.0 });
         assert_eq!(better_sentence("Claude", &accounts, used).unwrap(), "Claude · personal is nearly used up. Claude · work has 81% left.");
         assert_eq!(better_sentence("Claude", &accounts, |_| Some(50.0)), None);
+    }
+
+    #[test]
+    fn the_footer_names_the_account_only_with_several() {
+        assert_eq!(footer_words(None, Some("5h 50% left".into())).as_deref(), Some("5h 50% left"));
+        assert_eq!(footer_words(Some("work"), Some("5h 50% left".into())).as_deref(), Some("work · 5h 50% left"));
+        assert_eq!(footer_words(Some("work"), None).as_deref(), Some("work"));
+        assert_eq!(footer_words(None, None), None);
     }
 
     #[test]

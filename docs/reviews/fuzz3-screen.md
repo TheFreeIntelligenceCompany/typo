@@ -55,7 +55,10 @@ rows at every width 1–40.
 The Markdown regression failed before the fix with raw `U+202E`/`U+202C`, `[2J`,
 and `31mred` in its rendered value. It passed after `printable` reused the
 terminal content sanitizer. The pty run also observed U+202E from the saved
-message before the fix.
+message before the fix. The first full lib run then caught a tab regression
+(`streamed_markdown_normalizes_tabs_and_thai_lao_am`): sanitizing converted a
+tab to one space before Markdown's three-space normalization. The sanitizer now
+has a tab-preserving path for Markdown; the test passed on rerun.
 
 The binary was run offline in a Python pty (no `tmux` binary was installed) with
 a temporary `0600` auth record and an invented saved session containing 5,000

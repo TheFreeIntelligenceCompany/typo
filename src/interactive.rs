@@ -44,7 +44,7 @@ use std::io::BufRead;
 use std::io::{self, Write};
 
 pub(crate) fn printable(text: &str) -> String {
-    strip_ansi_and_controls(text, true)
+    strip_ansi_and_controls_with_tabs(text, true, true)
 }
 
 /// The `/free` picker: its title, then the notes wrapped under it.
@@ -60,6 +60,10 @@ fn freepi_price(model: &json::JsonValue) -> String {
 /// (preserving `\n` when `keep_newlines` is true) so untrusted model/tool/bus
 /// output can never corrupt terminal boxes or leave `[31m` / `31m` debris behind.
 pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String {
+    strip_ansi_and_controls_with_tabs(text, keep_newlines, false)
+}
+
+fn strip_ansi_and_controls_with_tabs(text: &str, keep_newlines: bool, keep_tabs: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
@@ -192,6 +196,7 @@ pub(crate) fn strip_ansi_and_controls(text: &str, keep_newlines: bool) -> String
                     out.push(' ');
                 }
             }
+            '\t' if keep_tabs => out.push('\t'),
             '\t' => out.push(' '),
             c if !c.is_control() => out.push(c),
             _ => {}

@@ -335,6 +335,16 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     result
 }
 
+fn renamed_selection(items: &[Item], filter: &mut Filter, renamed: &Path) -> Option<usize> {
+    let index = items.iter().position(|item| item.path == renamed)?;
+    let position = |filter: &Filter| rows(items, filter).iter().position(|&(i, _)| i == index);
+    position(filter).or_else(|| {
+        // A search for the old name may now hide the renamed session.
+        filter.query.clear();
+        position(filter)
+    })
+}
+
 /// The message box holds an unsent message (set by the editor when it draws).
 pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Keys typed while an approval was open. The editor takes them back before it reads more.
@@ -3048,9 +3058,7 @@ pub fn select(
                             let renamed = path.clone();
                             items = scan(args, all)?;
                             // The new name can rank elsewhere; Enter must still open this one.
-                            selected = rows(&items, &filter)
-                                .iter()
-                                .position(|&(i, _)| items[i].path == renamed)
+                            selected = renamed_selection(&items, &mut filter, &renamed)
                                 .unwrap_or(selected);
                         }
                         Err(e) => status = e.to_string(),
@@ -3496,6 +3504,31 @@ mod tests {
         assert!(query.session_score("about pyn", "").is_some());
         // Only the session's own name still matches with letters skipped.
         assert!(query.session_score(talk, "python notes").is_some());
+    }
+
+    #[test]
+    fn rename_keeps_the_same_session_selected_when_its_old_name_was_the_filter() {
+        let named = |path: &str, name: &str| Item {
+            path: path.into(),
+            name: name.into(),
+            search: name.into(),
+            ..item("/work", 2, 1)
+        };
+        let items = [named("other", "autumn two"), named("chosen", "winter")];
+        let mut filter = Filter {
+            query: "autumn".into(),
+            named: true,
+            ..Filter::default()
+        };
+        let selected = renamed_selection(&items, &mut filter, Path::new("chosen"));
+        assert_eq!(selected.map(|i| rows(&items, &filter)[i].0), Some(1));
+        assert!(filter.named);
+        filter.query = "win".into();
+        assert_eq!(
+            renamed_selection(&items, &mut filter, Path::new("chosen")),
+            Some(0)
+        );
+        assert_eq!(filter.query, "win");
     }
 
     #[test]

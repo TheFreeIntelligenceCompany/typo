@@ -934,11 +934,7 @@ impl Response {
                 return Err(crate::codex_responses::event_error(event));
             }
             Some("response.failed") if codex => {
-                return Err(response["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex response failed")
-                    .to_owned()
-                    .into());
+                return Err(crate::codex_responses::failed_error(response));
             }
             Some("error") => {
                 let code = event_field_text(event.has_key("code").then(|| &event["code"]));
@@ -1582,6 +1578,28 @@ mod tests {
         assert_eq!(msg["content"], "part");
         let err=response.event(&object!{"type":"response.failed",response:object!{error:object!{message:"provider failure"}}},&model,&mut events).unwrap_err();
         assert_eq!(err.to_string(), "unknown: provider failure");
+    }
+
+    #[test]
+    fn a_codex_usage_limit_is_known_by_its_code_on_a_stream() {
+        // The shapes Codex sends on SSE: `response.failed` and `error`, each with its own words.
+        let model = object! {api:"openai-codex-responses",id:"gpt-5",provider:"openai-codex"};
+        let mut events = Events::new(false);
+        let failed = object! {"type":"response.failed",response:{error:{code:"usage_limit_reached",message:"The usage limit has been reached",plan_type:"plus"}}};
+        let error = Response::default().event(&failed, &model, &mut events).unwrap_err().to_string();
+        assert!(crate::account_records::codex_limit(&error), "{error}");
+        let event = object! {"type":"error",error:{"type":"usage_limit_reached",message:"Limit reached",plan_type:"pro",resets_at:0}};
+        let error = Response::default().event(&event, &model, &mut events).unwrap_err().to_string();
+        assert!(crate::account_records::codex_limit(&error), "{error}");
+        // Another failure keeps its own words and is no limit.
+        let other = object! {"type":"response.failed",response:{error:{code:"server_error",message:"provider failure"}}};
+        let error = Response::default().event(&other, &model, &mut events).unwrap_err().to_string();
+        assert_eq!(error, "provider failure");
+        // The same body over HTTP, and a WebSocket's `error` message, read alike.
+        let http = crate::codex_responses::limit_message(&failed["response"]["error"], Some(400)).unwrap();
+        assert!(crate::account_records::codex_limit(&http));
+        let ws = object! {"type":"error",status:429,code:"usage_limit_reached",message:"slow down"};
+        assert!(crate::account_records::codex_limit(&crate::codex_responses::limit_message(&ws, None).unwrap()));
     }
 
     #[test]

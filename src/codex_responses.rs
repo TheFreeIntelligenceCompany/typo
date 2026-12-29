@@ -107,8 +107,42 @@ pub(super) fn apply_headers(
     Ok(())
 }
 
+/// ChatGPT's usage limit, recognised by the provider's error code (or HTTP 429) before any
+/// text is made of it, on every transport: an HTTP body, an SSE event or a WebSocket message.
+/// The words are the same everywhere, so that the offer of another account finds them.
+pub(crate) fn limit_message(err: &Value, status: Option<u16>) -> Option<String> {
+    let code = err["code"].as_str().or(err["type"].as_str()).unwrap_or("").to_ascii_lowercase();
+    let limit = ["usage_limit_reached", "usage_not_included", "rate_limit_exceeded"].iter().any(|s| code.contains(s));
+    if !err.is_object() || !(limit || status == Some(429)) {
+        return None;
+    }
+    let plan = err["plan_type"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|s| format!(" ({} plan)", s.to_lowercase()))
+        .unwrap_or_default();
+    let mut message = format!("You have hit your ChatGPT usage limit{plan}.");
+    if let Some(reset) = err["resets_at"].as_f64().filter(|n| *n != 0.0) {
+        let minutes = ((reset * 1000.0 - crate::session::millis() as f64) / 60000.0)
+            .round()
+            .max(0.0);
+        message.push_str(&format!(" Try again in ~{minutes} min."));
+    }
+    Some(message)
+}
+
+/// A streamed `response.failed`: its error, a usage limit by its code.
+pub(crate) fn failed_error(response: &Value) -> Error {
+    limit_message(&response["error"], None)
+        .unwrap_or_else(|| response["error"]["message"].as_str().unwrap_or("Codex response failed").to_owned())
+        .into()
+}
+
 pub(super) fn event_error(event: &Value) -> Error {
     let nested = &event["error"];
+    if let Some(limit) = limit_message(nested, None).or_else(|| limit_message(event, None)) {
+        return limit.into();
+    }
     let message = event["message"]
         .as_str()
         .or(nested["message"].as_str())
@@ -122,34 +156,8 @@ pub(super) fn event_error(event: &Value) -> Error {
 pub(super) fn http_error(status: u16, reason: &str, raw: &str) -> Error {
     let parsed = json::parse(raw).unwrap_or(Value::Null);
     let err = &parsed["error"];
-    let code = err["code"]
-        .as_str()
-        .or(err["type"].as_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if err.is_object()
-        && (status == 429
-            || [
-                "usage_limit_reached",
-                "usage_not_included",
-                "rate_limit_exceeded",
-            ]
-            .iter()
-            .any(|s| code.contains(s)))
-    {
-        let plan = err["plan_type"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .map(|s| format!(" ({} plan)", s.to_lowercase()))
-            .unwrap_or_default();
-        let mut message = format!("You have hit your ChatGPT usage limit{plan}.");
-        if let Some(reset) = err["resets_at"].as_f64().filter(|n| *n != 0.0) {
-            let minutes = ((reset * 1000.0 - crate::session::millis() as f64) / 60000.0)
-                .round()
-                .max(0.0);
-            message.push_str(&format!(" Try again in ~{minutes} min."));
-        }
-        return message.into();
+    if let Some(limit) = limit_message(err, Some(status)) {
+        return limit.into();
     }
     err["message"]
         .as_str()

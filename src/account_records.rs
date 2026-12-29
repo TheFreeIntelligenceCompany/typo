@@ -315,7 +315,8 @@ pub(crate) fn codex_at_limit(current: Option<&str>) -> Option<(String, Option<St
     crate::accounts::other_account_at_limit(crate::plan_usage::CODEX, "Codex", &accounts, |id| !record(&doc, crate::plan_usage::CODEX, id)["access"].is_string())
 }
 
-/// Whether a failed Codex reply says the account in use reached its limit.
+/// Whether a failed Codex reply says the account in use reached its limit: the words
+/// [`crate::codex_responses::limit_message`] makes from the provider's code on every transport.
 pub(crate) fn codex_limit(message: &str) -> bool {
     message.contains("You have hit your ChatGPT usage limit")
 }

@@ -627,11 +627,7 @@ pub(crate) fn complete(
                     let error = if kind == "error" {
                         super::event_error(&event)
                     } else {
-                        detail["message"]
-                            .as_str()
-                            .unwrap_or("Codex response failed")
-                            .to_owned()
-                            .into()
+                        super::failed_error(&event["response"])
                     };
                     return Err(Failure::Retry(code.into(), error));
                 }

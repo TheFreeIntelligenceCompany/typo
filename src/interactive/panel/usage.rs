@@ -26,6 +26,7 @@ fn left_words(left: f64) -> String {
     match left {
         l if l <= 0.0 => "used up".to_owned(),
         l if l < 1.0 => "under 1% left".to_owned(),
+        l if l > 99.0 && l < 100.0 => "over 99% left".to_owned(),
         l => format!("{l:.0}% left"),
     }
 }
@@ -308,6 +309,28 @@ mod tests {
         assert_eq!(super::plan_lines(&fast, 40, 2 * day, 0, 1.0)[2].1, "Runs out around Tuesday, back on Thursday");
         let today = crate::plan_usage::Plan { windows: vec![window(10_080, 90.0, 7 * day)], reset_credits: 0 };
         assert_eq!(super::plan_lines(&today, 40, 4 * day, 0, 1.0)[2].1, "Runs out around 10:40, back on Thursday");
+    }
+
+    #[test]
+    fn plan_rows_do_not_round_partial_availability_to_full() {
+        let row = |used| super::plan_row(
+            &crate::plan_usage::Plan {
+                windows: vec![crate::plan_usage::Window {
+                    key: (300, String::new()),
+                    used,
+                    resets: 0,
+                }],
+                reset_credits: 0,
+            },
+            0,
+            0,
+        )
+        .unwrap()
+        .1;
+
+        assert_eq!(row(0.5), "over 99% left");
+        assert_eq!(row(0.01), "over 99% left");
+        assert_eq!(row(0.0), "100% left");
     }
 }
 

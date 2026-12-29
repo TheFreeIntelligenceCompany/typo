@@ -32,3 +32,9 @@ The real binary in tmux; provider setup screens (`provider_setup/*`), `session_p
 ## Push
 
 `git push` failed with a 403 (permission denied for the credential on this machine), so the commits exist only in the local repository.
+
+## Round 2
+
+Started `CARGO_PROFILE_TEST_DEBUG=0 CARGO_PROFILE_DEV_DEBUG=0 cargo test --locked --lib --no-run`; it completed successfully in 1m 40s. On 2026-12-29, `interactive::panel::usage::tests::plan_rows_do_not_round_partial_availability_to_full` first failed against the old formatter: 99.5% and 99.99% remaining both rendered as `100% left`. The formatter now says `over 99% left` for partial values above 99% and below 100%, while exactly 100% remains `100% left`. The same test passed after the change.
+
+Round 2 is still in progress; additional runs and findings will be appended below.

@@ -2468,6 +2468,11 @@ impl Agent {
         if let Some(conn) = &self.connection {
             self.subagents.set_parent_scope(conn.provider.clone(), self.active_parent_tool_names());
         }
+        // A reviewer cannot send work back when its verdict tool is switched off.
+        self.subagents.set_review_allowed(
+            !self.args.no_builtin_tools
+                && !self.args.exclude_tools.iter().any(|t| t == crate::subagent::review::SUBMIT_REVIEW_TOOL),
+        );
     }
 
     pub(crate) fn active_parent_tool_names(&self) -> Vec<String> {
@@ -7756,6 +7761,13 @@ impl Agent {
                 || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
         {
             return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+        }
+        // The workflow reviewer's own verdict tool changes nothing. A tool of the same name
+        // from an extension or the SDK is an ordinary tool and goes through approval.
+        if tool_name == crate::subagent::review::SUBMIT_REVIEW_TOOL
+            && self.subagents.config().is_workflow_reviewer(&self.args)
+        {
+            return Ok(None);
         }
         if let Some(selected) = &self.connection
             && selected.descriptor["api"] == "pi-virtual"

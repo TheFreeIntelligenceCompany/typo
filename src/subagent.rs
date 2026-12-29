@@ -653,6 +653,8 @@ pub struct SubagentRecord {
     pub pid: Option<u32>,
     pub persistent_session_id: Option<String>,
     pub result_file: Option<PathBuf>,
+    /// How many times it has been started: a continued agent is a new run of the same id.
+    pub run: u32,
     /// When its progress was last sent, and the text that came since.
     pub(crate) sent: Option<(Instant, String)>,
     /// Its request waits for a free slot at the provider.
@@ -718,6 +720,7 @@ impl SubagentRecord {
             "messagesCount": self.messages_count,
             "usage": self.usage.to_json(),
             "elapsedMs": self.elapsed_ms(),
+            "run": self.run,
         };
         if !self.transcript.is_empty() {
             details["transcript"] = self.transcript.as_str().into();
@@ -945,6 +948,10 @@ pub struct SubagentManager {
     held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
+    /// The provider the user chose since the scope was last set, while a turn is still running.
+    newest_provider: Mutex<Option<String>>,
+    /// False when the session switched `submit_review` off: a workflow reviewer then only reports.
+    review_blocked: AtomicBool,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     rule_anchor: std::sync::OnceLock<PathBuf>,
@@ -1031,6 +1038,8 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            newest_provider: Mutex::default(),
+            review_blocked: AtomicBool::new(false),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1135,6 +1144,8 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            newest_provider: Mutex::default(),
+            review_blocked: AtomicBool::new(false),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1408,9 +1419,17 @@ impl SubagentManager {
         if let Some(existing) = guard.iter_mut().find(|r| r.id == id) {
             // Once a descendant has reached a terminal state (e.g. coordinator aborted it),
             // never let an in-flight update overwrite it or leak stale running/failed frames.
+            // A later run of the same id (a continued agent) is not stale: take it in.
+            let run = d["run"].as_u32().unwrap_or(0);
             if existing.status.is_terminal() {
-                return None;
+                if run <= existing.run {
+                    return None;
+                }
+                existing.finished_at = None;
+                existing.final_output = None;
+                existing.error = None;
             }
+            existing.run = existing.run.max(run);
             existing.status = status;
             if status.is_terminal() && existing.finished_at.is_none() {
                 existing.finished_at = Some(Instant::now());
@@ -1491,6 +1510,7 @@ impl SubagentManager {
                 pid: None,
                 persistent_session_id: None,
                 result_file: None,
+                run: d["run"].as_u32().unwrap_or(0),
             };
             let details = rec.progress_details(d["textDelta"].as_str());
             // Insert directly after its parent (or after the parent's existing subtree) for clean tree order!
@@ -1758,8 +1778,23 @@ impl SubagentManager {
         *self.search_tools.lock().unwrap() = names.to_vec();
     }
 
+    /// The user chose another provider while a turn runs. Agents continued from now on
+    /// follow it, as they will once the turn is over and the scope is set again.
+    pub(crate) fn set_review_allowed(&self, allowed: bool) {
+        self.review_blocked.store(!allowed, Ordering::Relaxed);
+    }
+
+    pub(crate) fn review_allowed(&self) -> bool {
+        !self.review_blocked.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn note_provider_switch(&self, provider: &str) {
+        *self.newest_provider.lock().unwrap() = Some(provider.to_owned());
+    }
+
     pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
         *self.parent_scope.lock().unwrap() = Some((provider, tools));
+        *self.newest_provider.lock().unwrap() = None;
     }
 
     pub fn set_project_files_trusted(&self, trusted: bool) {
@@ -2146,6 +2181,7 @@ impl SubagentManager {
             pid,
             persistent_session_id: None,
             result_file,
+            run: item["run"].as_u32().unwrap_or(0),
         }
     }
 
@@ -3517,6 +3553,7 @@ impl SubagentManager {
             pid: None,
             persistent_session_id: persistent_session_id.clone(),
             result_file: result_file.clone(),
+            run: 0,
         };
         let initial_details = record.progress_details(None);
         self.records.lock().unwrap().push(record);
@@ -3779,7 +3816,11 @@ impl SubagentManager {
         if fg.cancel.aborted() || self.abort_generation.load(Ordering::Acquire) != fg.generation {
             own.abort();
         }
-        self.run_linked(spec, running_child, own, fg.cancel, deadline, on_update)
+        // A panic while it runs must not leave the agent running or its slot taken.
+        let mut guard = Unwind { manager: self, id: spec.id.clone(), child: running_child.clone(), armed: true };
+        let outcome = self.run_linked(spec, running_child, own, fg.cancel, deadline, on_update);
+        guard.armed = false;
+        outcome
     }
 
     /// Everything that `resume_finished` and `continue_in_foreground` share, up to the start.
@@ -3825,11 +3866,13 @@ impl SubagentManager {
             return refuse("its conversation is no longer available. Start a new `subagent` and put the earlier report in its task.");
         };
 
+        let newest = self.newest_provider.lock().unwrap().clone();
         if let Some((provider, tools)) = &*self.parent_scope.lock().unwrap()
-            && !fit_parent_scope(&spec.provider, &mut spec.allowed_tools, provider, tools)
+            && !fit_parent_scope(&spec.provider, &mut spec.allowed_tools, newest.as_deref().unwrap_or(provider), tools)
         {
             return refuse(&format!(
-                "it ran on FreePi and this session now uses {provider}, so FreePi would receive the message. Start a new `subagent`."
+                "it ran on FreePi and this session now uses {}, so FreePi would receive the message. Start a new `subagent`.",
+                newest.as_deref().unwrap_or(provider)
             ));
         }
         if let Some(sid) = &spec.persistent_session_id
@@ -3867,10 +3910,30 @@ impl SubagentManager {
             std::thread::sleep(Duration::from_millis(25));
             prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
         }
-        if prev_active >= self.config.max_concurrent {
+        let give_back = || {
             self.active_count.fetch_sub(1, Ordering::SeqCst);
             self.release_tree_spawn();
+        };
+        if prev_active >= self.config.max_concurrent {
+            give_back();
             return refuse("too many subagents are running. Wait for one to finish first.");
+        }
+        // The wait may have been long. Esc, a stop-all or the end of the session ends the
+        // preparation before the finished answer is touched, and the money is read again.
+        if let Some(fg) = fg
+            && (fg.cancel.aborted()
+                || self.shutdown_flag.load(Ordering::Acquire)
+                || self.abort_generation.load(Ordering::Acquire) != fg.generation)
+        {
+            give_back();
+            return Err(group_result::ABORTED.into());
+        }
+        match self.spend_left() {
+            Ok(left) => spec.policy.spend_left = left,
+            Err(error) => {
+                give_back();
+                return Err(error);
+            }
         }
 
         // Budgets may only have shrunk since the child started; its own restrictions stay.
@@ -3910,6 +3973,9 @@ impl SubagentManager {
                 .find(|r| r.id == id && r.status == SubagentStatus::Completed);
             rec.map(|rec| {
                 rec.status = SubagentStatus::Running;
+                rec.run += 1;
+                rec.mode = if spec.read_only { "read_only" } else { "coding" }.to_owned();
+                rec.allowed_tools.clone_from(&spec.allowed_tools);
                 rec.background = fg.is_none();
                 rec.started_at = Instant::now();
                 rec.finished_at = None;
@@ -5338,6 +5404,22 @@ enum LaunchKind {
     Workflow(u64, Option<group::PlanCapture>, Option<review::ReviewCapture>),
 }
 
+/// Gives back an agent's slot and marks it failed if its run is unwound by a panic.
+struct Unwind<'a> {
+    manager: &'a Arc<SubagentManager>,
+    id: String,
+    child: Arc<RunningChild>,
+    armed: bool,
+}
+
+impl Drop for Unwind<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.manager.abandon_child(&self.id, &self.child, "The agent stopped unexpectedly.");
+        }
+    }
+}
+
 /// How a workflow continues one of its agents and waits for it.
 pub(crate) struct Foreground<'a> {
     pub cancel: &'a Cancellation,
@@ -6165,6 +6247,141 @@ mod tests {
         assert_eq!(tools, names(&["read", "git_inspect", "send_message"]));
         assert!(!fit_parent_scope("free-pi", &mut tools, "ollama", &names(&["read"])));
         assert!(fit_parent_scope("free-pi", &mut tools, "free-pi", &names(&["read"])));
+    }
+
+    /// A finished native agent that could be continued, in a manager of its own.
+    fn finished_agent(provider: &str) -> Arc<SubagentManager> {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-cont".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! {id: "sa-1", handle: "w", status: "completed", finalOutput: "old answer", mode: "coding"});
+        mgr.records.lock().unwrap().push(record);
+        let spec = ChildLaunchSpec {
+            policy: ParentPolicy::default(), workflow: true, plan: None, review: None,
+            id: "sa-1".into(), handle: "w".into(), role: "w".into(), task: "t".into(), depth: 1, max_depth: 1,
+            read_only: false, allowed_tools: vec!["read".into(), "edit".into()], harness: "typo".into(),
+            explicit_model: None, provider: provider.into(), model: "m".into(), thinking: None, service_tier: None,
+            cwd: mgr.cwd.clone(), timeout_secs: 60, max_turns: None, remaining_tree_budget: 100,
+            inherited_provider: InheritedProvider {
+                provider: provider.into(), model: "m".into(), thinking: None, service_tier: None, api_key: None,
+                custom_base_url: None, custom_api: None, known_providers: vec![], custom_providers: vec![],
+            },
+            background: false, persistent_session_id: Some("keep-1".into()), result_file: None, conversation: None,
+            coordinator_profile: None,
+        };
+        mgr.resumable.lock().unwrap().insert("sa-1".into(), spec);
+        mgr
+    }
+
+    fn foreground(cancel: &Cancellation) -> Foreground<'_> {
+        Foreground { cancel, generation: 0, review: None, activity: "Fixing".into() }
+    }
+
+    fn untouched(mgr: &SubagentManager) {
+        let records = mgr.records.lock().unwrap();
+        assert!(records[0].status == SubagentStatus::Completed && records[0].final_output.as_deref() == Some("old answer"));
+        assert_eq!((mgr.active_count.load(Ordering::SeqCst), mgr.total_spawned.load(Ordering::SeqCst)), (0, 0));
+    }
+
+    #[test]
+    fn a_stop_at_the_moment_a_slot_frees_leaves_the_finished_agent_alone() {
+        let mgr = finished_agent("ollama");
+        let cancel = Cancellation::default();
+        cancel.abort();
+        let error = mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).err().expect("refused");
+        assert_eq!(error.to_string(), group_result::ABORTED);
+        untouched(&mgr);
+        let cancel = Cancellation::default();
+        mgr.abort_generation.fetch_add(1, Ordering::SeqCst);
+        assert!(mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).is_err());
+        untouched(&mgr);
+    }
+
+    #[test]
+    fn spending_is_read_again_after_the_slot_is_taken_and_both_reservations_are_given_back() {
+        let mgr = finished_agent("ollama");
+        mgr.active_count.store(mgr.config.max_concurrent, Ordering::SeqCst);
+        mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, Some(1.0), false);
+        let cancel = Cancellation::default();
+        let waiter = {
+            let mgr = mgr.clone();
+            let cancel = cancel.clone();
+            std::thread::spawn(move || mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).err().map(|e| e.to_string()))
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        // The limit is used up while it waits, then a slot frees.
+        mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, Some(0.0), false);
+        mgr.active_count.store(0, Ordering::SeqCst);
+        let error = waiter.join().unwrap().expect("refused at the limit");
+        assert!(error.contains("spending limit"), "{error}");
+        untouched(&mgr);
+    }
+
+    #[test]
+    fn a_switch_away_from_freepi_stops_a_continuation_before_it_sends_anything() {
+        let mgr = finished_agent("free-pi");
+        mgr.set_parent_scope("free-pi".into(), vec!["read".into()]);
+        mgr.note_provider_switch("ollama");
+        let cancel = Cancellation::default();
+        let error = mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).err().expect("refused").to_string();
+        assert!(error.contains("FreePi") && error.contains("ollama"), "{error}");
+        untouched(&mgr);
+        // Once the scope is set again for the new provider, the choice is the scope itself.
+        mgr.set_parent_scope("ollama".into(), vec!["read".into()]);
+        assert!(mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).is_err());
+    }
+
+    #[test]
+    fn a_continued_record_takes_the_narrowed_mode_and_tools_and_counts_a_new_run() {
+        let mgr = finished_agent("ollama");
+        mgr.set_parent_policy(crate::permissions::PermissionMode::ReadOnly, false, false, false, None, false);
+        let cancel = Cancellation::default();
+        mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).unwrap().expect("prepared");
+        let records = mgr.records.lock().unwrap();
+        assert_eq!(records[0].mode, "read_only");
+        assert_eq!(records[0].allowed_tools, vec!["read".to_owned()]);
+        assert_eq!(records[0].run, 1);
+    }
+
+    #[test]
+    fn a_new_run_of_a_finished_nested_agent_is_taken_in_and_a_stale_update_is_not() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-run".into(), None).unwrap();
+        let send = |status: &str, run: u32, out: &str, tokens: u64| mgr.upsert_descendant_from_details(&object! {
+            subagentId: "sa-1.1", status: status, run: run, finalOutput: out,
+            usage: SubagentUsage { input_tokens: tokens, output_tokens: 1, total_tokens: tokens + 1, cost: 0.1, timp_unknown: 0 }.to_json(),
+        });
+        assert!(send("completed", 0, "first", 10).is_some());
+        assert!(send("running", 0, "late", 5).is_none(), "a late update of the old run is ignored");
+        assert!(send("running", 1, "", 20).is_some(), "the continued run is taken in");
+        assert!(mgr.records.lock().unwrap()[0].status == SubagentStatus::Running);
+        assert!(send("completed", 1, "second", 30).is_some());
+        let records = mgr.records.lock().unwrap();
+        assert!(records[0].status == SubagentStatus::Completed && records[0].final_output.as_deref() == Some("second"));
+        assert_eq!(records[0].usage.input_tokens, 30);
+        drop(records);
+        assert!(send("running", 0, "stale", 1).is_none());
+    }
+
+    #[test]
+    fn a_panic_while_an_agent_runs_gives_back_its_slot_and_marks_it_failed() {
+        let mgr = finished_agent("ollama");
+        let cancel = Cancellation::default();
+        let (id, _spec, child) = mgr.prepare_continuation("sa-1", "fix", None, Some(&foreground(&cancel))).unwrap().unwrap();
+        assert_eq!(mgr.active_count.load(Ordering::SeqCst), 1);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = Unwind { manager: &mgr, id: id.clone(), child: child.clone(), armed: true };
+            panic!("worker thread");
+        }));
+        assert!(result.is_err());
+        assert_eq!(mgr.active_count.load(Ordering::SeqCst), 0);
+        assert!(mgr.records.lock().unwrap()[0].status == SubagentStatus::Failed);
+        assert!(mgr.running.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_session_that_switched_off_the_verdict_tool_gets_no_review_loop() {
+        let mgr = finished_agent("ollama");
+        assert!(mgr.review_allowed());
+        mgr.set_review_allowed(false);
+        assert!(!mgr.review_allowed());
     }
 
     #[test]

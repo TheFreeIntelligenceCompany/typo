@@ -124,6 +124,16 @@ pub(super) fn observe_review(capture: &Option<ReviewCapture>, event: &Value) {
     });
 }
 
+/// Settle what was sent back against the next verdict: a problem counts as fixed only when
+/// that verdict no longer lists its task (or passes). Returns the fixed ones. The rest are
+/// dropped from `sent`, since the verdict lists them again.
+pub(super) fn settle(sent: &mut Vec<(usize, String)>, next: Option<&[Problem]>) -> Vec<(usize, String)> {
+    let all = std::mem::take(sent);
+    all.into_iter()
+        .filter(|(task, _)| next.is_none_or(|ps| !ps.iter().any(|p| p.task == *task)))
+        .collect()
+}
+
 /// Why the loop ended without accepting the work.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Stop {
@@ -238,6 +248,16 @@ mod tests {
         observe_review(&None, &event);
         assert_eq!(definition()["function"]["parameters"]["properties"]["problems"]["maxItems"], 8);
         let _ = array![];
+    }
+
+    #[test]
+    fn a_problem_is_fixed_only_when_the_next_verdict_no_longer_lists_its_task() {
+        let still = [Problem { task: 2, text: "again".into() }];
+        let mut sent = vec![(1, "a".to_owned()), (2, "b".to_owned())];
+        assert_eq!(settle(&mut sent, Some(&still)), vec![(1, "a".to_owned())]);
+        assert!(sent.is_empty(), "what is listed again is not also kept as sent");
+        let mut sent = vec![(1, "a".to_owned()), (2, "b".to_owned())];
+        assert_eq!(settle(&mut sent, None).len(), 2, "a pass fixes all");
     }
 
     #[test]

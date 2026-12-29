@@ -727,7 +727,6 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "bg_output"
             | "ask_user"
             | "submit_plan"
-            | "submit_review"
     )
 }
 
@@ -2908,6 +2907,12 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
+        assert!(is_read_only_tool("submit_plan"));
+        assert!(!is_read_only_tool("submit_review"));
+    }
+
     #[test]
     fn relative_deny_paths_hold_from_the_folder_the_agent_tree_started_in() {
         let root = std::env::temp_dir().join(format!("typo-anchor-{}", std::process::id()));

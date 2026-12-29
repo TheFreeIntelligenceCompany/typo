@@ -35,10 +35,45 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
 }
 
 fn redact_provider_key<'a>(text: &'a str, key: &str) -> std::borrow::Cow<'a, str> {
-    if key.is_empty() || !text.contains(key) {
+    if key.is_empty() {
         return text.into();
     }
-    text.replace(key, "[redacted]").into()
+    let mut safe = if text.contains(key) {
+        text.replace(key, "[redacted]")
+    } else {
+        text.to_owned()
+    };
+    if safe.contains("\\u")
+        && let Ok(mut value) = json::parse(&safe)
+        && redact_provider_key_value(&mut value, key)
+    {
+        safe = value.dump();
+    }
+    if safe == text { text.into() } else { safe.into() }
+}
+
+fn redact_provider_key_value(value: &mut Value, key: &str) -> bool {
+    match value {
+        Value::String(text) if text.contains(key) => {
+            *text = text.replace(key, "[redacted]");
+            true
+        }
+        Value::Array(_) => {
+            let mut changed = false;
+            for value in value.members_mut() {
+                changed |= redact_provider_key_value(value, key);
+            }
+            changed
+        }
+        Value::Object(_) => {
+            let mut changed = false;
+            for (_, value) in value.entries_mut() {
+                changed |= redact_provider_key_value(value, key);
+            }
+            changed
+        }
+        _ => false,
+    }
 }
 
 pub(crate) fn error_value_present(value: &Value) -> bool {
@@ -104,6 +139,11 @@ mod error_body_tests {
         let body = format!(r#"{{"error":{{"message":"invalid key {key}"}}}}"#);
         let safe_body = redact_provider_key(&body, key);
         let error = native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", &safe_body);
+        assert!(!error.to_string().contains(key), "{error}");
+        let escaped = r#"{"error":{"message":"invalid key \u0070rovider-secret-key-98431"}}"#;
+        let safe_escaped = redact_provider_key(escaped, key);
+        assert!(!safe_escaped.contains(key), "{safe_escaped}");
+        let error = native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", &safe_escaped);
         assert!(!error.to_string().contains(key), "{error}");
     }
 }

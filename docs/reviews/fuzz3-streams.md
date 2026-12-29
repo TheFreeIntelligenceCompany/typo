@@ -39,18 +39,21 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 
 - Seed `0x5eed20261229`: 10,000 valid Pi-messages event sequences with interleaved text and tool arguments, checked against generated final text and argument references; passed after correcting the test oracle to inspect source blocks.
 - Seed `0xb3d0c20261229`: 2,000 valid Bedrock event-stream frames with text plus a tool call, decoded through a three-byte `BufReader`; final text, tool name/arguments, and stop reason matched the generated reference.
+- Seed `0xbad020261229`: 20,000 random Bedrock header/frame byte inputs, each up to 95 bytes, through `Headers::parse` and `frame`; no panic observed.
 - Seed `0xa0720261229`: 10,000 arbitrary byte sequences, up to 255 bytes, through `oauth_http::callback_request`; no panic or over-read observed.
 - Seed `0x7e7a20261229`: 10,000 generated signed/scientific `Retry-After` values across exponents -40 through 215; results were finite or absent after the overflow fix.
-- Direct HTTP error body probe: one JSON 401 body echoing a sentinel configured key. It failed before the fix and passed after it.
+- Seed `0xe77020261229`: 10,000 generated HTTP error bodies (HTML, nested JSON, empty, and arbitrary text), six API identifiers, odd model names, and periodic key echoes; no panic, oversized formatted error, or key echo observed.
+- Direct HTTP error body probes: JSON 401 messages echoing the sentinel key verbatim and as a JSON Unicode escape. The raw case failed before the first fix; the escaped case failed before the follow-up and passed after it.
 - A direct Pi-messages state sequence with a started tool call and terminal `done` but no `toolcall_end` failed before the fix and passed after it.
 - `bedrock::stream::tests`: 6 passed. No provider key or sign-in was available; no external service was contacted.
+- The real binary ran `typo --help` successfully.
 
 ### Findings
 
 | # | Severity | Exact trigger | Where | Status | Test |
 | --- | --- | --- | --- | --- | --- |
 | 2 | critical | Pi-messages `toolcall_start`, partial argument delta, then `done` with reason `toolUse` and no `toolcall_end`; the reply had a runnable call and the cutoff flag remained false | `src/pi_messages.rs` | fixed: open calls now mark the reply cut off at a terminal event | `pi_messages::tests::a_terminal_event_cannot_run_a_tool_whose_end_never_arrived` |
-| 3 | critical | HTTP 401 JSON error message repeats the configured provider key verbatim | `src/provider.rs` | fixed: redact the key before API-specific error parsing and diagnostics | `provider::error_body_tests::a_provider_key_echoed_by_an_http_error_is_not_shown` |
+| 3 | critical | HTTP 401 JSON message repeats the configured provider key verbatim or as `\u0070...`; parsing the JSON decodes the second form before formatting | `src/provider.rs` | fixed: redact raw text and decoded JSON string values before API-specific error parsing and diagnostics | `provider::error_body_tests::a_provider_key_echoed_by_an_http_error_is_not_shown` |
 | 4 | low | `Retry-After: 1e308`; seconds parsed as finite, but converting to milliseconds overflowed to infinity | `src/provider/classifier_http.rs` | fixed: ignore a non-finite converted delay | `provider::classifier_http::tests::honors_fractional_delays_milliseconds_precedence_and_http_dates` |
 
 ### Dropped and not run

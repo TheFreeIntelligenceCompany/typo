@@ -162,11 +162,23 @@ pub(crate) fn capture(cmd: Command, stdin: &str, timeout: Duration, limit: usize
 
 /// `capture`, also killing the command when `cancel` is aborted.
 pub(crate) fn capture_cancellable(
-    mut cmd: Command,
+    cmd: Command,
     stdin: &str,
     timeout: Duration,
     limit: usize,
     cancel: Option<&crate::provider::Cancellation>,
+) -> Result<Captured, String> {
+    capture_until(cmd, stdin, timeout, limit, || cancel.is_some_and(crate::provider::Cancellation::aborted))
+}
+
+/// `capture`, also killing the command's whole process group when `stop` says so. The output
+/// goes to files, so nothing the command leaves behind can hold a reader open.
+pub(crate) fn capture_until(
+    mut cmd: Command,
+    stdin: &str,
+    timeout: Duration,
+    limit: usize,
+    stop: impl Fn() -> bool,
 ) -> Result<Captured, String> {
     let (out, err) = (scratch().map_err(|e| format!("no scratch file: {e}"))?, scratch().map_err(|e| format!("no scratch file: {e}"))?);
     cmd.stdin(Stdio::piped())
@@ -197,7 +209,7 @@ pub(crate) fn capture_cancellable(
                 pids.retain(|&listed| listed != id);
                 break status;
             }
-            Ok(None) if cancel.is_some_and(crate::provider::Cancellation::aborted) => "was cancelled".to_owned(),
+            Ok(None) if stop() => "was cancelled".to_owned(),
             Ok(None) if deadline.is_some_and(|d| Instant::now() >= d) => format!("timed out after {}s", timeout.as_secs_f64()),
             Ok(None) => {
                 drop(pids);
@@ -267,6 +279,23 @@ mod tests {
         let survived = dir.join("marker").exists();
         let _ = fs::remove_dir_all(&dir);
         assert!(!survived);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_command_takes_its_descendants_with_it_even_holding_the_output() {
+        // As `claude auth status` might: a descendant keeps the output open and outlives it.
+        let dir = std::env::temp_dir().join(format!("typo-proc-stop-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("marker");
+        let script = format!("(sleep 2; echo x > '{}') & sleep 30", marker.display());
+        let started = Instant::now();
+        let error = capture_until(shell(&script), "", Duration::from_secs(20), 1000, || started.elapsed() > Duration::from_millis(300)).err().unwrap();
+        assert!(error.contains("cancelled") && started.elapsed() < Duration::from_secs(2), "{error}");
+        thread::sleep(Duration::from_secs(3));
+        let survived = marker.exists();
+        let _ = fs::remove_dir_all(&dir);
+        assert!(!survived, "the descendant was ended with it");
     }
 
     #[cfg(unix)]

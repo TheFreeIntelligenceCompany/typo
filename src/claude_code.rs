@@ -1261,25 +1261,17 @@ pub(crate) fn account_status(config: Option<&Path>, page: bool) -> Result<crate:
         return Err("offline".into());
     }
     let mut command = auth_command(config, "status")?;
-    command.arg("--json").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    command.arg("--json");
     process::configure_isolated_process_group(&mut command);
-    let mut child = command.spawn()?;
-    let mut out = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let reader = std::thread::spawn(move || { let mut text = String::new(); let _ = stdout.read_to_string(&mut text); text });
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while child.try_wait()?.is_none() {
-            if std::time::Instant::now() > until || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Claude Code did not answer".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-        out = reader.join().unwrap_or_default();
+    // At most 20 seconds and 64 KiB, with everything it started ended at the limit, when the
+    // page closes, or when Typo exits; the answer is read from a file, never a pipe left open.
+    let stop = || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst);
+    let answer = crate::proc::capture_until(command, "", std::time::Duration::from_secs(20), 64 * 1024, stop)
+        .map_err(|_| "Claude Code did not answer")?;
+    if answer.truncated {
+        return Err("Claude Code's answer was not understood".into());
     }
-    let _ = child.wait();
-    Ok(crate::accounts::Status::of(&json::parse(&out).map_err(|_| "Claude Code's answer was not understood")?))
+    Ok(crate::accounts::Status::of(&json::parse(&answer.stdout).map_err(|_| "Claude Code's answer was not understood")?))
 }
 
 /// One running `claude`. Dropping it ends the program and everything it started.

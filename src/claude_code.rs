@@ -345,13 +345,6 @@ pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String
     }
 }
 
-/// Whether a conversation may be continued with `new`, what came after what it had: only when
-/// nothing but the user has spoken since. A reply through another account or model is handed over
-/// with everything before it instead.
-fn may_resume(new: &[Value]) -> bool {
-    new.iter().all(|m| m["role"] == "user" && !m["content"].members().any(|b| b["type"] == "tool_result"))
-}
-
 /// The account a Host keeps: a subagent keeps the one it began with, the account of its newest
 /// conversation or else the one in use when it starts; the main session follows the choice.
 pub(crate) fn pinned_account(subagent: bool, newest: Option<&str>, in_use: &str) -> Option<String> {
@@ -578,7 +571,9 @@ impl Host {
         self.claude = None;
         // A resumed conversation says that a call without a result was interrupted, and Claude runs
         // it again. Typo's own record has the call and its result.
-        if start.is_none() || !results.is_empty() || !may_resume(new) {
+        // What was said elsewhere since, through another model or account, is handed over on
+        // top of the resumed conversation.
+        if start.is_none() || !results.is_empty() {
             self.known = None;
         }
         let new = if self.known.is_none() { messages } else { new };
@@ -1736,13 +1731,17 @@ mod tests {
     }
 
     #[test]
-    fn only_a_conversation_nobody_else_spoke_in_is_resumed() {
-        let user = object! {role:"user",content:[{"type":"text",text:"hi"}]};
-        let reply = object! {role:"assistant",content:[{"type":"text",text:"from work"}]};
-        let result = object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t"}]};
-        assert!(may_resume(&[user.clone()]));
-        assert!(!may_resume(&[reply, user.clone()]), "another account or model replied in between");
-        assert!(!may_resume(&[result, user]));
+    fn back_on_an_account_its_conversation_resumes_and_gets_what_was_said_elsewhere() {
+        let said = |role: &str, text: &str| object! {role:role,content:[{"type":"text",text:text}]};
+        let messages = [said("user", "one"), said("assistant", "on personal"), said("user", "two"), said("assistant", "on work"), said("user", "three")];
+        // Personal's Claude had the first two messages.
+        let personal = Known { session: "p".into(), account: crate::accounts::FIRST.into(), count: 1, sent: digest_all(&messages[..1]), reply: Some(digest(&messages[1])) };
+        let start = personal.unseen(&messages).unwrap();
+        assert_eq!(start, 2, "resumed: only what came after is new");
+        let handed = handed_over(&messages[start..]).iter().map(Value::dump).collect::<String>();
+        assert!(handed.contains("on work") && handed.contains("three") && !handed.contains("on personal"), "{handed}");
+        // After a rewind or an edit of earlier text it no longer fits: everything is handed over.
+        assert_eq!(personal.unseen(&[said("user", "other")]), None);
     }
 
     #[test]

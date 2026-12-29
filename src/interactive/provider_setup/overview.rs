@@ -30,6 +30,9 @@ fn plan(id: &str) -> Option<Plan> {
     crate::plan_usage::all().into_iter().find(|(p, _)| *p == id).map(|(_, plan)| plan)
 }
 
+/// The row last opened with Enter, so that the cursor comes back to that very account.
+static OPENED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// A row's provider: its index in `saved`. An account's row is `<index>:<account id>`.
 fn index_of(id: &str) -> Option<usize> {
     id.split(':').next()?.parse().ok()
@@ -651,7 +654,10 @@ fn drive(
                 placed = true;
                 // `usize::MAX` stands for the row that connects more.
                 let id = at.map(|a| if a == usize::MAX { CONNECT.to_owned() } else { a.to_string() });
-                if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id || index_of(&it.id).is_some_and(|n| Some(n) == index_of(&id)))) {
+                // The exact account row that was opened, else the provider's first row.
+                let opened = OPENED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let exact = opened.filter(|row| index_of(row) == at.filter(|a| *a != usize::MAX)).and_then(|row| items.iter().position(|it| it.id == row));
+                if let Some(i) = exact.or_else(|| id.and_then(|id| items.iter().position(|it| it.id == id || index_of(&it.id).is_some_and(|n| Some(n) == index_of(&id))))) {
                     index = i;
                 }
             }
@@ -774,6 +780,7 @@ fn drive(
             Key::Enter if items.is_empty() && !typed.is_empty() => return Ok(Some(Pick::Connect)),
             Key::Enter => {
                 *at = chosen.as_deref().map(|id| index_of(id).unwrap_or(usize::MAX));
+                *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = chosen.clone();
                 return Ok(Some(match chosen.as_deref().map(index_of) {
                     Some(Some(n)) => Pick::Provider(n),
                     _ => Pick::Connect,

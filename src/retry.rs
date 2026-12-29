@@ -7,7 +7,7 @@ static PERMANENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient_quota|out of budget|quota exceeded|billing|subscription_sharing_usage_limit_exceeded|context length|context window|too many input tokens|prompt is too long").unwrap()
 });
 static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|429|500|502|503|504|520|524|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|18|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
+    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|(?:^|[^0-9])(?:429|500|502|503|504|520|524)(?:[^0-9]|$)|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|18|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
 });
 
 /// Tries when told to slow down while agents share one account's limit.
@@ -89,6 +89,17 @@ impl Retry {
 mod tests {
     use super::*;
     use json::object;
+
+    #[test]
+    fn a_number_that_merely_contains_a_status_is_not_a_status() {
+        let policy = Retry::load(&object! {baseDelayMs:10,maxRetries:3}, crate::resources::EnabledSetting::new("retry", &Value::Null, &Value::Null));
+        for message in ["400: max_tokens must be at most 50000", "400 invalid value 'call_15024'", "400: image 4290x3000 is too large"] {
+            assert_eq!(policy.delay(0, message), None, "{message}");
+        }
+        for message in ["HTTP 503", "503: busy", "Error 429.", "(500)", "502"] {
+            assert_eq!(policy.delay(0, message), Some(10), "{message}");
+        }
+    }
 
     #[test]
     fn backoff_obeys_project_overrides_attempt_limits_and_permanent_errors() {

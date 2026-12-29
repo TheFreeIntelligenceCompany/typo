@@ -890,6 +890,7 @@ pub(crate) fn run(
     } else if crate::builtin_files::go_ahead(&prompt) {
         footer.planning = false;
     }
+    footer.title_from(&prompt);
     editor.set_footer(footer);
     let external = agent.settings.external_editor.clone();
     sink.hide_thinking = agent.settings.hide_thinking;

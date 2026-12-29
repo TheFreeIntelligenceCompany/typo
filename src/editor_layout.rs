@@ -10,6 +10,8 @@ use unicode_segmentation::UnicodeSegmentation;
 #[derive(Default, Clone)]
 pub struct Widgets {
     pub suggestions: Vec<String>,
+    /// What the conversation is about, in the line above the message box.
+    pub title: Option<String>,
     pub editor: Option<Vec<String>>,
     editor_cursor: Option<(usize, usize)>,
     above: Vec<String>,
@@ -21,6 +23,7 @@ impl Widgets {
     pub fn prepend_above(&self, rows: Vec<String>) -> Self {
         Self {
             suggestions: self.suggestions.clone(),
+            title: self.title.clone(),
             editor: self.editor.clone(),
             editor_cursor: self.editor_cursor,
             above: rows.into_iter().chain(self.above.iter().cloned()).collect(),
@@ -64,6 +67,7 @@ impl Widgets {
         }
         Self {
             suggestions: Vec::new(),
+            title: None,
             editor: layout["editor"].is_array().then(|| rows("editor")),
             editor_cursor: layout["editorCursor"]["row"]
                 .as_usize()
@@ -128,6 +132,18 @@ fn paint(color: Option<(&str, &str)>, text: &str) -> String {
         }
         _ => text.to_owned(),
     }
+}
+
+/// The line above the message box, with the title at its right end. A title that has no room
+/// for a few words is left out.
+fn titled_border(title: Option<&str>, width: usize, color: Option<(&str, &str)>) -> String {
+    let room = width.saturating_sub(8).min(72);
+    let Some(title) = title.filter(|_| room >= 12) else {
+        return paint(color, &"─".repeat(width));
+    };
+    let title = crate::session_picker::clipped_ellipsis(title, room);
+    let left = width - crate::width::visible_width(&title) - 3;
+    format!("{}{}{}", paint(color, &"─".repeat(left)), crate::canvas::muted(&format!(" {title} ")), paint(color, "─"))
 }
 
 fn scroll_border(direction: char, hidden: usize, width: usize) -> String {
@@ -440,11 +456,11 @@ impl Layout {
             )?;
         }
         let top = if first > 0 {
-            scroll_border('↑', first, width)
+            paint(border_color, &scroll_border('↑', first, width))
         } else {
-            "─".repeat(width)
+            titled_border(widgets.title.as_deref(), width, border_color)
         };
-        let top = crate::canvas::paint_line(&paint(border_color, &top));
+        let top = crate::canvas::paint_line(&top);
         write!(out, "{top}\r\n")?;
         for (i, row) in self.rows[first..first + count].iter().enumerate() {
             if i > 0 {
@@ -607,6 +623,19 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_line_above_the_box_names_the_conversation_and_keeps_its_width() {
+        let line = |title: &str, width| crate::interactive::strip_ansi_and_controls(&titled_border(Some(title), width, None), false);
+        assert!(line("Fix the login", 40).ends_with("── Fix the login ─"));
+        for title in ["Fix the login", "a much longer title than any narrow window can show at once", "修复登录页面上的错误修复登录页面上的错误"] {
+            for width in [1, 8, 19, 20, 21, 40, 120] {
+                assert_eq!(crate::width::visible_width(&line(title, width)), width, "{title} at {width}");
+            }
+        }
+        assert_eq!(line("Fix the login", 19), "─".repeat(19));
+        assert!(line("a much longer title than any narrow window can show", 30).contains("… ─"));
+    }
 
     #[test]
     fn a_status_row_with_line_breaks_stays_one_row() {

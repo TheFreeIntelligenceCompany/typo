@@ -11403,6 +11403,8 @@ impl Agent {
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
+        // Another Claude account is offered once per message, never chosen by itself.
+        let mut offered_account = false;
         let mut continued_fusion = false;
         let mut told_small_context = false;
         self.new_spend_run();
@@ -11814,6 +11816,30 @@ impl Agent {
                 if at_limit {
                     self.end_agent_run(new_messages, false, sink)?;
                     return Err(AssistantFailure(shown).into());
+                }
+                if !offered_account && !sink.cancel.aborted()
+                    && conn.provider == crate::claude_code::PROVIDER
+                    && crate::claude_code::is_limit(&shown)
+                    && let Some((words, other)) = crate::claude_code::other_account_at_limit()
+                {
+                    offered_account = true;
+                    let interactive = sink.mode() == "tui" && self.interactive_prompt_available;
+                    match other {
+                        // "Stay" comes first: a stray Enter keeps the account in use.
+                        #[cfg(any(unix, windows))]
+                        Some(id) if interactive && crate::session_picker::select_dialog(
+                            &format!("{words} Switch to it and send your message again?"),
+                            &["Stay on this account", "Switch and resend"],
+                        )?.as_deref() == Some("Switch and resend") => {
+                            crate::claude_code::use_account(&id)?;
+                            self.omit_last_attempt(sink)?;
+                            self.start_turn(&mut turn_index, sink)?;
+                            continue;
+                        }
+                        Some(_) if !interactive => sink.notice(&format!("{words} Choose it on /provider to use it."))?,
+                        Some(_) => {}
+                        None => sink.notice(&words)?,
+                    }
                 }
                 if !offered_free_model && !sink.cancel.aborted()
                     && crate::freepi::is_freepi_provider(&conn.provider)

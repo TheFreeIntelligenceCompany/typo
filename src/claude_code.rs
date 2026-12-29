@@ -392,6 +392,55 @@ fn about(seconds: u64) -> String {
     format!("about {count} {unit}{}", if count == 1 { "" } else { "s" })
 }
 
+/// How the message about a reached limit begins.
+pub(crate) const LIMIT_REACHED: &str = "Claude Code has reached its";
+
+/// Whether a failed reply's message says the account in use reached its limit.
+pub(crate) fn is_limit(message: &str) -> bool {
+    message.contains(LIMIT_REACHED)
+}
+
+/// Another Claude account to offer when the one in use is at its limit: words naming it, and its
+/// id when there is one to switch to. Nothing is switched here.
+pub(crate) fn other_account_at_limit() -> Option<(String, Option<String>)> {
+    let dir = crate::resources::agent_dir().ok()?;
+    let accounts = crate::accounts::claude(&dir);
+    let plans = crate::plan_usage::all();
+    let left = |id: &str| {
+        let key = crate::plan_usage::key(PROVIDER, id);
+        let (_, plan) = plans.iter().find(|(k, _)| *k == key)?;
+        let used = plan.windows.iter().map(|w| w.used).reduce(f64::max)?;
+        let back = plan.windows.iter().filter(|w| w.used >= 100.0).map(|w| w.resets).max().unwrap_or(0);
+        Some(crate::accounts::Left { used, back })
+    };
+    let signed_out = |id: &str| status_of(id).is_some_and(|status| !status.signed_in);
+    let name = |id: &str| crate::accounts::label("Claude", &accounts, id);
+    match crate::accounts::at_limit(&accounts, left, signed_out) {
+        crate::accounts::AtLimit::Switch(id, Some(left)) => Some((format!("{} has {left}% left.", name(&id)), Some(id))),
+        crate::accounts::AtLimit::Switch(id, None) => Some((format!("You also have {}.", name(&id)), Some(id))),
+        crate::accounts::AtLimit::AllUsed(back) => {
+            let now = crate::session::millis() / 1000;
+            Some((match back.filter(|at| *at > now) {
+                Some(at) => format!("Your other Claude accounts are used up too; the first is back in {}.", about(at - now)),
+                None => "Your other Claude accounts are used up too.".to_owned(),
+            }, None))
+        }
+        crate::accounts::AtLimit::Nothing => None,
+    }
+}
+
+/// The user chose another Claude account: it is used from the next message.
+pub(crate) fn use_account(id: &str) -> Result<(), Error> {
+    let dir = crate::resources::agent_dir()?;
+    let mut accounts = crate::accounts::claude(&dir);
+    if !accounts.choose(id) {
+        return Err("That Claude account is no longer saved.".into());
+    }
+    crate::accounts::save(&dir, PROVIDER, &accounts)?;
+    read_limits_soon();
+    Ok(())
+}
+
 /// Why a request failed, in plain words. `limit` is the last `rate_limit_info` Claude Code sent.
 pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
     let lower = text.to_ascii_lowercase();
@@ -419,7 +468,7 @@ pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
             // Claude Code's own sentence names the time when the event did not.
             None => text.trim().to_owned(),
         };
-        return format!("Claude Code has reached its {which}usage limit. {reset} You can go on with another model from /model.");
+        return format!("{LIMIT_REACHED} {which}usage limit. {reset} You can go on with another model from /model.");
     }
     if text.trim().is_empty() { "Claude Code could not answer.".to_owned() } else { text.trim().to_owned() }
 }

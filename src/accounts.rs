@@ -258,6 +258,48 @@ pub(crate) fn footer_words(name: Option<&str>, limits: Option<String>) -> Option
     }
 }
 
+/// What is known of an account at its limit: the highest share used of its limits, 0 to 100, and
+/// when the used-up ones are back (seconds since 1970, 0 when not said).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Left {
+    pub used: f64,
+    pub back: u64,
+}
+
+/// What the message about a reached limit offers.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AtLimit {
+    /// Another account: its id, and how much is left when known.
+    Switch(String, Option<f64>),
+    /// Every other account is used up too: when the first one is back, if said.
+    AllUsed(Option<u64>),
+    Nothing,
+}
+
+/// The account in use has reached its limit. Offers the other account with the most left that
+/// is not known to be signed out; one whose figures are unknown comes after those known to have
+/// some left. Never chooses by itself: this is only what the message names.
+pub(crate) fn at_limit(accounts: &Accounts, left: impl Fn(&str) -> Option<Left>, signed_out: impl Fn(&str) -> bool) -> AtLimit {
+    let others: Vec<(&Account, Option<Left>)> = accounts.list.iter()
+        .filter(|account| account.id != accounts.active && !signed_out(&account.id))
+        .map(|account| (account, left(&account.id))).collect();
+    if others.is_empty() {
+        return AtLimit::Nothing;
+    }
+    let usable = others.iter().filter(|(_, left)| left.is_none_or(|left| left.used < 100.0));
+    // Known and fullest first, then unknown, in the order added.
+    let best = usable.min_by(|a, b| match (a.1, b.1) {
+        (Some(a), Some(b)) => a.used.total_cmp(&b.used),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+    match best {
+        Some((account, left)) => AtLimit::Switch(account.id.clone(), left.map(|left| (100.0 - left.used).max(0.0).round())),
+        None => AtLimit::AllUsed(others.iter().filter_map(|(_, left)| left.map(|left| left.back)).filter(|back| *back > 0).min()),
+    }
+}
+
 /// What an account's menu offers, in its order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Entry {
@@ -385,6 +427,25 @@ mod tests {
         assert_eq!(footer_words(Some("work"), Some("5h 50% left".into())).as_deref(), Some("work · 5h 50% left"));
         assert_eq!(footer_words(Some("work"), None).as_deref(), Some("work"));
         assert_eq!(footer_words(None, None), None);
+    }
+
+    #[test]
+    fn at_the_limit_the_fullest_signed_in_account_is_offered() {
+        let mut accounts = Accounts::first("personal");
+        let work = accounts.add("work", None);
+        let spare = accounts.add("spare", None);
+        let known = |w: f64, s: f64| move |id: &str| Some(Left { used: if id == "a2" { w } else if id == "a3" { s } else { 100.0 }, back: if id == "a2" { 500 } else { 300 } });
+        let nobody_out = |_: &str| false;
+        assert_eq!(at_limit(&accounts, known(19.0, 50.0), nobody_out), AtLimit::Switch(work.clone(), Some(81.0)));
+        // Known to be signed out: never offered.
+        assert_eq!(at_limit(&accounts, known(19.0, 50.0), |id: &str| id == work), AtLimit::Switch(spare.clone(), Some(50.0)));
+        // Unknown figures are offered, after known ones with some left.
+        assert_eq!(at_limit(&accounts, |id: &str| (id == "a3").then_some(Left { used: 99.0, back: 0 }), nobody_out), AtLimit::Switch(spare.clone(), Some(1.0)));
+        assert_eq!(at_limit(&accounts, |_: &str| None, nobody_out), AtLimit::Switch(work.clone(), None));
+        // All used up: when the first is back, and nothing to switch to.
+        assert_eq!(at_limit(&accounts, known(100.0, 100.0), nobody_out), AtLimit::AllUsed(Some(300)));
+        assert_eq!(at_limit(&accounts, known(19.0, 50.0), |_: &str| true), AtLimit::Nothing);
+        assert_eq!(at_limit(&Accounts::first("personal"), |_: &str| None, nobody_out), AtLimit::Nothing);
     }
 
     #[test]

@@ -123,7 +123,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let now = crate::session::millis() / 1000;
     items.extend(crate::plan_usage::all().into_iter().filter_map(|(provider, plan)| {
         let (left, value, tone) = plan_row(&plan, now)?;
-        Some(Item { note: (tone, format!("{value} left")), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", plan_name(provider), String::new()) })
+        Some(Item { note: (tone, format!("{value} left")), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", plan_name(&provider), String::new()) })
     }));
     if let Some(credits) = &ctx.credits {
         let note = match credits {
@@ -209,7 +209,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
             _ => vec![dim("Reading…")],
         },
         _ if id.starts_with("plan:") => {
-            let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(*name) == id.strip_prefix("plan:")) else { return Vec::new() };
+            let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(name.as_str()) == id.strip_prefix("plan:")) else { return Vec::new() };
             plan_lines(&plan, 46, crate::session::millis() / 1000, crate::session::local_utc_offset_ms().unwrap_or(0), 1.0)
         }
         _ => {

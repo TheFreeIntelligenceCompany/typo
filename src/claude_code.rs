@@ -12,7 +12,7 @@ use crate::connection::Connection;
 use crate::events::Events;
 use crate::harness::process;
 use json::{JsonValue as Value, object};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -495,7 +495,7 @@ impl Host {
         }
         let new = if self.known.is_none() { messages } else { new };
         let resume = self.known.as_ref().map(|known| known.session.as_str());
-        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume)?;
+        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume, None)?;
         claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
@@ -758,26 +758,40 @@ struct Limits {
     retries: u8,
 }
 
-static LIMITS: Mutex<Limits> = Mutex::new(Limits { checked: None, read: None, running: None, wait: None, retries: 0 });
+/// By account id: the reads of each account are timed, retried and stopped on their own.
+static LIMITS: Mutex<BTreeMap<String, Limits>> = Mutex::new(BTreeMap::new());
+/// At most this many `claude` read limits at once.
+const LIMITS_AT_ONCE: usize = 2;
 
 /// Claude Code withheld its limits, and Typo is about to ask again.
 pub(crate) fn limits_withheld_now() -> bool {
-    limits().retries > 0
+    limits().get(&in_use_id()).is_some_and(|state| state.retries > 0)
+}
+
+fn in_use_id() -> String {
+    crate::resources::agent_dir().map(|dir| crate::accounts::claude_in_use(&dir).id).unwrap_or_else(|_| crate::accounts::FIRST.into())
 }
 
 /// Read again as soon as the page asks, as after a new answer about what pays.
 pub(crate) fn read_limits_soon() {
-    let mut state = limits();
-    (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+    for state in limits().values_mut() {
+        (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+    }
 }
 
-fn limits() -> std::sync::MutexGuard<'static, Limits> {
+fn limits() -> std::sync::MutexGuard<'static, BTreeMap<String, Limits>> {
     LIMITS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether the limits are being read now.
 pub(crate) fn reading_limits() -> bool {
-    limits().running.as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+    limits().values().any(Limits::running)
+}
+
+impl Limits {
+    fn running(&self) -> bool {
+        self.running.as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+    }
 }
 
 /// Whether Claude Code has run in Typo before: it left the models it reported.
@@ -787,25 +801,41 @@ pub(crate) fn ran_before() -> bool {
 
 /// Read the limits in the background, while `/provider` is open. `in_use` is the model in use
 /// when Claude Code is the provider in use. Nothing is sent but `initialize` and `get_usage`.
+/// Every Claude account is read on its own: at most two at once, each at most once a minute,
+/// and only accounts the user added or, for the first, has used in Typo.
 pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
-    let mut state = limits();
-    let running = state.running.as_ref().is_some_and(|(_, thread)| !thread.is_finished());
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    let accounts = crate::accounts::load(&dir, PROVIDER, "");
+    let mut all = limits();
+    // Accounts the user removed stop being read.
+    all.retain(|id, state| accounts.list.iter().any(|account| &account.id == id) || state.running());
+    for account in &accounts.list {
+        if all.values().filter(|state| state.running()).count() >= LIMITS_AT_ONCE {
+            return;
+        }
+        let state = all.entry(account.id.clone()).or_default();
+        refresh_account(&dir, cwd, account, in_use.filter(|_| account.id == accounts.active), offline, state);
+    }
+}
+
+fn refresh_account(dir: &Path, cwd: &Path, account: &crate::accounts::Account, in_use: Option<&str>, offline: bool, state: &mut Limits) {
+    let running = state.running();
     if running || state.checked.is_some_and(|at| at.elapsed() < LIMITS_CHECK) {
         return;
     }
     state.checked = Some(Instant::now());
-    let Ok(dir) = crate::resources::agent_dir() else { return };
     let answer = use_key().ok().flatten();
+    let added = account.id != crate::accounts::FIRST;
     let check = LimitsCheck {
         installed: installed(),
         in_use: in_use.is_some(),
-        ran_before: dir.join(CACHE).is_file(),
+        ran_before: added || dir.join(CACHE).is_file(),
         unanswered_key: key_in_env().is_some() && answer.is_none(),
         offline: crate::resources::offline(offline),
         billed: billed(),
         running,
         read_ago: state.read.map(|at| at.elapsed()),
-        figures_ago: crate::plan_usage::updated(PROVIDER).map(|at| at.elapsed()),
+        figures_ago: crate::plan_usage::updated(&crate::plan_usage::key(PROVIDER, &account.id)).map(|at| at.elapsed()),
         wait: state.wait,
     };
     if !may_read_limits(&check) {
@@ -813,7 +843,7 @@ pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
     }
     // The model changes nothing here; a normal request names one too.
     let model = in_use.map(str::to_owned).unwrap_or_else(|| {
-        cache(&dir)["models"].members().filter_map(|m| m["value"].as_str()).find(|id| *id != "default").unwrap_or("sonnet").to_owned()
+        cache(dir)["models"].members().filter_map(|m| m["value"].as_str()).find(|id| *id != "default").unwrap_or("sonnet").to_owned()
     });
     state.read = Some(Instant::now());
     if let Some((_, thread)) = state.running.take() {
@@ -822,21 +852,22 @@ pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
     let cancel = crate::provider::Cancellation::default();
     let stop = cancel.clone();
     let cwd = cwd.to_path_buf();
-    let thread = std::thread::spawn(move || read_limits(&cwd, &model, answer, &cancel));
+    let account = account.clone();
+    let thread = std::thread::spawn(move || read_limits(&cwd, &model, answer, &cancel, &account));
     state.running = Some((stop, thread));
 }
 
 /// The page closed: the read stops, and the program is stopped and reaped in the background.
 pub(crate) fn stop_limits() {
-    if let Some((stop, _)) = &limits().running {
+    for (stop, _) in limits().values().filter_map(|state| state.running.as_ref()) {
         stop.abort();
     }
 }
 
 /// Typo is leaving: wait until the program has been stopped and reaped.
 pub(crate) fn end_limits() {
-    let running = limits().running.take();
-    if let Some((stop, thread)) = running {
+    let running: Vec<_> = limits().values_mut().filter_map(|state| state.running.take()).collect();
+    for (stop, thread) in running {
         stop.abort();
         let _ = thread.join();
     }
@@ -852,8 +883,8 @@ fn limit_arguments(model: &str) -> Vec<String> {
     args
 }
 
-fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation) {
-    let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None) else { return };
+fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation, account: &crate::accounts::Account) {
+    let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None, Some(account)) else { return };
     let deadline = Instant::now() + LIMITS_TIMEOUT;
     let mut withheld = false;
     while Instant::now() < deadline && !stop.aborted() {
@@ -864,12 +895,13 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
                     withheld = limits_withheld(&line["response"]["response"]);
                 }
                 if line["type"] == "rate_limit_event" {
-                    crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                    crate::plan_usage::claude_event(&claude.account, &line["rate_limit_info"]);
                 }
                 if line["type"] == "control_response" && *id == "typo-1" {
                     // Only another account forgets what is known: the same one keeps its figures.
                     let now = Payer::of(&line["response"]["response"]["account"]);
-                    if now.is_some() && now != payer() {
+                    // What pays is said for the account in use; another account's answer is its own.
+                    if now.is_some() && now != payer() && account.id == in_use_id() {
                         Payer::note(now);
                     }
                 }
@@ -884,7 +916,8 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
     }
     // Dropping it closes its input, then stops its process group and reaps it.
     drop(claude);
-    let mut state = limits();
+    let mut all = limits();
+    let state = all.entry(account.id.clone()).or_default();
     let (wait, retries) = after_read(withheld && !stop.aborted(), state.retries);
     (state.wait, state.retries) = (Some(wait), retries);
 }
@@ -999,7 +1032,7 @@ fn follow(
             }
             Some("rate_limit_event") => {
                 limit = line["rate_limit_info"].clone();
-                crate::plan_usage::claude_event(&limit);
+                crate::plan_usage::claude_event(&claude.account, &limit);
             }
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
@@ -1018,17 +1051,6 @@ fn as_message(reply: &Value) -> Value {
     content.extend(reply["content"].members().cloned());
     content.extend(reply["tool_calls"].members().map(|call| object! {"type":"tool_use",id:call["id"].clone()}));
     object! { role: "assistant", content: content }
-}
-
-/// The account folder `claude` last ran in, in this process: `None` until it first runs.
-static LAST_CONFIG: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
-
-/// Records `now` as the account in use and says whether it differs from the last one.
-fn account_changed(last: &Mutex<Option<Option<PathBuf>>>, now: Option<&Path>) -> bool {
-    let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
-    let changed = last.as_ref().is_some_and(|before| before.as_deref() != now);
-    *last = Some(now.map(Path::to_path_buf));
-    changed
 }
 
 /// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
@@ -1083,6 +1105,8 @@ struct Claude {
     use_key: Option<bool>,
     /// The account's config folder it runs in; `None` for the first account.
     config: Option<PathBuf>,
+    /// Where its figures are kept: `plan_usage::key` of its account.
+    account: String,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -1099,7 +1123,7 @@ struct Claude {
 }
 
 impl Claude {
-    fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
+    fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>, account: Option<&crate::accounts::Account>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
         let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
         let mut command = Command::new(program);
@@ -1119,14 +1143,12 @@ impl Claude {
         }
         command.envs(loadout().1.iter().copied());
         // The account the user chose on `/provider`; the first account keeps the environment's.
-        let config = crate::accounts::claude_config_dir(&crate::resources::agent_dir()?);
+        let chosen = account.cloned().unwrap_or_else(|| crate::accounts::claude_in_use(&crate::resources::agent_dir().unwrap_or_default()));
+        let config = chosen.dir.clone();
         if let Some(dir) = &config {
             command.env("CLAUDE_CONFIG_DIR", dir);
         }
-        // Figures read for one account never show for another.
-        if account_changed(&LAST_CONFIG, config.as_deref()) {
-            crate::plan_usage::forget(PROVIDER);
-        }
+        let account = crate::plan_usage::key(PROVIDER, &chosen.id);
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
         let mut child = command.spawn().map_err(|error| match error.kind() {
@@ -1160,7 +1182,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, prompt, tools,
             listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
@@ -1285,7 +1307,7 @@ impl Claude {
             match self.lines.recv_timeout(Duration::from_millis(50)) {
                 Ok(line) => {
                     if line["type"] == "rate_limit_event" {
-                        crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                        crate::plan_usage::claude_event(&self.account, &line["rate_limit_info"]);
                     }
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == id.as_str() {
@@ -1304,7 +1326,7 @@ impl Claude {
         if line["type"] == "control_response" && !answer["session"].is_null() {
             self.count(&answer["session"]["total_cost_usd"]);
             if !billed() {
-                crate::plan_usage::claude_report(answer);
+                crate::plan_usage::claude_report(&self.account, answer);
             }
         }
         if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
@@ -1545,16 +1567,6 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
-    }
-
-    #[test]
-    fn another_account_forgets_the_figures_of_the_last() {
-        let last = Mutex::new(None);
-        assert!(!account_changed(&last, None), "the first start");
-        assert!(!account_changed(&last, None));
-        assert!(account_changed(&last, Some(Path::new("/w"))));
-        assert!(!account_changed(&last, Some(Path::new("/w"))));
-        assert!(account_changed(&last, None));
     }
 
     #[test]

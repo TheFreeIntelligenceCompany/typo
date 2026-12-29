@@ -91,7 +91,7 @@ fn claude_billed_words(unanswered: bool) -> &'static str {
 struct Live {
     accounts: Vec<(String, Account)>,
     claude: Option<ClaudeNow>,
-    plans: Vec<(&'static str, Plan)>,
+    plans: Vec<(String, Plan)>,
     /// The keys are still being looked up.
     resolving: bool,
     /// Every read that was running has ended, or it has been long enough: the sentence shows.

@@ -213,7 +213,12 @@ pub(crate) fn name_of_folder(dir: &Path) -> String {
 /// The `CLAUDE_CONFIG_DIR` Typo gives `claude` for the account in use: `None` keeps whatever the
 /// environment says, as Typo always did.
 pub(crate) fn claude_config_dir(agent_dir: &Path) -> Option<PathBuf> {
-    load(agent_dir, crate::claude_code::PROVIDER, "").in_use().dir.clone()
+    claude_in_use(agent_dir).dir
+}
+
+/// The Claude account in use now.
+pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
+    load(agent_dir, crate::claude_code::PROVIDER, "").in_use().clone()
 }
 
 /// What `claude auth status` says about an account: Claude Code's own answer, never a credential.
@@ -227,7 +232,7 @@ pub(crate) struct Status {
 impl Status {
     pub(crate) fn of(answer: &Value) -> Self {
         let text = |names: &[&str]| names.iter().find_map(|name| answer[*name].as_str()).map(clean_name).filter(|text| !text.is_empty());
-        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email", "emailAddress"]), plan: text(&["subscriptionType", "plan"]) }
+        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email"]), plan: text(&["subscriptionType"]) }
     }
 
     /// The right side's words after the limits: email and plan when reported.

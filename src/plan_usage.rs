@@ -26,19 +26,25 @@ pub(crate) struct Plan {
     pub reset_credits: u64,
 }
 
-static PLANS: Mutex<BTreeMap<&'static str, Plan>> = Mutex::new(BTreeMap::new());
+static PLANS: Mutex<BTreeMap<String, Plan>> = Mutex::new(BTreeMap::new());
 static RUNNING: Mutex<Option<(Cancellation, std::thread::JoinHandle<()>)>> = Mutex::new(None);
 /// When a provider's figures last came in.
-static UPDATED: Mutex<BTreeMap<&'static str, Instant>> = Mutex::new(BTreeMap::new());
+static UPDATED: Mutex<BTreeMap<String, Instant>> = Mutex::new(BTreeMap::new());
 /// When Codex was asked, and for which account.
 static ASKED: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
-fn plans() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, Plan>> {
+/// Figures are kept by account: the provider's id for its first account, `provider#id` for
+/// another, so that one account's answer never shows on another.
+pub(crate) fn key(provider: &str, account: &str) -> String {
+    if account == crate::accounts::FIRST { provider.to_owned() } else { format!("{provider}#{account}") }
+}
+
+fn plans() -> std::sync::MutexGuard<'static, BTreeMap<String, Plan>> {
     PLANS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(crate) fn all() -> Vec<(&'static str, Plan)> {
-    plans().iter().filter(|(_, plan)| !plan.windows.is_empty()).map(|(name, plan)| (*name, plan.clone())).collect()
+pub(crate) fn all() -> Vec<(String, Plan)> {
+    plans().iter().filter(|(_, plan)| !plan.windows.is_empty()).map(|(name, plan)| (name.clone(), plan.clone())).collect()
 }
 
 /// The sign-in changed: what is known belongs to another account.
@@ -47,8 +53,8 @@ pub(crate) fn forget(provider: &str) {
     UPDATED.lock().unwrap_or_else(|e| e.into_inner()).remove(provider);
 }
 
-fn updated_now(provider: &'static str) {
-    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).insert(provider, Instant::now());
+fn updated_now(key: &str) {
+    UPDATED.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_owned(), Instant::now());
 }
 
 /// When figures for `provider` last came in, in this process.
@@ -64,7 +70,7 @@ const FIVE_HOURS: u64 = 300;
 const WEEK: u64 = 10_080;
 
 /// Claude Code's `get_usage` answer. It is marked experimental: anything not understood is left out.
-pub(crate) fn claude_report(usage: &Value) {
+pub(crate) fn claude_report(key: &str, usage: &Value) {
     let limits = &usage["rate_limits"];
     let window = |minutes: u64, model: &str, used: &Value, resets: &Value| Some(Window {
         key: (minutes, crate::interactive::strip_ansi_and_controls(model, false)), used: used.as_f64()?, resets: seconds(resets),
@@ -74,22 +80,22 @@ pub(crate) fn claude_report(usage: &Value) {
     windows.extend(limits["limits"].members().filter(|limit| limit["kind"] == "weekly_scoped")
         .filter_map(|limit| window(WEEK, limit["scope"]["model"]["display_name"].as_str()?, &limit["percent"], &limit["resets_at"])));
     if !windows.is_empty() {
-        plans().insert(crate::claude_code::PROVIDER, Plan { windows, reset_credits: 0 });
-        updated_now(crate::claude_code::PROVIDER);
+        plans().insert(key.to_owned(), Plan { windows, reset_credits: 0 });
+        updated_now(key);
     }
 }
 
 /// The `rate_limit_info` Claude Code sends with a reply. It may name only some of the limits.
-pub(crate) fn claude_event(info: &Value) {
+pub(crate) fn claude_event(key: &str, info: &Value) {
     let mut plans = plans();
-    let plan = plans.entry(crate::claude_code::PROVIDER).or_default();
+    let plan = plans.entry(key.to_owned()).or_default();
     for (name, minutes) in [("five_hour", FIVE_HOURS), ("seven_day", WEEK)] {
         let now = &info["unifiedWindows"][name];
         let Some(used) = now["utilization"].as_f64() else { continue };
-        let key = (minutes, String::new());
-        plan.windows.retain(|window| window.key != key);
-        plan.windows.push(Window { key, used: used * 100.0, resets: seconds(&now["resetsAt"]) });
-        updated_now(crate::claude_code::PROVIDER);
+        let window = (minutes, String::new());
+        plan.windows.retain(|known| known.key != window);
+        plan.windows.push(Window { key: window, used: used * 100.0, resets: seconds(&now["resetsAt"]) });
+        updated_now(key);
     }
     plan.windows.sort_by(|a, b| a.key.cmp(&b.key));
 }
@@ -116,7 +122,7 @@ fn read_codex(token: &str, account: &str, cancel: &Cancellation) -> Result<(), E
     let plan = codex_plan(&json::parse(&body)?);
     let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
     if asked.as_ref().is_some_and(|(_, now)| now == account) {
-        plans().insert(CODEX, plan);
+        plans().insert(CODEX.to_owned(), plan);
     }
     Ok(())
 }
@@ -231,11 +237,11 @@ mod tests {
     fn both_subscriptions_are_read_and_shown_alike() {
         // As Claude Code 2.1.358 answered `get_usage`, with the times moved.
         let at = |seconds: u64| crate::session::timestamp((now() + seconds) * 1000).replace(".000Z", "+00:00");
-        claude_report(&json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
+        claude_report("claude-code", &json::object! {rate_limits:{five_hour:null,seven_day:{utilization:13,resets_at:at(6*86400-60)},
             limits:[{kind:"weekly_all",percent:13},{kind:"weekly_scoped",percent:2,resets_at:at(60),scope:{model:{display_name:"Fable"}}}]}});
         assert_eq!(footer("claude-code", true).unwrap(), "week 87% left, resets in 6d");
         // A reply names both, and the limit for one model stays.
-        claude_event(&json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
+        claude_event("claude-code", &json::object! {unifiedWindows:{five_hour:{utilization:0.5,resetsAt:now()+3*3600-60},seven_day:{utilization:0.14,resetsAt:now()-5}}});
         assert_eq!(footer("claude-code", true).unwrap(), "5h 50% left, resets in 3h · week 100% left");
         assert_eq!(footer("claude-code", false).unwrap(), "5h 50% left · week 100% left");
         let plan = plans()["claude-code"].clone();
@@ -246,5 +252,17 @@ mod tests {
             primary_window:{used_percent:7,limit_window_seconds:18000,reset_at:now()+1740}},rate_limit_reset_credits:{available_count:2}});
         assert_eq!((line(&plan, true).as_str(), plan.reset_credits), ("5h 93% left, resets in 29m · week 60% left, resets in 3d", 2));
         assert_eq!(codex_plan(&json::object! {}), Plan::default());
+    }
+
+    #[test]
+    fn an_answer_for_one_account_never_shows_on_another() {
+        let work = key("claude-code", "a7");
+        assert_eq!((key("claude-code", crate::accounts::FIRST).as_str(), work.as_str()), ("claude-code", "claude-code#a7"));
+        claude_event(&work, &json::object! {unifiedWindows:{five_hour:{utilization:0.9,resetsAt:now()+60}}});
+        assert!(plans()[&work].windows[0].used > 89.0);
+        assert!(plans().get("claude-code#a8").is_none());
+        assert!(updated("claude-code#a8").is_none() && updated(&work).is_some());
+        forget(&work);
+        assert!(plans().get(&work).is_none());
     }
 }

@@ -1903,6 +1903,10 @@ impl SubagentManager {
                     let verdict = match verdict {
                         answer::Verdict::Allow(_) => match answer::hard_rules(tool, args, &spec.cwd, mode_only, batch_changes, known) {
                             Err(why) => answer::Verdict::AskUser(why, Some("the folder changed while it decided")),
+                            // A `/plan` typed while the model decided holds this call too.
+                            Ok(_) if answer::blocked_by_plan(self.parent_planning.load(Ordering::Relaxed), tool) => {
+                                answer::Verdict::AskUser("You asked for a plan first.".into(), Some("a plan was asked for while it decided"))
+                            }
                             Ok(_) => verdict,
                         },
                         other => other,

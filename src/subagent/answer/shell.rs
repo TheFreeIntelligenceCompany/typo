@@ -7,7 +7,7 @@
 //! what may reach the model.
 
 use super::repo;
-use super::rules::{path_problem, written_name_problem};
+use super::rules::{linked_protected, path_problem, written_name_problem};
 use std::path::Path;
 
 /// One word as the shell will pass it, and whether any of it was quoted.
@@ -588,6 +588,12 @@ fn copy_problem(program: &str, args: &[String], root: &Path) -> Option<String> {
     }
     if program == "mv" && kind.is_dir() {
         return Some("Moving a folder needs your say.".into());
+    }
+    // Moving a protected file away changes it as much as writing over it.
+    if program == "mv"
+        && let Some(why) = written_name_problem(&source).or_else(|| linked_protected(&source, root))
+    {
+        return Some(why);
     }
     let target = root.join(to);
     let landing = match std::fs::symlink_metadata(&target) {

@@ -170,7 +170,7 @@ fn file_problem(raw: &str, cwd: &Path, root: &Path, tool: &str) -> Option<String
 
 /// A protected name in the agent's folder or the project's top folder that is a link to
 /// `opened`: writing the target changes the protected file.
-fn linked_protected(opened: &Path, root: &Path) -> Option<String> {
+pub(crate) fn linked_protected(opened: &Path, root: &Path) -> Option<String> {
     let target = std::fs::canonicalize(opened).ok()?;
     let top = root.ancestors().find(|d| std::fs::symlink_metadata(d.join(".git")).is_ok());
     for dir in std::iter::once(root).chain(top) {

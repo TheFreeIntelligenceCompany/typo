@@ -445,18 +445,22 @@ pub(crate) fn ask_coordinator(coordinator: &Coordinator, prompt: &str, stopped: 
     let late = || started.elapsed() > ANSWER_TIMEOUT;
     let stop = || stopped() || late();
     let reply = coordinator(SYSTEM, prompt, &stop);
+    (verdict(reply.text, late(), stopped()), reply.usage)
+}
+
+/// What a finished request means: anything but a clear answer in time asks the user.
+fn verdict(text: Result<String, Failure>, late: bool, stopped: bool) -> Verdict {
     let could_not = |cause| Verdict::AskUser("Typo could not decide.".into(), Some(cause));
-    if late() {
-        return (Verdict::AskUser("Typo could not decide in time.".into(), Some("no answer in 20 seconds")), reply.usage);
+    if late {
+        return Verdict::AskUser("Typo could not decide in time.".into(), Some("no answer in 20 seconds"));
     }
-    if stopped() {
-        return (could_not(Failure::Stopped.cause()), reply.usage);
+    if stopped {
+        return could_not(Failure::Stopped.cause());
     }
-    let verdict = match reply.text {
+    match text {
         Ok(text) => parse(&text).unwrap_or_else(|()| could_not("the reply was not in the expected format")),
         Err(failure) => could_not(failure.cause()),
-    };
-    (verdict, reply.usage)
+    }
 }
 
 /// The coordinator's answer as the child gets it: never a session grant.
@@ -1149,6 +1153,9 @@ mod tests {
             assert!(must_ask_user("edit", &object! { path: path, edits: [{ oldText: "a", newText: "b" }] }, &cwd, true).is_some(), "{path}");
         }
         asks(&cwd, &["touch AGENTS.md", "cp README CLAUDE.md", "mv README src/agents.md"]);
+        // Moving a protected file away changes it too.
+        std::fs::write(cwd.join("AGENTS.md"), "x").unwrap();
+        asks(&cwd, &["mv AGENTS.md notes.txt", "mv Cargo.toml manifest.backup"]);
         assert_eq!(ask("docs/AGENTS-notes.md"), None);
     }
 
@@ -1317,26 +1324,16 @@ mod tests {
     /// L6: why it could not decide is named, without the reply's text.
     #[test]
     fn the_coordinator_fails_closed_and_names_why() {
-        let reply = |text: &'static str| -> Coordinator {
-            std::sync::Arc::new(move |_: &str, _: &str, _: &dyn Fn() -> bool| Reply { text: Ok(text.to_owned()), usage: object! { input: 10, output: 2 } })
-        };
-        let failing = |failure: Failure| -> Coordinator { std::sync::Arc::new(move |_: &str, _: &str, _: &dyn Fn() -> bool| Reply { text: Err(failure), usage: object! { input: 7 } }) };
-        let never = || false;
-        let (v, usage) = ask_coordinator(&reply(r#"{"decision":"allow","reason":"ok"}"#), "p", &never);
-        assert_eq!(choice(&v), Some(PromptChoice::AllowOnce));
-        assert_eq!(usage["input"], 10, "the cost is kept");
-        let (v, _) = ask_coordinator(&reply(r#"{"decision":"deny","reason":"no"}"#), "p", &never);
-        assert_eq!(choice(&v), Some(PromptChoice::Deny));
-        let (v, usage) = ask_coordinator(&reply("I think yes, secret-key-123"), "p", &never);
-        assert_eq!(v, Verdict::AskUser("Typo could not decide.".into(), Some("the reply was not in the expected format")));
-        assert_eq!(usage["output"], 2, "a bad answer still costs");
-        let (v, usage) = ask_coordinator(&failing(Failure::Provider), "p", &never);
-        assert_eq!(v, Verdict::AskUser("Typo could not decide.".into(), Some("the provider failed")));
-        assert_eq!(usage["input"], 7, "a failed call that was counted still costs");
-        let (v, _) = ask_coordinator(&failing(Failure::CutOff), "p", &never);
-        assert_eq!(v, Verdict::AskUser("Typo could not decide.".into(), Some("the reply was cut off")));
-        let stopped = || true;
-        assert_eq!(choice(&ask_coordinator(&reply(r#"{"decision":"allow","reason":"ok"}"#), "p", &stopped).0), None, "a stop asks the user");
+        let read = |text: &str| verdict(Ok(text.to_owned()), false, false);
+        let allow = r#"{"decision":"allow","reason":"ok"}"#;
+        assert_eq!(choice(&read(allow)), Some(PromptChoice::AllowOnce));
+        assert_eq!(choice(&read(r#"{"decision":"deny","reason":"no"}"#)), Some(PromptChoice::Deny));
+        let could_not = |cause| Verdict::AskUser("Typo could not decide.".into(), Some(cause));
+        assert_eq!(read("I think yes, secret-key-123"), could_not("the reply was not in the expected format"));
+        assert_eq!(verdict(Err(Failure::Provider), false, false), could_not("the provider failed"));
+        assert_eq!(verdict(Err(Failure::CutOff), false, false), could_not("the reply was cut off"));
+        assert_eq!(choice(&verdict(Ok(allow.to_owned()), false, true)), None, "a stop asks the user");
+        assert_eq!(choice(&verdict(Ok(allow.to_owned()), true, false)), None, "a late answer asks the user");
     }
 
     /// L5: the coordinator sees what the agent did last, as untrusted data.

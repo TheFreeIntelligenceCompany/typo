@@ -1374,6 +1374,15 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let picked = match overview::show(&saved, &mut typed, &mut at, &said, &agent.prompt_resources.providers, args.offline, claude)? {
             None => return Ok(false),
             Some(overview::Pick::Provider(index)) => Some(index),
+            Some(overview::Pick::AddAccount(index)) => {
+                let dir = resources::agent_dir()?;
+                note = if saved[index].id == crate::plan_usage::CODEX {
+                    codex_accounts::add(&dir)?.unwrap_or_default()
+                } else {
+                    claude_accounts::add_from_page(agent.settings.fullscreen, &dir)?
+                };
+                continue;
+            }
             Some(overview::Pick::Connect) => {
                 let title = "Connect";
                 let _esc = crate::modal::esc_says("back");

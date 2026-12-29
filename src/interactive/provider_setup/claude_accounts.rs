@@ -297,6 +297,18 @@ fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked
     }
 }
 
+/// The page's own key for it: what to say on the page. A failure is said as one, in the chat.
+pub(super) fn add_from_page(fullscreen: bool, dir: &Path) -> Result<String, Error> {
+    Ok(match add(dir, &accounts::claude(dir))? {
+        Some((true, words)) => words,
+        Some((false, words)) => {
+            super::super::emit_notice(fullscreen, crate::canvas::warning(&words));
+            String::new()
+        }
+        None => String::new(),
+    })
+}
+
 /// "Add another account": a Claude Code folder found in the home directory, or a new sign-in.
 /// The note says whether it is good news: a failed or cancelled sign-in is never shown as one.
 fn add(dir: &Path, all: &Accounts) -> Result<Option<(bool, String)>, Error> {

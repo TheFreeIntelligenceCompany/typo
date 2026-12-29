@@ -32,6 +32,15 @@ impl Tone {
     }
 }
 
+/// A hairline: what is left in the line's own colour, plain while healthy, and the rest faint,
+/// so that a full and an empty one never look alike.
+fn paint_meter(tone: Tone, meter: &str) -> String {
+    let (left, rest) = meter.split_at(meter.find('─').unwrap_or(meter.len()));
+    let tone = if tone == Tone::Dim { Tone::Plain } else { tone };
+    let left = if left.is_empty() { String::new() } else { tone.paint(left) };
+    if rest.is_empty() { left } else { format!("{left}{}", crate::canvas::dim(rest)) }
+}
+
 /// One line of a detail pane; it is wrapped to the pane.
 pub(crate) type Line = (Tone, String);
 
@@ -126,6 +135,9 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
             if text.trim().is_empty() {
                 return vec![String::new()];
             }
+            if text.chars().all(|c| matches!(c, '━' | '─')) && visible_width(&text) <= width {
+                return vec![paint_meter(*tone, &text)];
+            }
             // Code keeps its spacing when it fits.
             if visible_width(&text) <= width {
                 return vec![tone.paint(&text)];
@@ -203,10 +215,13 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
         let gap = " ".repeat(width.saturating_sub(5 + title_col + 1 + visible_width(&meter) + notes).max(1));
         let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
         return if selected {
-            crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {meter}{gap}{value}"), width))
+            // The figures keep their colours: a used up limit is as red here as elsewhere.
+            let tone = if item.note.0 == Tone::Dim { Tone::Plain } else { item.note.0 };
+            let name = crate::canvas::bold_accent(&format!("→ {mark} {title} "));
+            crate::canvas::selected_bg_row(&fit_styled(&format!("{name}{}{gap}{}", paint_meter(tone, &meter), tone.paint(&value)), width))
         } else {
             let tone = item.note.0;
-            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), tone.paint(&meter), tone.paint(&value)), width)
+            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), paint_meter(tone, &meter), tone.paint(&value)), width)
         };
     }
     // Without a note the title may use the whole row.
@@ -325,6 +340,14 @@ mod meter_tests {
     }
 
     #[test]
+    fn an_empty_hairline_never_looks_like_a_full_one() {
+        let faint = crate::canvas::dim("────");
+        assert_eq!(paint_meter(Tone::Bad, "────"), faint);
+        assert_eq!(paint_meter(Tone::Dim, "━━━━"), "━━━━");
+        assert_eq!(paint_meter(Tone::Warn, "━───"), format!("{}{}", Tone::Warn.paint("━"), crate::canvas::dim("───")));
+    }
+
+    #[test]
     fn a_value_row_keeps_its_value_at_the_right_at_every_width() {
         for width in [20, 24, 34, 46, 70] {
             let text = row(76.0, width);
@@ -406,7 +429,8 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     let title = |w: usize| {
         let note = clean(&item.note.1);
         let title = clean(&item.title);
-        if note.is_empty() || visible_width(&title) + visible_width(&note) + 3 > w {
+        // Beside a hairline the limits just below say it, with their names.
+        if note.is_empty() || item.meter.is_some_and(|m| m >= 0.0) || visible_width(&title) + visible_width(&note) + 3 > w {
             return wrap(&[(Tone::Head, title)], w);
         }
         vec![format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))]

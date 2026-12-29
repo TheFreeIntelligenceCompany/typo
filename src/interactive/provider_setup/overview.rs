@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 pub(super) enum Pick {
     /// A saved provider, by its place in the list it was given.
     Provider(usize),
+    /// Another account of that provider.
+    AddAccount(usize),
     /// The ways to connect something: a provider, a model, a coding agent, an address.
     Connect,
 }
@@ -109,7 +111,28 @@ fn short_name(p: &SavedProvider) -> String {
     match p.id.as_str() {
         crate::claude_code::PROVIDER => "Claude".to_owned(),
         crate::plan_usage::CODEX => "Codex".to_owned(),
+        CHATGPT if p.account => "ChatGPT".to_owned(),
         _ => p.name.clone(),
+    }
+}
+
+/// OpenAI's own provider. Signed in with an account it is named as its sign-in is, not as the
+/// one for keys.
+const CHATGPT: &str = "openai";
+
+/// A provider's row with one account: its name, and the email it is signed in with when known.
+fn row_title(p: &SavedProvider) -> String {
+    let email = p.account.then(|| {
+        let dir = crate::resources::agent_dir().ok()?;
+        match p.id.as_str() {
+            CHATGPT => auth_now(&dir)?[CHATGPT]["access"].as_str().map(crate::codex_responses::who),
+            id if crate::accounts::several(id) => sign_in_of(id, &crate::accounts::of_provider(&dir, id).active),
+            _ => None,
+        }?.email_shown()
+    }).flatten();
+    match email {
+        Some(email) => format!("{} · {email}", short_name(p)),
+        None => short_name(p),
     }
 }
 
@@ -197,8 +220,8 @@ fn fallback(claude: bool) -> &'static str {
 
 /// The value at the right of a row: a subscription's tightest limit, a balance, or a status.
 /// `key`: the figures key of the account the row is for, never another account's.
-fn note(p: &SavedProvider, key: &str, account: Option<&Account>, claude: Option<&ClaudeNow>, resolving: bool, now: u64) -> ((Tone, String), Option<f64>) {
-    if let Some((left, value, tone)) = plan(key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
+fn note(p: &SavedProvider, key: &str, account: Option<&Account>, claude: Option<&ClaudeNow>, resolving: bool, now: u64, offset: i64) -> ((Tone, String), Option<f64>) {
+    if let Some((left, value, tone)) = plan(key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now, offset)) {
         return ((tone, value), Some(left));
     }
     if p.id == crate::claude_code::PROVIDER {
@@ -223,14 +246,19 @@ fn note(p: &SavedProvider, key: &str, account: Option<&Account>, claude: Option<
     } else if resolving && matches!(p.id.as_str(), "openrouter" | "deepseek") {
         // Its key is still being looked up.
         "reading…".to_owned()
+    } else if p.id == crate::plan_usage::CODEX && crate::plan_usage::reading_codex() {
+        "reading…".to_owned()
     } else {
-        row_status(&p.status, p.model.as_deref())
+        match row_status(&p.status, p.model.as_deref()) {
+            words if words == "connected" && p.account => "signed in".to_owned(),
+            words => words,
+        }
     };
     ((Tone::Dim, status), Some(-1.0))
 }
 
 /// The rows by group; then, set apart, the row to connect more.
-fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item> {
+fn items(saved: &[SavedProvider], live: &Live, now: u64, offset: i64, grow: f64) -> Vec<Item> {
     let mut items: Vec<Item> = Vec::new();
     for name in GROUPS {
         for (i, p) in saved.iter().enumerate().filter(|(_, p)| group(p, live.claude.as_ref()) == name) {
@@ -238,11 +266,11 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
             if let Some(accounts) = accounts_of(p) {
                 for each in &accounts.list {
                     let key = crate::plan_usage::key(&p.id, &each.id);
-                    let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
+                    let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now, offset)) {
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
                         None if sign_in_of(&p.id, &each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
                         None if p.id == crate::claude_code::PROVIDER && crate::claude_code::no_limits_given(&each.id) => ((Tone::Dim, "no limits given".to_owned()), Some(-1.0)),
-                        None if each.id == accounts.active => note(p, &key, None, live.claude.as_ref(), live.resolving, now),
+                        None if each.id == accounts.active => note(p, &key, None, live.claude.as_ref(), live.resolving, now, offset),
                         None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
                     };
                     let in_use = p.active && each.id == accounts.active;
@@ -258,12 +286,12 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                 }
                 continue;
             }
-            let (note, meter) = note(p, &own_key(p), account, live.claude.as_ref(), live.resolving, now);
+            let (note, meter) = note(p, &own_key(p), account, live.claude.as_ref(), live.resolving, now, offset);
             items.push(Item {
                 id: format!("{i}"),
                 group: name.into(),
                 mark: if p.active { (Tone::Plain, "✓") } else { (Tone::Dim, " ") },
-                title: short_name(p),
+                title: row_title(p),
                 note,
                 actions: Vec::new(),
                 meter: meter.map(|m| if m >= 0.0 { m * grow } else { m }),
@@ -353,9 +381,22 @@ fn detail(
         Some(c) if is_claude => c.status.as_str(),
         _ => p.status.as_str(),
     };
-    let ((_, title_note), _) = note(p, &own_key(p), account, claude, resolving, now);
+    let ((_, title_note), _) = note(p, &own_key(p), account, claude, resolving, now, offset);
     if let Some(line) = status_line(status, p.model.as_deref(), &title_note) {
         lines.push(dim(line));
+    }
+    let hint = if p.id == CHATGPT && p.account {
+        Some("This sign-in holds one account and shows no limits. Sign in to OpenAI Codex with /login codex for both.")
+    } else if p.id == crate::plan_usage::CODEX && p.account {
+        Some("Have another Codex account? Press A to add it.")
+    } else {
+        None
+    };
+    if let Some(hint) = hint {
+        if lines.last().is_some_and(|(_, text)| !text.is_empty()) {
+            lines.push(plain(""));
+        }
+        lines.push(dim(hint));
     }
     if crate::freepi::is_freepi_provider(&p.id) {
         lines.push(dim("FreePi adds web search to any model."));
@@ -404,6 +445,11 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
         _ => {}
     }
     lines
+}
+
+/// Whether A adds another account to this provider.
+fn takes_accounts(p: &SavedProvider) -> bool {
+    p.account && crate::accounts::several(&p.id)
 }
 
 fn capital(text: &str) -> String {
@@ -727,7 +773,7 @@ fn drive(
             dirty = false;
             let (width, h) = size;
             height = h;
-            let mut all = self::items(saved, &live, now, grow);
+            let mut all = self::items(saved, &live, now, offset, grow);
             if !typed.is_empty() {
                 let keep = found(&all, saved, typed);
                 all = all.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, item)| item).collect();
@@ -773,6 +819,9 @@ fn drive(
             body.keys = vec![("↑↓ move".into(), 5), ("Enter open".into(), 1), ("C connect".into(), 2)];
             if picked.is_some_and(|p| p.id == "openrouter") {
                 body.keys.push(("T top up".into(), 3));
+            }
+            if picked.is_some_and(takes_accounts) {
+                body.keys.push(("A add account".into(), 3));
             }
             body.keys.push(("/ search".into(), 4));
             body.keys.push((if filtering || !typed.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
@@ -855,6 +904,11 @@ fn drive(
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Text('q' | 'Q') => return Ok(None),
             Key::Text('/') => filtering = true,
             Key::Text('c' | 'C') => return Ok(Some(Pick::Connect)),
+            Key::Text('a' | 'A') if chosen.as_deref().and_then(index_of).and_then(|n| saved.get(n)).is_some_and(takes_accounts) => {
+                *at = chosen.as_deref().and_then(index_of);
+                *OPENED.lock().unwrap_or_else(|e| e.into_inner()) = chosen.clone();
+                return Ok(at.map(Pick::AddAccount));
+            }
             Key::Text('t' | 'T') if openrouter => {
                 notice = Some(if crate::freepi::auth::open_browser(TOP_UP) {
                     (Tone::Dim, "Opened OpenRouter's credits page in your browser.".to_owned())
@@ -1019,6 +1073,16 @@ mod tests {
 
     fn text(lines: &[super::Line]) -> String {
         lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn a_sign_in_is_named_as_it_was_chosen_and_says_how_to_have_two() {
+        let account = |id: &str| super::SavedProvider { id: id.into(), name: "OpenAI".into(), status: "connected".into(), account: true, ..Default::default() };
+        assert_eq!(super::short_name(&account(super::CHATGPT)), "ChatGPT");
+        assert_eq!(super::short_name(&super::SavedProvider { account: false, ..account(super::CHATGPT) }), "OpenAI");
+        let shown = text(&super::detail(&account(super::CHATGPT), None, None, false, false, 0, 0, 40, 1.0));
+        assert!(shown.contains("/login codex"), "{shown}");
+        assert!(super::takes_accounts(&account(crate::plan_usage::CODEX)) && !super::takes_accounts(&account(super::CHATGPT)));
     }
 
     #[test]

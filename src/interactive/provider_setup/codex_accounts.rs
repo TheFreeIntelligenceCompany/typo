@@ -70,7 +70,7 @@ pub(super) fn add(dir: &std::path::Path) -> Result<Option<String>, Error> {
     let signed = crate::codex_oauth::login()?;
     #[cfg(not(any(unix, windows)))]
     let signed: Option<json::JsonValue> = None;
-    let Some(sign_in) = signed else { return Ok(Some("The sign-in did not finish; no account was added.".to_owned())) };
+    let Some(sign_in) = signed else { return Ok(None) };
     match account_records::change(dir, CODEX, |doc| account_records::add(doc, CODEX, &sign_in, false))? {
         account_records::Added::New(id) => {
             if let Some(name) = super::claude_accounts::ask_name("Name this account", "")? {

@@ -443,7 +443,9 @@ pub(crate) fn selected_bg_row(text: &str) -> String {
         return text.to_owned();
     }
     let bg = &theme.selected_bg;
+    // The base reset sets the canvas background again, which would end the highlight there.
     let body = text
+        .replace(&theme.reset_to_base(), "\x1b[0m")
         .replace("\x1b[0m", &format!("\x1b[0m{bg}{}", theme.fg))
         .replace("\x1b[49m", bg);
     format!("{bg}{body}{}", theme.reset_to_base())

@@ -7,7 +7,7 @@ modes.
 ## Ownership and refresh
 
 - `src/footer.rs` snapshots the footer data from `Agent`: cwd/home, git branch,
-  session name, cumulative usage/cost, latest cache-hit rate, context usage,
+  what the conversation is about, cumulative usage/cost, latest cache-hit rate, context usage,
   selected and routed models, provider count, subscription status, and
   auto-compaction.
 - `Editor` rebuilds its widget rows from that snapshot before each read and
@@ -24,7 +24,9 @@ modes.
   matching Pi's `FooterComponent` replacement semantics. An empty custom footer
   also suppresses the built-in footer and statuses.
 - Extension status text is sorted by key, whitespace-sanitized, joined, and
-  truncated with a dim ellipsis. A path too long for the line loses its start first (`…`), so the folder, branch and session name stay readable (Typo differs from Pi here).
+  truncated with a dim ellipsis. A path too long for the line loses its start first (`…`), so the folder and branch stay readable (Typo differs from Pi here).
+- The session name is not in the footer, as it is in Pi: the line above the message box shows it, or else
+  what the first message of the current branch asks for (`Session::headline`), shortened to the window.
 
 ## Parity rules implemented from upstream
 

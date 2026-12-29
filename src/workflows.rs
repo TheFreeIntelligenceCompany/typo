@@ -464,13 +464,17 @@ impl WorkflowSpec {
         }
         // Compute transitive upstream dependencies per step and ensure every {{steps.<id>}}
         // reference points to an actual upstream dependency.
+        let by_id: BTreeMap<&str, &WorkflowStep> = self.steps.iter().map(|s| (s.id.as_str(), s)).collect();
         let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for step in &self.steps {
+            if referenced_step_ids(&step.prompt).is_empty() {
+                continue;
+            }
             let mut seen = BTreeSet::new();
             let mut stack: Vec<&str> = step.depends_on.iter().map(String::as_str).collect();
             while let Some(d) = stack.pop() {
                 if seen.insert(d)
-                    && let Some(dep_step) = self.steps.iter().find(|s| s.id == d)
+                    && let Some(dep_step) = by_id.get(d)
                 {
                     for parent in &dep_step.depends_on {
                         stack.push(parent.as_str());
@@ -480,7 +484,7 @@ impl WorkflowSpec {
             ancestors.insert(step.id.as_str(), seen);
         }
         for step in &self.steps {
-            let allowed = &ancestors[step.id.as_str()];
+            let Some(allowed) = ancestors.get(step.id.as_str()) else { continue };
             for referenced in referenced_step_ids(&step.prompt) {
                 if !allowed.contains(referenced.as_str()) {
                     return Err(format!(
@@ -1715,6 +1719,28 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 
 #[cfg(test)]
 mod tests {
+    fn chain(n: usize) -> Value {
+        let mut steps = Value::new_array();
+        for i in 0..n {
+            let mut st = object! { id: format!("s{i}"), prompt: "go" };
+            if i > 0 {
+                st["dependsOn"] = json::array![format!("s{}", i - 1)];
+            }
+            steps.push(st).unwrap();
+        }
+        object! { name: "w", steps: steps }
+    }
+
+    #[test]
+    fn a_long_chain_of_steps_is_checked_in_a_moment() {
+        let spec = chain(3000);
+        let start = std::time::Instant::now();
+        let _ = WorkflowSpec::from_json(&spec);
+        let took = start.elapsed();
+        eprintln!("chain 3000 took {took:?}");
+        assert!(took < std::time::Duration::from_secs(5), "3000 chained steps took {took:?} to check");
+    }
+
     use super::*;
 
     #[test]

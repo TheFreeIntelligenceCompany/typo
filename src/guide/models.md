@@ -1,6 +1,6 @@
 # Your own provider or model
 
-In a session, `/provider` shows what you connected and what is left on each subscription and balance, and adds any server: paste its address, then its key. Choosing a provider there also offers **Add another key**, so several keys share the work (useful when each has its own request limit). This page is for writing it by hand, in `~/.typo/agent/models.json` (global; `TYPO_AGENT_DIR` overrides the folder). The file may hold `//` comments and trailing commas. When Typo changes a file that holds comments (`/provider` does), the old file is kept beside it as `models.json.bak`.
+In a session, `/provider` shows what you connected and what is left on each subscription and balance, and adds any server: paste its address, then its key. Choosing a provider there also offers **Add another key**, so several keys share the work (useful when each has its own request limit). Claude and ChatGPT (Codex) subscriptions offer **Add another account** instead: each account gets its own row and limits, and **Use this account** switches between them. Typo never switches by itself. This page is for writing it by hand, in `~/.typo/agent/models.json` (global; `TYPO_AGENT_DIR` overrides the folder). The file may hold `//` comments and trailing commas. When Typo changes a file that holds comments (`/provider` does), the old file is kept beside it as `models.json.bak`.
 
 A complete example for a server that speaks the OpenAI format:
 

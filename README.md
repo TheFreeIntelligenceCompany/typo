@@ -128,6 +128,8 @@ You can also use `OPENAI_API_KEY` (`--model openai/gpt-5.5`), `ANTHROPIC_API_KEY
 
 To use Claude on your Claude subscription, install Claude Code, run `claude auth login` and choose one of its models in `/model` (`--model claude-code/opus`), where `Shift+Tab` sets how much it thinks. Typo keeps its own prompt, tools and permissions. Typo starts `claude` only when it is installed and you have chosen a Claude Code model: to send your message, or, while `/provider` is open, to read how much of your limits is left; it never picks Claude Code by itself.
 
+You can keep several Claude or ChatGPT (Codex) subscriptions, for example a personal and a work one. On `/provider`, open one and choose **Add another account**. Each account then has its own row with what is left, and **Use this account** switches with one key. Typo never switches by itself. When the account in use reaches its limit, the message offers another account that still has some left. See [Several accounts](docs/CONFIGURATION.md#several-accounts).
+
 ---
 
 ## Native Subagents & Secure Inter-Agent Messaging

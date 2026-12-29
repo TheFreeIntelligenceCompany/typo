@@ -573,6 +573,27 @@ mod tests {
     }
 
     #[test]
+    fn a_parked_account_stays_reachable_and_removal_skips_one_without_a_sign_in() {
+        let mut doc = object! {"openai-codex":sign_in("w", "a", "a")};
+        let a = in_use(&doc, P).unwrap();
+        let Added::New(b) = add(&mut doc, P, &sign_in("w", "b", "b"), true).unwrap() else { panic!() };
+        // An older Typo signs out of B: A stays parked, B too, without a sign-in; none in use.
+        doc.remove(P);
+        assert!(reconcile(&mut doc, P));
+        let left = accounts(&doc, P);
+        assert_eq!((left.list.len(), left.active.as_str()), (2, ""));
+        use_account(&mut doc, P, &a).unwrap();
+        // Removing A: B has no sign-in, so nothing takes A's place, and the removal holds.
+        let Added::New(c) = add(&mut doc, P, &sign_in("w", "c", "c"), false).unwrap() else { panic!() };
+        assert_eq!(remove(&mut doc, P, &a).unwrap(), Some(c.clone()), "the one with a sign-in");
+        assert!(doc[PARKED][P][OTHERS].has_key(&b));
+        // Signed out of C: B alone, parked, none in use: still an account to reach.
+        logout(&mut doc, P, Some(&c)).unwrap();
+        let left = accounts(&doc, P);
+        assert_eq!((left.list.len(), left.active.as_str(), left.list[0].id.as_str()), (1, "", b.as_str()));
+    }
+
+    #[test]
     fn unknown_identities_are_never_the_same_account() {
         let opaque = |refresh: &str| object! {"type":"oauth",access:"made-up-opaque",refresh:refresh,expires:1};
         let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};

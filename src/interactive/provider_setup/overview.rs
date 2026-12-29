@@ -53,7 +53,13 @@ fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
         return None;
     }
     let dir = crate::resources::agent_dir().ok()?;
-    Some(crate::accounts::of_provider(&dir, &p.id)).filter(|accounts| accounts.list.len() > 1)
+    Some(crate::accounts::of_provider(&dir, &p.id)).filter(rows_of_accounts)
+}
+
+/// Accounts get rows of their own when there are several, and also when the ones left are
+/// parked with none in use, so that "Use this account" reaches them.
+fn rows_of_accounts(accounts: &crate::accounts::Accounts) -> bool {
+    accounts.list.len() > 1 || !accounts.list.is_empty() && accounts.active.is_empty()
 }
 
 /// The figures key of a provider's row with one account: that account's, also when it is not

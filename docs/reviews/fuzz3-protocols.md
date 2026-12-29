@@ -63,7 +63,7 @@ I focused on UDS bus framing and reconnect churn, plus real-binary transport dri
 | Local stdio MCP lifecycle | `stdio_call_after_peer_exit_reconnects_with_a_fresh_handshake` and `stdio_batch_after_peer_exit_reconnects_for_the_next_batch` passed using the real child process fixture: calls survived a peer exiting after a reply and reconnected with a new handshake. |
 | RPC client disconnect | Started real `bash` command `yes | head -c 50000000`, read one 12,345-byte update and closed RPC stdout. Typo exited 1 promptly with `Broken pipe`; no lingering command process was observed. |
 | Release soak | `cargo build --locked --release --bin typo`, then 200,000 unknown RPC commands on the rebuilt binary. Exit 0; 47 `/proc` samples, peak RSS 22,336 KiB, maximum 5 file descriptors. |
-| Other real binary modes | `--mode json` with empty stdin emitted the session event and exited 0. `typo mcp bus-bridge` was not run with a live Typo bus. |
+| Other real binary modes | `--mode json` with empty stdin emitted the session event and exited 0. A temporary integration harness started the real `typo mcp bus-bridge` executable against `LocalUdsBusServer`, initialized MCP, sent a message to the coordinator, received a coordinator message, then closed stdin; the bridge exited 0. |
 
 ### Findings
 
@@ -76,6 +76,5 @@ I focused on UDS bus framing and reconnect churn, plus real-binary transport dri
 - Wrong MACs, replayed envelopes, oversized frames, and 1,000 connection churn cases produced the expected errors or continued service; no issue found.
 - Redirects, non-JSON content types, and half-closed HTTP responses failed promptly; no issue found.
 - Never-answer, wrong-ID, giant-result, exit-mid-call, notification-flood, and list-changed-during-call stdio MCP cases were not exercised. Invoking those calls through an agent turn needs a provider, and no provider/key was available. MCP HTTP was checked through `mcp list`, not an agent tool call.
-- The real `typo mcp bus-bridge` process was not attached to a live coordinator bus end-to-end. The actual UDS server/transport path was exercised in-process over Unix sockets.
 - ACP and MCP received unknown methods with valid numeric IDs; random wrong ID types and deep/huge lines were not repeated because Round 1 already covered malformed protocol IDs and framing. No sustained concurrent HTTP stream soak was run.
 - `cargo test --locked --lib`: 2,347 passed, 15 ignored.

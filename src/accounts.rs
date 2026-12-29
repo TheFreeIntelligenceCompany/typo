@@ -112,7 +112,7 @@ impl Accounts {
     /// The account that clearly has more left than the one in use, when the one in use is low:
     /// at least 85% used, and another with at least 30 points more left.
     /// `used` gives the highest share used of an account's limits, 0 to 100, when known.
-    pub(crate) fn better(&self, used: impl Fn(&str) -> Option<f64>) -> Option<&Account> {
+    pub(crate) fn better(&self, used: &impl Fn(&str) -> Option<f64>) -> Option<&Account> {
         let now = used(&self.active)?;
         if now < 85.0 {
             return None;
@@ -221,6 +221,64 @@ pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
     load(agent_dir, crate::claude_code::PROVIDER, "").in_use().clone()
 }
 
+/// What an account's menu offers, in its order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Entry {
+    SignIn,
+    Use,
+    Model,
+    Rename,
+    Add,
+    Remove,
+}
+
+impl Entry {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Entry::SignIn => "Sign in",
+            Entry::Use => "Use this account",
+            Entry::Model => "Choose a model",
+            Entry::Rename => "Rename",
+            Entry::Add => "Add another account",
+            Entry::Remove => "Remove from Typo",
+        }
+    }
+}
+
+/// The menu of account `id`: "Sign in" first when it is known not to be signed in, "Use this
+/// account" except on the one in use, and "Remove from Typo" except on the first account.
+pub(crate) fn menu(accounts: &Accounts, id: &str, signed_in: Option<bool>, has_models: bool) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    if signed_in == Some(false) {
+        entries.push(Entry::SignIn);
+    }
+    if id != accounts.active {
+        entries.push(Entry::Use);
+    }
+    if has_models {
+        entries.push(Entry::Model);
+    }
+    entries.extend([Entry::Rename, Entry::Add]);
+    if id != FIRST {
+        entries.push(Entry::Remove);
+    }
+    entries
+}
+
+/// The sentence at the top when the account in use is low and another has clearly more left.
+/// `used` gives each account's highest share used, 0 to 100.
+pub(crate) fn better_sentence(provider_label: &str, accounts: &Accounts, used: impl Fn(&str) -> Option<f64>) -> Option<String> {
+    let other = accounts.better(&used)?;
+    let left = (100.0 - used(&other.id)?).clamp(0.0, 100.0).round();
+    Some(format!("{} is nearly used up. {} has {left}% left.",
+        label(provider_label, accounts, &accounts.active), label(provider_label, accounts, &other.id)))
+}
+
+/// A new account's id, before it is added: its folder is made under this name.
+pub(crate) fn next_id(accounts: &Accounts) -> String {
+    accounts.new_id()
+}
+
 /// What `claude auth status` says about an account: Claude Code's own answer, never a credential.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Status {
@@ -266,6 +324,25 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_offers_what_fits_the_account() {
+        let mut accounts = Accounts::first("personal");
+        let work = accounts.add("work", None);
+        use Entry::*;
+        assert_eq!(menu(&accounts, FIRST, Some(true), true), [Model, Rename, Add]);
+        assert_eq!(menu(&accounts, &work, Some(false), true), [SignIn, Use, Model, Rename, Add, Remove]);
+        assert_eq!(menu(&accounts, &work, None, false), [Use, Rename, Add, Remove]);
+    }
+
+    #[test]
+    fn the_sentence_names_the_account_with_more_left() {
+        let mut accounts = Accounts::first("personal");
+        accounts.add("work", None);
+        let used = |id: &str| Some(if id == FIRST { 92.0 } else { 19.0 });
+        assert_eq!(better_sentence("Claude", &accounts, used).unwrap(), "Claude · personal is nearly used up. Claude · work has 81% left.");
+        assert_eq!(better_sentence("Claude", &accounts, |_| Some(50.0)), None);
+    }
+
+    #[test]
     fn names_come_clean_and_short() {
         assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work [31m acct");
         assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
@@ -300,10 +377,10 @@ mod tests {
         let mut accounts = Accounts::first("personal");
         let work = accounts.add("work", None);
         let used = |personal: f64, other: f64| move |id: &str| Some(if id == FIRST { personal } else { other });
-        assert_eq!(accounts.better(used(90.0, 19.0)).map(|a| a.id.clone()), Some(work.clone()));
-        assert!(accounts.better(used(80.0, 0.0)).is_none(), "not low yet");
-        assert!(accounts.better(used(95.0, 70.0)).is_none(), "not clearly more");
-        assert!(accounts.better(|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
+        assert_eq!(accounts.better(&used(90.0, 19.0)).map(|a| a.id.clone()), Some(work.clone()));
+        assert!(accounts.better(&used(80.0, 0.0)).is_none(), "not low yet");
+        assert!(accounts.better(&used(95.0, 70.0)).is_none(), "not clearly more");
+        assert!(accounts.better(&|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
     }
 
     #[test]

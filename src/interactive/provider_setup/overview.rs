@@ -185,11 +185,9 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                     let key = crate::plan_usage::key(&p.id, &each.id);
                     let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
+                        None if crate::claude_code::status_of(&each.id).is_some_and(|status| !status.signed_in) => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
                         None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
-                        None => match crate::claude_code::status_of(&each.id) {
-                            Some(status) if !status.signed_in => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
-                            _ => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
-                        },
+                        None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
                     };
                     let in_use = p.active && each.id == accounts.active;
                     items.push(Item {
@@ -369,13 +367,27 @@ fn connect_lines(nothing: bool) -> Vec<Line> {
 
 /// The quiet sentence beside the title, from the figures that are known.
 fn said(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, offset: i64) -> Option<String> {
+    // The account in use speaks first: low, with another of the same provider clearly fuller.
+    for p in saved {
+        let Some(several) = accounts_of(p) else { continue };
+        let used = |id: &str| plan(&crate::plan_usage::key(&p.id, id))
+            .and_then(|plan| plan.windows.iter().map(|window| window.used).reduce(f64::max));
+        if let Some(sentence) = crate::accounts::better_sentence(&short_name(p), &several, used) {
+            return Some(sentence);
+        }
+    }
     let mut figures: Vec<crate::balance::Figure> = saved
         .iter()
         .filter_map(|p| {
-            let plan = plan(&p.id)?;
+            // The figures and the name of the account in use.
+            let (key, name) = match accounts_of(p) {
+                Some(several) => (crate::plan_usage::key(&p.id, &several.active), crate::accounts::label(&short_name(p), &several, &several.active)),
+                None => (p.id.clone(), short_name(p)),
+            };
+            let plan = plan(&key)?;
             let window = crate::balance::tightest(&plan.windows, now)?;
             Some(crate::balance::Figure::Limit {
-                name: short_name(p),
+                name,
                 left: crate::balance::left(window, now),
                 runs_out: crate::balance::runs_out(window, now),
                 resets: window.resets,

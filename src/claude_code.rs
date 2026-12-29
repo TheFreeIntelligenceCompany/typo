@@ -1071,7 +1071,8 @@ pub(crate) fn refresh_statuses(offline: bool) {
     let accounts = crate::accounts::load(&dir, PROVIDER, "");
     let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
     let asking = all.values().any(|(_, status)| status.is_none());
-    let due = accounts.list.iter().filter(|account| account.dir.is_some())
+    // The first account too once there are several: each row says whether it is signed in.
+    let due = accounts.list.iter().filter(|account| account.dir.is_some() || accounts.list.len() > 1)
         .find(|account| all.get(&account.id).is_none_or(|(at, _)| at.elapsed() >= LIMITS_EVERY));
     let (Some(account), false) = (due, asking) else { return };
     let previous = all.get(&account.id).and_then(|(_, status)| status.clone());

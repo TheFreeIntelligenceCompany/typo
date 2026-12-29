@@ -65,6 +65,14 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install fd ripgrep
 
+      # Without this the Windows job is the only one that reaches
+      # `tools_manager::ensure`, which downloads `rg` during the test run. A
+      # transient download failure there takes about eight grep tests with it and
+      # reads exactly like a regression (#121).
+      - name: Install fixture prerequisites (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ripgrep fd -y --no-progress
+
       - name: Set up Node.js for TypeScript fixtures
         uses: actions/setup-node@v4
         with:

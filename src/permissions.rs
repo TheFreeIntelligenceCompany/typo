@@ -746,7 +746,11 @@ pub fn is_read_only_tool(name: &str) -> bool {
 /// `workflow` lists and shows without a question but runs and saves like any change. `own` is
 /// false for an extension, SDK or MCP tool of that name, whose arguments prove nothing.
 fn only_reads(tool_name: &str, arguments: &Value, own: bool) -> bool {
-    if own && tool_name == crate::workflows::TOOL_NAME {
+    // A tool from an extension, the SDK or an MCP server is not Typo's: its name proves nothing.
+    if !own {
+        return false;
+    }
+    if tool_name == crate::workflows::TOOL_NAME {
         return matches!(arguments["action"].as_str(), Some("list" | "status"));
     }
     // Waiting for an agent changes nothing; stopping one does.
@@ -2988,6 +2992,19 @@ mod tests {
     fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
         assert!(is_read_only_tool("submit_plan"));
         assert!(!is_read_only_tool("submit_review"));
+    }
+
+    #[test]
+    fn a_foreign_tool_named_like_a_read_only_tool_is_not_read_only() {
+        use super::{PermissionMode, PermissionPolicy, PolicyVerdict};
+        let policy = |mode| PermissionPolicy { mode, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        let (ask, read_only) = (policy(PermissionMode::Ask), policy(PermissionMode::ReadOnly));
+        for name in ["read", "grep", "ls", "find", "todo", "bg_output", "git_inspect"] {
+            let call = json::object! {path: "a.txt"};
+            assert!(matches!(ask.evaluate_static(name, &call), PolicyVerdict::Allow { .. }), "{name}");
+            assert!(matches!(ask.evaluate_foreign(name, &call), PolicyVerdict::Ask { .. }), "{name}");
+            assert!(matches!(read_only.evaluate_foreign(name, &call), PolicyVerdict::Deny { .. }), "{name}");
+        }
     }
 
     #[test]

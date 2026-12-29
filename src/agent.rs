@@ -7851,6 +7851,7 @@ impl Agent {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
         let foreign_workflow = tool_name == crate::workflows::TOOL_NAME && self.is_foreign_tool(tool_name);
+        let foreign_read_only = crate::permissions::is_read_only_tool(tool_name) && self.is_foreign_tool(tool_name);
         if tool_name == crate::workflows::TOOL_NAME
             && !foreign_workflow
             && matches!(crate::workflows::parse_call(arguments), Ok(crate::workflows::Call::Build(_)))
@@ -7921,7 +7922,7 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let policy = if foreign_workflow {
+        let policy = if foreign_workflow || foreign_read_only {
             self.permissions.evaluate_foreign(tool_name, arguments)
         } else {
             self.permissions.evaluate_static(tool_name, arguments)

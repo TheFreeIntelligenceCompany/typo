@@ -183,7 +183,10 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
                     let ((tone, value), meter) = match plan(&key).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
                         Some((left, value, tone)) => ((tone, value), Some(left * grow)),
                         None if each.id == accounts.active => note(p, None, live.claude.as_ref(), live.resolving, now),
-                        None => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
+                        None => match crate::claude_code::status_of(&each.id) {
+                            Some(status) if !status.signed_in => ((Tone::Dim, "not signed in".to_owned()), Some(-1.0)),
+                            _ => ((Tone::Dim, "not read yet".to_owned()), Some(-1.0)),
+                        },
                     };
                     let in_use = p.active && each.id == accounts.active;
                     items.push(Item {
@@ -321,7 +324,11 @@ fn account_detail(p: &SavedProvider, id: &str, claude: Option<&ClaudeNow>, now: 
         None if in_use && claude.is_some_and(|c| c.reading) => lines.extend([dim("Reading its limits…"), plain("")]),
         None => lines.extend([dim("Its limits show here once Claude Code gives them."), plain("")]),
     }
-    lines.push(plain(account.name.clone()));
+    let status = crate::claude_code::status_of(id);
+    lines.push(plain(match status.as_ref().map(crate::accounts::Status::words).filter(|words| !words.is_empty()) {
+        Some(words) => format!("{} · {words}", account.name),
+        None => account.name.clone(),
+    }));
     if let Some(dir) = &account.dir {
         lines.push(dim(crate::interactive::strip_ansi_and_controls(&dir.display().to_string(), false)));
     }
@@ -522,6 +529,7 @@ pub(super) fn show(
         };
         let claude = claude.as_ref().map(|cwd| {
             crate::claude_code::refresh_limits(cwd, claude_model.as_deref(), offline);
+            crate::claude_code::refresh_statuses(offline);
             let reading = crate::claude_code::reading_limits();
             if second || claude_now.as_ref().is_none_or(|known| known.reading != reading || known.withheld != crate::claude_code::limits_withheld_now()) {
                 let (paid, _) = crate::claude_code::paid_by();

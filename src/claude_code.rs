@@ -1053,6 +1053,36 @@ fn as_message(reply: &Value) -> Value {
     object! { role: "assistant", content: content }
 }
 
+/// What `claude auth status` last said of each account, by id, and when it was asked.
+static STATUSES: Mutex<BTreeMap<String, (Instant, Option<crate::accounts::Status>)>> = Mutex::new(BTreeMap::new());
+
+/// While `/provider` is open: asks each account added in Typo whether it is signed in, in the
+/// background, at most once a minute and one account at a time. Never offline.
+pub(crate) fn refresh_statuses(offline: bool) {
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    if crate::resources::offline(offline) || !installed() {
+        return;
+    }
+    let accounts = crate::accounts::load(&dir, PROVIDER, "");
+    let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+    let asking = all.values().any(|(_, status)| status.is_none());
+    let due = accounts.list.iter().filter(|account| account.dir.is_some())
+        .find(|account| all.get(&account.id).is_none_or(|(at, _)| at.elapsed() >= LIMITS_EVERY));
+    let (Some(account), false) = (due, asking) else { return };
+    let previous = all.get(&account.id).and_then(|(_, status)| status.clone());
+    all.insert(account.id.clone(), (Instant::now(), None));
+    let account = account.clone();
+    std::thread::spawn(move || {
+        let status = account_status(account.dir.as_deref()).ok().or(previous).unwrap_or_default();
+        STATUSES.lock().unwrap_or_else(|e| e.into_inner()).insert(account.id, (Instant::now(), Some(status)));
+    });
+}
+
+/// What is known of an account's sign-in.
+pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
+    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|(_, status)| status.clone())
+}
+
 /// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
 /// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
 pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::Status, Error> {

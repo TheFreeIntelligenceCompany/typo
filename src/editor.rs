@@ -708,28 +708,46 @@ fn split_editor_command(command: &str) -> Vec<String> {
     args
 }
 
+/// Runs `run`, a program that has the terminal, so that a Ctrl+C the terminal sends to it and
+/// to Typo ends that program and not Typo; Typo's own handling is back afterwards, also when
+/// `run` fails or panics. Used for the external editor and for `claude auth login`.
 #[cfg(not(windows))]
-fn run_external_editor(
-    command: &str,
-    path: &std::path::Path,
-) -> std::io::Result<std::process::ExitStatus> {
+pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
     use std::sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}};
-    // The terminal sends Ctrl+C to the editor and to Typo. It may end the editor, not Typo and
-    // the draft in it.
     static ENDS_TYPO: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    struct Back(&'static AtomicBool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
     let ends_typo = ENDS_TYPO.get_or_init(|| {
         let flag = Arc::new(AtomicBool::new(true));
         let _ = signal_hook::flag::register_conditional_default(signal_hook::consts::SIGINT, flag.clone());
         flag
     });
     ends_typo.store(false, Ordering::SeqCst);
+    let _back = Back(ends_typo);
+    run()
+}
+
+#[cfg(windows)]
+pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
+    run()
+}
+
+#[cfg(not(windows))]
+fn run_external_editor(
+    command: &str,
+    path: &std::path::Path,
+) -> std::io::Result<std::process::ExitStatus> {
+    // The terminal sends Ctrl+C to the editor and to Typo. It may end the editor, not Typo and
+    // the draft in it.
     let mut parts = split_editor_command(command).into_iter();
-    let status = crate::process_env::command(parts.next().unwrap_or_default())
+    sparing_typo(|| crate::process_env::command(parts.next().unwrap_or_default())
         .args(parts)
         .arg(path)
-        .status();
-    ends_typo.store(true, Ordering::SeqCst);
-    status
+        .status())
 }
 
 #[cfg(windows)]

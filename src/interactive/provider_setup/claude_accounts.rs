@@ -61,7 +61,14 @@ pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: 
             claude_code::read_limits_soon();
             Some(format!("{name} is used from your next message."))
         }
-        Entry::SignIn => sign_in(account.dir.as_deref(), &account.id).map(|signed| if signed { format!("{name} is signed in.") } else { format!("{name} is not signed in.") }).ok(),
+        Entry::SignIn => {
+            let (good, words) = sign_in(account.dir.as_deref(), &account.id).said(&name);
+            if !good {
+                super::super::emit_notice(fullscreen, crate::canvas::warning(&words));
+                return Ok((Then::Nothing, Some(words)));
+            }
+            Some(words)
+        }
         Entry::Rename => match ask_name(&format!("Rename {name}"), &account.name)? {
             Some(new) => {
                 let now = change(&dir, |now| if now.rename(&id, &new) { Ok(now.clone()) } else { Err(gone()) })?;
@@ -69,7 +76,13 @@ pub(super) fn menu(fullscreen: bool, id: Option<&str>, has_models: bool, payer: 
             }
             None => None,
         },
-        Entry::Add => add(&dir, &all)?,
+        Entry::Add => match add(&dir, &all)? {
+            Some((false, words)) => {
+                super::super::emit_notice(fullscreen, crate::canvas::warning(&words));
+                return Ok((Then::Nothing, Some(words)));
+            }
+            other => other.map(|(_, words)| words),
+        },
         Entry::Remove => remove(&dir, &all, &id)?,
     };
     if let Some(note) = &note {
@@ -93,20 +106,72 @@ pub(super) fn ask_name(title: &str, prefill: &str) -> Result<Option<String>, Err
     Ok(typed.map(|name| accounts::clean_name(&name)).filter(|name| !name.is_empty()))
 }
 
+/// How a sign-in ended: told apart, so that only a real sign-in is shown as one.
+#[derive(Debug, PartialEq)]
+enum Login {
+    SignedIn,
+    /// `claude auth login` ended well, but Claude Code says the folder is not signed in.
+    NotSignedIn,
+    /// Ctrl+C or Esc ended it.
+    Cancelled,
+    /// It could not run or ended with an error; the words are safe to show.
+    Failed(String),
+}
+
+impl Login {
+    /// From how `claude auth login` ended and what `claude auth status` says afterwards.
+    fn of(code: Option<i32>, by_signal: bool, signed_in: bool) -> Self {
+        match (signed_in, code) {
+            (true, _) => Login::SignedIn,
+            // 130 is how a program says Ctrl+C ended it.
+            (false, Some(130)) => Login::Cancelled,
+            (false, None) if by_signal => Login::Cancelled,
+            (false, Some(0)) => Login::NotSignedIn,
+            (false, Some(code)) => Login::Failed(format!("claude auth login ended with code {code}.")),
+            (false, None) => Login::Failed("claude auth login ended unexpectedly.".to_owned()),
+        }
+    }
+
+    /// The note after a sign-in of `name`, and whether it is good news.
+    fn said(&self, name: &str) -> (bool, String) {
+        match self {
+            Login::SignedIn => (true, format!("{name} is signed in.")),
+            Login::NotSignedIn => (false, format!("{name} is not signed in.")),
+            Login::Cancelled => (false, format!("The sign-in to {name} was cancelled.")),
+            Login::Failed(why) => (false, format!("The sign-in to {name} failed: {}", crate::interactive::strip_ansi_and_controls(why, false))),
+        }
+    }
+}
+
 /// Lends the terminal to `claude auth login` in the account's folder, then asks `claude auth
-/// status`. Returns whether it is signed in now.
-fn sign_in(config: Option<&Path>, id: &str) -> Result<bool, Error> {
-    let mut command = claude_code::auth_command(config, "login")?;
-    let mut term = Terminal::open(Mode::TreeSelector)?;
-    let ran = term.foreground(|| command.status())?;
-    drop(term);
+/// status`. Ctrl+C ends the sign-in, not Typo, and the terminal is Typo's again afterwards.
+fn sign_in(config: Option<&Path>, id: &str) -> Login {
+    let mut command = match claude_code::auth_command(config, "login") {
+        Ok(command) => command,
+        Err(error) => return Login::Failed(error.to_string()),
+    };
+    let ran = match Terminal::open(Mode::TreeSelector) {
+        // `term` is dropped, and with it the terminal given back, also when it failed.
+        Ok(mut term) => term.foreground(|| crate::editor::sparing_typo(|| command.status())),
+        Err(error) => return Login::Failed(error.to_string()),
+    };
     claude_code::forget_status(id);
-    ran?;
-    Ok(claude_code::account_status(config, false)?.signed_in)
+    let status = match ran {
+        Ok(Ok(status)) => status,
+        Ok(Err(error)) => return Login::Failed(error.to_string()),
+        Err(error) => return Login::Failed(error.to_string()),
+    };
+    #[cfg(unix)]
+    let by_signal = std::os::unix::process::ExitStatusExt::signal(&status).is_some();
+    #[cfg(not(unix))]
+    let by_signal = false;
+    let signed_in = claude_code::account_status(config, false).is_ok_and(|s| s.signed_in);
+    Login::of(status.code(), by_signal, signed_in)
 }
 
 /// "Add another account": a Claude Code folder found in the home directory, or a new sign-in.
-fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
+/// The note says whether it is good news: a failed or cancelled sign-in is never shown as one.
+fn add(dir: &Path, all: &Accounts) -> Result<Option<(bool, String)>, Error> {
     let home = crate::path_input::home_dir().unwrap_or_default();
     let found: Vec<PathBuf> = accounts::claude_folders_in(&home).into_iter()
         .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
@@ -121,28 +186,29 @@ fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
     let Some(picked) = crate::session_picker::select_provider("Add another Claude account", &labels, "")? else { return Ok(None) };
     if let Some(folder) = found.get(picked) {
         if let Some(here) = statuses[picked].as_ref().and_then(|status| already_here(all, status)) {
-            return Ok(Some(format!("Already here as {here}.")));
+            return Ok(Some((true, format!("Already here as {here}."))));
         }
         let (id, now) = change(dir, |now| {
             let id = now.add(&accounts::name_of_folder(folder), Some(folder.clone()));
             Ok((id, now.clone()))
         })?;
         claude_code::forget_status(&id);
-        return Ok(Some(format!("Added {}.", accounts::label("Claude", &now, &id))));
+        return Ok(Some((true, format!("Added {}.", accounts::label("Claude", &now, &id)))));
     }
     // A new random id, and its folder made by this step alone: an existing one is never used.
     let id = accounts::next_id(all);
     let folder = accounts::new_claude_folder(dir, &id)?;
     let signed = sign_in(Some(&folder), &id);
-    if !matches!(signed, Ok(true)) {
+    if signed != Login::SignedIn {
         // Only this folder, just made here, and only when Claude Code says it is not signed in.
         if claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
             let _ = std::fs::remove_dir_all(&folder);
         }
-        return Ok(Some(match signed {
-            Err(error) => format!("The sign-in did not finish: {error}"),
+        return Ok(Some((false, match signed {
+            Login::Cancelled => "The sign-in was cancelled; no account was added.".to_owned(),
+            Login::Failed(why) => format!("The sign-in failed: {} No account was added.", crate::interactive::strip_ansi_and_controls(&why, false)),
             _ => "The sign-in did not finish; no account was added.".to_owned(),
-        }));
+        })));
     }
     if let Some(here) = claude_code::account_status(Some(&folder), false).ok().and_then(|status| already_here(all, &status)) {
         // Claude Code signs its new folder out again; only then is the folder Typo made removed.
@@ -152,7 +218,7 @@ fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
         if claude_code::account_status(Some(&folder), false).is_ok_and(|status| !status.signed_in) {
             let _ = std::fs::remove_dir_all(&folder);
         }
-        return Ok(Some(format!("Already here as {here}.")));
+        return Ok(Some((true, format!("Already here as {here}."))));
     }
     let suggested = format!("account {}", all.list.len() + 1);
     let name = ask_name("Name this account", &suggested)?.unwrap_or(suggested);
@@ -160,7 +226,7 @@ fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
         now.add_as(&id, &name, Some(folder));
         Ok(now.clone())
     })?;
-    Ok(Some(format!("Added {}.", accounts::label("Claude", &now, &id))))
+    Ok(Some((true, format!("Added {}.", accounts::label("Claude", &now, &id)))))
 }
 
 /// A folder as the list shows it when its email is not known: from the home directory.
@@ -206,6 +272,20 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[test]
+    fn a_sign_in_that_failed_or_was_cancelled_is_never_shown_as_done() {
+        assert_eq!(Login::of(Some(0), false, true), Login::SignedIn);
+        assert_eq!(Login::of(Some(0), false, false), Login::NotSignedIn);
+        assert_eq!(Login::of(Some(130), false, false), Login::Cancelled);
+        assert_eq!(Login::of(None, true, false), Login::Cancelled);
+        assert_eq!(Login::of(Some(1), false, false), Login::Failed("claude auth login ended with code 1.".into()));
+        assert!(Login::of(Some(0), false, true).said("Claude · work").0);
+        for not in [Login::NotSignedIn, Login::Cancelled, Login::Failed("no\u{1b}[31m way\u{202E}".into())] {
+            let (good, words) = not.said("Claude · work");
+            assert!(!good && !words.contains('\u{1b}') && !words.contains('\u{202E}'), "{words}");
+        }
+    }
 
     #[test]
     fn with_one_account_an_unanswered_payer_question_comes_first() {

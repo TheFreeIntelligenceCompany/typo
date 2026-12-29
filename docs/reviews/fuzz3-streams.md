@@ -32,3 +32,28 @@ Read, not fuzzed: `copilot_oauth` retry-after handling (non-finite, negative and
 - Key-in-error-text was not tested.
 - The full test suite was not run; only `retry` tests (22 passed).
 - The push to the remote was refused (HTTP 403 for the sandbox's GitHub user), so nothing here is on the remote.
+
+## Round 2 (2026-12-29)
+
+### Inputs run
+
+- Seed `0x5eed20261229`: 10,000 valid Pi-messages event sequences with interleaved text and tool arguments, checked against generated final text and argument references; passed after correcting the test oracle to inspect source blocks.
+- Seed `0xb3d0c20261229`: 2,000 valid Bedrock event-stream frames with text plus a tool call, decoded through a three-byte `BufReader`; final text, tool name/arguments, and stop reason matched the generated reference.
+- Seed `0xa0720261229`: 10,000 arbitrary byte sequences, up to 255 bytes, through `oauth_http::callback_request`; no panic or over-read observed.
+- Seed `0x7e7a20261229`: 10,000 generated signed/scientific `Retry-After` values across exponents -40 through 215; results were finite or absent after the overflow fix.
+- Direct HTTP error body probe: one JSON 401 body echoing a sentinel configured key. It failed before the fix and passed after it.
+- A direct Pi-messages state sequence with a started tool call and terminal `done` but no `toolcall_end` failed before the fix and passed after it.
+- `bedrock::stream::tests`: 6 passed. No provider key or sign-in was available; no external service was contacted.
+
+### Findings
+
+| # | Severity | Exact trigger | Where | Status | Test |
+| --- | --- | --- | --- | --- | --- |
+| 2 | critical | Pi-messages `toolcall_start`, partial argument delta, then `done` with reason `toolUse` and no `toolcall_end`; the reply had a runnable call and the cutoff flag remained false | `src/pi_messages.rs` | fixed: open calls now mark the reply cut off at a terminal event | `pi_messages::tests::a_terminal_event_cannot_run_a_tool_whose_end_never_arrived` |
+
+### Dropped and not run
+
+- In a direct Google parser probe, numeric, string, and array `functionCall.args` were preserved as serialized arguments. The first attempt's oracle incorrectly expected null to remain `null` instead of `{}` and was not rerun after correcting that expectation; no finding is claimed.
+- The earlier round's SSE chunking/retry-status findings were not repeated.
+- No WebSocket transport decoder was fuzzed: exercising the wire transport requires a live Codex account or a local server, and neither was available/allowed. No real provider request was possible without credentials.
+- `turn_input.rs`, WebSocket races, very large Bedrock payload allocation, malformed UTF-8 in provider response bodies, the 40,000-line HTML case, and the full library suite were not run in Round 2.

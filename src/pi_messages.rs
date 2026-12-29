@@ -1,7 +1,7 @@
 //! Radius and custom gateways which speak Pi's transcript and assistant SSE protocol.
 use crate::{Error, connection::Connection, events::Events, provider::RequestOptions};
 use json::{JsonValue as Value, object};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) fn request(
     connection: &Connection,
@@ -25,6 +25,7 @@ pub(crate) fn request(
 pub(crate) struct Response {
     content: Vec<Value>,
     arguments: HashMap<usize, String>,
+    open_tool_calls: HashSet<usize>,
     metadata: Value,
     /// See `Stream::cut_off_call`.
     pub(crate) cut_off_call: bool,
@@ -34,6 +35,7 @@ impl Default for Response {
         Self {
             content: Vec::new(),
             arguments: HashMap::new(),
+            open_tool_calls: HashSet::new(),
             metadata: Value::Null,
             cut_off_call: false,
         }
@@ -89,6 +91,7 @@ impl Response {
         match kind {
             "start" => return Ok(None),
             "done" | "error" => {
+                self.cut_off_call |= !self.open_tool_calls.is_empty();
                 self.metadata = object! {};
                 for key in [
                     "usage",
@@ -144,6 +147,9 @@ impl Response {
                 return Err("Unexpected pi-messages block index".into());
             }
             self.content.push(block);
+            if kind == "toolcall_start" {
+                self.open_tool_calls.insert(index);
+            }
         } else {
             let block = self
                 .content
@@ -189,6 +195,7 @@ impl Response {
                     block["arguments"] = crate::stream_json::parse(args);
                 }
                 "toolcall_end" => {
+                    self.open_tool_calls.remove(&index);
                     for (key, val) in packet["toolCall"].entries() {
                         block[key] = val.clone();
                     }
@@ -283,6 +290,18 @@ mod tests {
         assert_eq!(stop, "tool_calls");
         assert_eq!(message["tool_calls"][0]["function"]["name"].as_str(), Some("read"));
         assert_eq!(message["_sourceBlocks"]["blocks"][0]["name"].as_str(), Some("read"));
+    }
+
+    #[test]
+    fn a_terminal_event_cannot_run_a_tool_whose_end_never_arrived() {
+        let events = Events::new(false);
+        let mut response = Response::default();
+        response.event(&object! {type:"toolcall_start",contentIndex:0,id:"toolu_1",toolName:"read"}, &events).unwrap();
+        response.event(&object! {type:"toolcall_delta",contentIndex:0,delta:"{\"path\":"}, &events).unwrap();
+        let (message, reason) = response.event(&object! {type:"done",reason:"toolUse"}, &events).unwrap().expect("terminal event completes the message");
+        assert_eq!(reason, "tool_calls");
+        assert_eq!(message["tool_calls"][0]["function"]["name"], "read");
+        assert!(response.cut_off_call);
     }
 
     #[test]

@@ -265,7 +265,7 @@ fn random_token() -> Result<String, Error> {
 }
 
 /// `timp` next to `TIMP_PYTHON`, on the `PATH`, or where the TIMP setup script puts it.
-fn find_timp() -> Option<PathBuf> {
+pub(crate) fn find_timp() -> Option<PathBuf> {
     let name = if cfg!(windows) { "timp.exe" } else { "timp" };
     let beside_python = std::env::var_os("TIMP_PYTHON").map(|python| PathBuf::from(python).with_file_name(name));
     let on_path = std::env::var_os("PATH").into_iter()
@@ -277,6 +277,82 @@ fn find_timp() -> Option<PathBuf> {
         .find(|path| path.is_absolute() && path.is_file())
 }
 
+const INSTALL_SCRIPT_URL: &str =
+    "https://raw.githubusercontent.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol/master/install.sh";
+
+fn has_nvattest(timp_path: &Path) -> bool {
+    let bin = if cfg!(windows) { "nvattest.exe" } else { "nvattest" };
+    if timp_path.parent().is_some_and(|dir| dir.join(bin).is_file()) {
+        return true;
+    }
+    if crate::path_input::home_dir().is_some_and(|home| home.join(".local/bin").join(bin).is_file()) {
+        return true;
+    }
+    std::env::var_os("PATH").into_iter().any(|path| {
+        std::env::split_paths(&path).any(|dir| dir.join(bin).is_file())
+    })
+}
+
+/// Ensure the local `timp` verifier (and `nvattest`) is installed, running the one-line
+/// installer automatically on macOS/Linux when missing.
+pub(crate) fn ensure_installed() -> Result<PathBuf, Error> {
+    if let Some(found) = find_timp()
+        && has_nvattest(&found)
+    {
+        return Ok(found);
+    }
+    if std::env::var("TIMP_NO_AUTO_INSTALL").is_ok_and(|v| v.trim() == "1") {
+        return Err("TIMP verifier is not installed (auto-install disabled via TIMP_NO_AUTO_INSTALL=1).".into());
+    }
+    #[cfg(not(unix))]
+    {
+        return Err(
+            "Automatic TIMP verifier install is supported on macOS and Linux (or WSL on Windows).".into(),
+        );
+    }
+    #[cfg(unix)]
+    {
+        let script = format!("curl -fsSL {INSTALL_SCRIPT_URL} | bash");
+        let output = crate::process_env::command("bash")
+            .args(["-c", &script])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| format!("Failed to launch TIMP installer: {e}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let detail = stderr.trim();
+            let detail = if detail.is_empty() { stdout.trim() } else { detail };
+            let tail = detail.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
+            return Err(format!("TIMP verifier install failed: {tail}").into());
+        }
+        find_timp().ok_or_else(|| {
+            "TIMP installer finished, but `timp` was not found in ~/.timp-demo/protocol/.venv/bin".into()
+        })
+    }
+}
+
+fn child_path_with_program_dir(program: &Path) -> Option<std::ffi::OsString> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(parent) = program.parent() {
+        dirs.push(parent.to_path_buf());
+    }
+    if let Some(home) = crate::path_input::home_dir() {
+        let local_bin = home.join(".local/bin");
+        if local_bin.is_dir() && !dirs.contains(&local_bin) {
+            dirs.push(local_bin);
+        }
+    }
+    if let Some(existing) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&existing) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+    }
+    std::env::join_paths(dirs).ok()
+}
+
 fn start(
     dir: &Path,
     key: Option<&Path>,
@@ -286,7 +362,7 @@ fn start(
     cancel: &Cancellation,
 ) -> Result<Own, Error> {
     let program = find_timp().ok_or_else(|| format!(
-        "{FINAL}the `timp` program is not installed. Install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol, or set TIMP_PYTHON to the Python that has it."
+        "{FINAL}the `timp` program is not installed. Run `/timp setup` inside Typo (or install {NEEDS} from https://github.com/TheFreeIntelligenceCompany/tee-inference-marketplace-protocol), or set TIMP_PYTHON."
     ))?;
     let has_explicit_provider = ["TIMP_PROVIDERS", "TIMP_REGISTRY_PATH", "TIMP_REGISTRY_URL", "TIMP_MARKET_ADDRESS"]
         .into_iter()
@@ -311,6 +387,9 @@ fn start(
     let mut output = File::open(&log_path)?;
     let _ = std::fs::remove_file(&log_path);
     let mut command = crate::process_env::command(&program);
+    if let Some(path) = child_path_with_program_dir(&program) {
+        command.env("PATH", path);
+    }
     // Port 0 lets the system choose a free port.
     command.args(["up", "--host", "127.0.0.1", "--port", "0", "--bearer-token-file"]).arg(&token_file);
     if let Some(key) = key {

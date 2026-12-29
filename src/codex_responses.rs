@@ -26,6 +26,31 @@ pub(crate) fn endpoint(base: Option<&str>) -> String {
     }
 }
 
+/// The email and ChatGPT plan a Codex sign-in's token names, when it does; only for showing.
+pub(crate) fn who(token: &str) -> crate::accounts::Status {
+    let claims = claims(token).unwrap_or(json::JsonValue::Null);
+    let text = |value: &json::JsonValue| value.as_str().map(crate::accounts::clean_name).filter(|text| !text.is_empty());
+    crate::accounts::Status {
+        signed_in: true,
+        email: text(&claims["https://api.openai.com/profile"]["email"]).or_else(|| text(&claims["email"])),
+        plan: text(&claims["https://api.openai.com/auth"]["chatgpt_plan_type"]),
+    }
+}
+
+fn claims(token: &str) -> Option<json::JsonValue> {
+    let mut parts = token.split('.');
+    let _header = parts.next()?;
+    let payload = parts.next()?;
+    let _signature = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    let decoded = [&URL_SAFE_NO_PAD, &URL_SAFE, &STANDARD_NO_PAD, &STANDARD]
+        .iter()
+        .find_map(|codec| codec.decode(payload).ok())?;
+    json::parse(std::str::from_utf8(&decoded).ok()?).ok()
+}
+
 pub(crate) fn account_id(token: &str) -> Option<String> {
     let mut parts = token.split('.');
     let _header = parts.next()?;

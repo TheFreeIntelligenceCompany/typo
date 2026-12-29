@@ -117,6 +117,80 @@ pub(crate) fn remove(doc: &mut Value, provider: &str, id: &str, active: &str) ->
     Some(next)
 }
 
+/// Makes account `to` of `provider` the one in use: its sign-in takes the place older versions
+/// read, and accounts.json says so, both under the auth lock.
+pub(crate) fn use_account(dir: &std::path::Path, provider: &str, to: &str) -> Result<(), Error> {
+    crate::resources::update_auth_json(dir, |doc| {
+        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
+        if accounts.active == to {
+            return Ok(false);
+        }
+        switch(doc, provider, &accounts.active, to)?;
+        accounts.choose(to);
+        crate::accounts::save(dir, provider, &accounts)?;
+        Ok(true)
+    })?;
+    crate::plan_usage::forget(provider);
+    Ok(())
+}
+
+/// Saves a sign-in that succeeded beside the others. The same vendor account as one already
+/// saved updates that one instead of adding a double. Returns its id and whether it is new.
+pub(crate) fn add_sign_in(dir: &std::path::Path, provider: &str, sign_in: Value) -> Result<(String, bool), Error> {
+    let mut added = (String::new(), false);
+    crate::resources::update_auth_json(dir, |doc| {
+        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
+        if !doc[provider].is_object() {
+            // Signed out: this one is the sign-in in use, as with /login.
+            doc[provider] = sign_in.clone();
+            added = (accounts.active.clone(), false);
+            return Ok(true);
+        }
+        match same_account(doc, provider, &accounts.active, &sign_in) {
+            Some(id) => {
+                let target = if id == accounts.active { &mut doc[provider] } else { &mut doc[PARKED][provider][id.as_str()] };
+                for (field, value) in sign_in.entries() {
+                    target[field] = value.clone();
+                }
+                added = (id, false);
+            }
+            None => {
+                let id = accounts.add("", None);
+                add(doc, provider, &id, &accounts.active, sign_in.clone());
+                crate::accounts::save(dir, provider, &accounts)?;
+                added = (id, true);
+            }
+        }
+        Ok(true)
+    })?;
+    Ok(added)
+}
+
+/// Removes account `id`'s sign-in only; see [`remove`]. When the first account goes, the one
+/// left in use takes its place as the first, so the record in use always has an entry.
+pub(crate) fn remove_account(dir: &std::path::Path, provider: &str, id: &str) -> Result<(), Error> {
+    crate::resources::update_auth_json(dir, |doc| {
+        let mut accounts = crate::accounts::load(dir, provider, crate::accounts::FIRST_NAME);
+        let active = accounts.active.clone();
+        let next = remove(doc, provider, id, &active);
+        if id != crate::accounts::FIRST {
+            accounts.remove(id);
+            if let Some(next) = &next {
+                accounts.choose(next);
+            }
+        } else if let Some(heir) = if active == crate::accounts::FIRST { next } else { Some(active) } {
+            let name = accounts.list.iter().find(|a| a.id == heir).map(|a| a.name.clone()).unwrap_or_default();
+            accounts.remove(&heir);
+            accounts.list[0].name = name;
+            accounts.active = crate::accounts::FIRST.into();
+        }
+        crate::accounts::save(dir, provider, &accounts)?;
+        Ok(true)
+    })?;
+    crate::plan_usage::forget(provider);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +199,43 @@ mod tests {
     // Made-up strings only.
     fn sign_in(name: &str) -> Value {
         object! {"type":"oauth",access:format!("access-{name}"),refresh:format!("refresh-{name}"),expires:1,accountId:format!("acct-{name}")}
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-records-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file(dir: &std::path::Path) -> Value {
+        crate::resources::auth_config(dir).unwrap()
+    }
+
+    #[test]
+    fn signing_in_switching_and_removing_keep_the_files_together() {
+        let dir = temp("together");
+        std::fs::write(dir.join("auth.json"), object! {"openai-codex":sign_in("one"),openai:{"type":"api_key",key:"k"}}.dump()).unwrap();
+        let (two, new) = add_sign_in(&dir, "openai-codex", sign_in("two")).unwrap();
+        assert!(new);
+        // The same ChatGPT account again updates it, never a double.
+        let mut again = sign_in("two");
+        again["access"] = "access-two-again".into();
+        assert_eq!(add_sign_in(&dir, "openai-codex", again).unwrap(), (two.clone(), false));
+        assert_eq!(file(&dir)[PARKED]["openai-codex"][two.as_str()]["access"], "access-two-again");
+        use_account(&dir, "openai-codex", &two).unwrap();
+        assert_eq!(file(&dir)["openai-codex"]["access"], "access-two-again");
+        assert_eq!(crate::accounts::in_use_id(&dir, "openai-codex"), two);
+        // Removing the first, parked: the one in use becomes the first.
+        remove_account(&dir, "openai-codex", crate::accounts::FIRST).unwrap();
+        let accounts = crate::accounts::load(&dir, "openai-codex", "main");
+        assert_eq!((accounts.list.len(), accounts.active.as_str()), (1, crate::accounts::FIRST));
+        assert_eq!(file(&dir)["openai-codex"]["access"], "access-two-again");
+        assert!(!file(&dir).has_key(PARKED));
+        // The last one: signed out, other providers kept.
+        remove_account(&dir, "openai-codex", crate::accounts::FIRST).unwrap();
+        assert!(!file(&dir).has_key("openai-codex") && file(&dir)["openai"]["key"] == "k");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

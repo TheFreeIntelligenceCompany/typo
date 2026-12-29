@@ -432,8 +432,14 @@ fn said(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, offse
         })
         .collect();
     for (id, account) in accounts {
-        if let (Read::Known((amount, currency)), Some(p)) = (&account.balance, saved.iter().find(|p| p.id == *id)) {
+        let Some(p) = saved.iter().find(|p| p.id == *id) else { continue };
+        if let Read::Known((amount, currency)) = &account.balance {
             figures.push(crate::balance::Figure::Balance { name: short_name(p), amount: *amount, text: crate::balance::money(*amount, currency) });
+        }
+        // The key's own limit counts as a limit, also when the balance could not be read.
+        if let Read::Known(Some((limit, left, _))) = &account.limit {
+            let share = if *limit > 0.0 { left / limit * 100.0 } else { 0.0 };
+            figures.push(crate::balance::Figure::Limit { name: format!("{}'s key limit", short_name(p)), left: share, runs_out: None, resets: 0 });
         }
     }
     crate::balance::sentence(&figures, now, offset)
@@ -533,6 +539,13 @@ fn look_up(ids: &[String], registry: &crate::catalog::ProviderRegistrations) {
     });
 }
 
+/// The keys looked up for `ids`, as long as the files they came from are as they are now.
+/// A key that was removed, or an address that now leads elsewhere, is never asked with: the
+/// page waits for the lookup that follows the change.
+fn current<'a>(keys: Option<&'a Keys>, ids: &[String], files: &[Option<(std::time::SystemTime, u64)>]) -> Option<&'a [Reads]> {
+    keys.filter(|k| k.ids == ids && k.files == files).map(|k| k.reads.as_slice())
+}
+
 /// The ids whose balance Typo can read.
 fn balance_ids(saved: &[SavedProvider]) -> Vec<String> {
     saved.iter().filter(|p| matches!(p.id.as_str(), "openrouter" | "deepseek")).map(|p| p.id.clone()).collect()
@@ -574,7 +587,7 @@ pub(super) fn show(
                 look_up(&ids, registry);
             }
         }
-        let reads = keys().as_ref().filter(|k| k.ids == ids).map(|k| k.reads.clone());
+        let reads = current(keys().as_ref(), &ids, &files()).map(<[Reads]>::to_vec);
         let failed = || Account { balance: Read::Failed, limit: Read::Failed };
         let accounts = if offline {
             // Nothing is read offline.
@@ -713,7 +726,11 @@ fn drive(
             index = index.min(items.len().saturating_sub(1));
             chosen = items.get(index).map(|i| i.id.clone());
             let picked = chosen.as_deref().and_then(index_of).and_then(|n| saved.get(n));
-            let (inner, room) = (width.saturating_sub(2), height.saturating_sub(view::CHROME));
+            let inner = width.saturating_sub(2);
+            let sentence = if live.settled { said(saved, &live.accounts, now, offset) } else { None };
+            // A sentence that wraps under the title takes its rows from the list.
+            let above = view::heading("Providers", sentence.as_deref(), inner).len().saturating_sub(1);
+            let room = height.saturating_sub(view::CHROME + above);
             let right = if inner + 2 >= 100 { inner.saturating_sub((inner * 45 / 100).min(70) + 3) } else { inner };
             let detail = match (picked, chosen.as_deref()) {
                 (Some(p), Some(id)) if account_of(id).is_some() => account_detail(p, account_of(id).unwrap_or_default(), live.claude.as_ref(), now, offset, right, grow),
@@ -739,7 +756,6 @@ fn drive(
             body.keys.push(("/ search".into(), 4));
             body.keys.push((if filtering || !typed.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
             let search = view::Search { text: &shown, typing: filtering, found: items.len() };
-            let sentence = if live.settled { said(saved, &live.accounts, now, offset) } else { None };
             let rows;
             (rows, hits) = view::titled("Providers", sentence.as_deref(), body, notice.as_ref(), &search, width, height);
             if rows != drawn {
@@ -920,6 +936,34 @@ mod tests {
     fn claude_without_limits_says_why_in_words_that_fit_its_group() {
         assert!(super::claude_billed_words(true).ends_with("Press Enter to choose."));
         assert!(super::claude_billed_words(false).contains("no limits to show"));
+    }
+
+    #[test]
+    fn keys_from_files_that_changed_are_not_used() {
+        use std::time::{Instant, SystemTime};
+        let ids = vec!["openrouter".to_owned()];
+        let files = vec![Some((SystemTime::UNIX_EPOCH, 10)), None];
+        let reads = vec![super::Reads { id: "openrouter".into(), home: "https://openrouter.ai/api/v1", key: "k".into() }];
+        let keys = super::Keys { at: Instant::now(), ids: ids.clone(), files: files.clone(), reads };
+        assert_eq!(super::current(Some(&keys), &ids, &files).map(<[_]>::len), Some(1));
+        // auth.json or models.json changed: wait for the fresh lookup.
+        let changed = vec![Some((SystemTime::UNIX_EPOCH, 11)), None];
+        assert!(super::current(Some(&keys), &ids, &changed).is_none());
+        assert!(super::current(Some(&keys), &["deepseek".to_owned()], &files).is_none());
+    }
+
+    #[test]
+    fn a_used_up_key_limit_is_said_also_without_a_balance() {
+        use crate::balance::{Account, Read};
+        let saved = [super::SavedProvider { id: "openrouter".into(), name: "OpenRouter".into(), ..Default::default() }];
+        let account = |limit| Account { balance: Read::Failed, limit };
+        let used_up = [("openrouter".to_owned(), account(Read::Known(Some((10.0, 0.0, None)))))];
+        let said = super::said(&saved, &used_up, 1_000, 0).unwrap_or_default();
+        assert!(said.contains("OpenRouter") && said.contains("used up"), "{said}");
+        let low = [("openrouter".to_owned(), account(Read::Known(Some((10.0, 1.0, Some("monthly".into()))))))];
+        assert!(super::said(&saved, &low, 1_000, 0).unwrap_or_default().contains("low"));
+        let plenty = [("openrouter".to_owned(), account(Read::Known(Some((10.0, 9.0, None)))))];
+        assert_eq!(super::said(&saved, &plenty, 1_000, 0).as_deref(), Some("Plenty left."));
     }
 
     #[test]

@@ -65,11 +65,9 @@ pub(crate) fn bounded_command(mut command: Command, timeout: Duration) -> Result
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+    // Listed while it runs: a thread that is still waiting for it when Typo exits does not
+    // keep it alive, the exit ends its process group.
+    let mut child = crate::proc::spawn_listed(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
     let stdout = child.stdout.take().expect("piped credential output");
     let reader = thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -81,7 +79,7 @@ pub(crate) fn bounded_command(mut command: Command, timeout: Duration) -> Result
     let deadline = Instant::now() + timeout;
     loop {
         if reader.is_finished()
-            && let Some(status) = child.try_wait()?
+            && let Some(status) = crate::proc::try_reap(&mut child)?
         {
             let bytes = reader
                 .join()
@@ -99,7 +97,7 @@ pub(crate) fn bounded_command(mut command: Command, timeout: Duration) -> Result
                 let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
             }
             let _ = child.kill();
-            child.wait()?;
+            crate::proc::reap(&mut child)?;
             return Err("Provider credential command timed out".into());
         }
         thread::sleep(Duration::from_millis(5));
@@ -1728,6 +1726,28 @@ mod tests {
         let llama = object! {type: "api_key", env: {LLAMA_BASE_URL: "localhost:8080"}, moreKeys: ["made-up"]};
         assert!(extra_keys(&llama).is_empty());
         assert!(extra_keys(&Value::Null).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_bounded_command_is_listed_while_it_runs_so_leaving_typo_ends_it() {
+        let pid_file = std::env::temp_dir().join(format!("typo-bounded-{}-pid", std::process::id()));
+        let _ = std::fs::remove_file(&pid_file);
+        let mut command = std::process::Command::new("sh");
+        command.arg("-c").arg("echo $$ > \"$1\"; sleep 5").arg("sh").arg(&pid_file);
+        let run = std::thread::spawn(move || bounded_command(command, Duration::from_millis(1500)).is_err());
+        let started = std::time::Instant::now();
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|s| s.trim().parse::<u32>().ok()) {
+                break pid;
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "the command did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert!(crate::proc::is_listed(pid), "a running command must be listed");
+        assert!(run.join().unwrap());
+        assert!(!crate::proc::is_listed(pid), "a reaped command must be unlisted");
+        let _ = std::fs::remove_file(&pid_file);
     }
 
     #[test]

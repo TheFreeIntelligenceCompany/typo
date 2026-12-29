@@ -11,6 +11,8 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+pub(crate) mod answer;
+use crate::permissions::PromptChoice;
 pub(crate) mod ask;
 pub(crate) mod git_inspect;
 mod group;
@@ -661,6 +663,8 @@ pub struct SubagentRecord {
     pub(crate) in_line: bool,
     /// Approximate streamed characters (thinking + text + tool args) for live token telemetry.
     pub(crate) stream_chars: usize,
+    /// Permission questions the coordinator answered for this agent, newest last.
+    pub(crate) answered: Vec<answer::Answered>,
 }
 
 impl SubagentRecord {
@@ -717,6 +721,7 @@ impl SubagentRecord {
             "status": self.status.as_str(),
             "snippet": self.latest_snippet(),
             "toolCalls": tool_calls,
+            "typoAnswered": answer::answers_json(&self.answered),
             "messagesCount": self.messages_count,
             "usage": self.usage.to_json(),
             "elapsedMs": self.elapsed_ms(),
@@ -928,6 +933,7 @@ fn record_json(r: &SubagentRecord) -> Value {
         error: r.error.clone(),
         pid: r.pid,
         resultFile: r.result_file.as_ref().map(|p| p.to_string_lossy().into_owned()),
+        typoAnswered: answer::answers_json(&r.answered),
     }
 }
 
@@ -948,6 +954,14 @@ pub struct SubagentManager {
     held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
+    /// The parent session's own model, which answers its agents' routine questions.
+    /// `None` (no connection, a client that answers approvals itself) sends every question up.
+    /// With the `provider/model` it asks, so a switch can be checked.
+    coordinator: Mutex<Option<(String, answer::Coordinator)>>,
+    /// The user's own recent messages, given to the coordinator.
+    user_said: Mutex<Vec<String>>,
+    /// The parent session waits for a go-ahead on a `/plan`.
+    parent_planning: AtomicBool,
     /// The provider the user chose since the scope was last set, while a turn is still running.
     newest_provider: Mutex<Option<String>>,
     /// False when the session switched `submit_review` off: a workflow reviewer then only reports.
@@ -1038,6 +1052,9 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            coordinator: Mutex::default(),
+            user_said: Mutex::default(),
+            parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
             review_blocked: AtomicBool::new(false),
             group_slots: group::Slots::default(),
@@ -1144,6 +1161,9 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            coordinator: Mutex::default(),
+            user_said: Mutex::default(),
+            parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
             review_blocked: AtomicBool::new(false),
             group_slots: group::Slots::default(),
@@ -1458,6 +1478,9 @@ impl SubagentManager {
             if d["usage"].is_object() {
                 existing.usage = SubagentUsage::from_json(&d["usage"]);
             }
+            if d["typoAnswered"].is_array() {
+                existing.answered = answer::answers_from_json(&d["typoAnswered"]);
+            }
             if d["toolCalls"].is_array() {
                 existing.tool_calls = d["toolCalls"]
                     .members()
@@ -1482,6 +1505,7 @@ impl SubagentManager {
                 sent: None,
                 in_line: false,
                 stream_chars: 0,
+                answered: answer::answers_from_json(&d["typoAnswered"]),
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -1776,6 +1800,164 @@ impl SubagentManager {
     /// Search tools a read-only child gets although a parent with a shell does not list them.
     pub(crate) fn set_search_tools(&self, names: &[&'static str]) {
         *self.search_tools.lock().unwrap() = names.to_vec();
+    }
+
+    /// The parent session's model for answering its agents' questions, or `None` to send
+    /// every question to the user (or deny it where nobody can be asked).
+    pub(crate) fn set_coordinator(&self, coordinator: Option<(String, answer::Coordinator)>) {
+        *self.coordinator.lock().unwrap() = coordinator;
+    }
+
+    /// The `provider/model` that answers agents' questions now, if any.
+    #[cfg(test)]
+    pub(crate) fn coordinator_model(&self) -> Option<String> {
+        self.coordinator.lock().unwrap().as_ref().map(|(model, _)| model.clone())
+    }
+
+    /// The user's own recent messages in this session, for the coordinator.
+    pub(crate) fn set_user_said(&self, said: Vec<String>) {
+        *self.user_said.lock().unwrap() = said;
+    }
+
+    /// Whether the parent session waits for a go-ahead on a `/plan`.
+    pub(crate) fn set_parent_planning(&self, planning: bool) {
+        self.parent_planning.store(planning, Ordering::Relaxed);
+    }
+
+    /// One permission question from an agent, from either kind of child. Hard rules
+    /// first; then, for a routine call, the parent session's model; then the user.
+    /// The coordinator's answer is AllowOnce or Deny with a reason, never a session grant.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_child<F: Fn(Value)>(
+        &self,
+        spec: &ChildLaunchSpec,
+        tool: &str,
+        args: &Value,
+        reason: &str,
+        mode_only: bool,
+        // True: other calls that can change files were sent with this one.
+        batch_changes: bool,
+        // Files this agent read or wrote earlier in the run, by resolved path.
+        known: &answer::Known,
+        stopped: &dyn Fn() -> bool,
+        // Set only while the user is asked: time spent with the model counts toward the
+        // agent's time limit, time waiting for a person does not.
+        asking: &AtomicBool,
+        on_update: &F,
+    ) -> (PromptChoice, Option<String>) {
+        let tool = &*crate::interactive::strip_ansi_and_controls(tool, false);
+        if !spec.policy.can_ask || stopped() {
+            return (PromptChoice::Deny, None);
+        }
+        // Read when the question arrives: the session's model as it is now.
+        let coordinator = self.coordinator.lock().unwrap().as_ref().map(|(_, c)| c.clone());
+        // Checked when the question arrives: while a `/plan` waits, nothing that changes
+        // the project is answered by the model.
+        let planning = self.parent_planning.load(Ordering::Relaxed);
+        let replaces = answer::hard_rules(tool, args, &spec.cwd, mode_only, batch_changes, known);
+        let why = match replaces.clone().err() {
+            Some(why) => why,
+            None if answer::blocked_by_plan(planning, tool) => "You asked for a plan first.".into(),
+            None => match &coordinator {
+                None => String::new(),
+                // Checked right before each request: the limit may have been reached since.
+                Some(_) if self.spend_left().is_err() => "The spending limit is reached.".into(),
+                Some(coordinator) => {
+                    self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("checking with Typo: {tool}")), on_update);
+                    let (earlier, answered) = self
+                        .records
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r.id == spec.id)
+                        .map(|r| (r.tool_calls.clone(), r.answered.clone()))
+                        .unwrap_or_default();
+                    let calls: Vec<answer::EarlierCall> = earlier
+                        .iter()
+                        .map(|t| answer::EarlierCall {
+                            tool: &t.name,
+                            summary: &t.summary,
+                            status: match t.status.as_str() {
+                                _ if answered.iter().any(|a| a.outcome == answer::Outcome::Denied && a.tool == t.name && a.summary == answer::short(&t.summary, 80)) => "denied",
+                                "ok" => "done",
+                                "error" => "failed",
+                                _ => "running",
+                            },
+                        })
+                        .collect();
+                    let mut prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &calls, &spec.cwd, tool, args);
+                    if replaces == Ok(true) {
+                        prompt.push_str("\n\nThis write replaces a file that exists; the agent read or wrote it earlier.");
+                    }
+                    let (verdict, usage) = answer::ask_coordinator(coordinator, &prompt, stopped);
+                    // The side call's cost counts in the session like the agent's own.
+                    self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
+                    let entry = |outcome, reason: &str| answer::Answered {
+                        tool: tool.to_owned(),
+                        summary: answer::summary(args),
+                        outcome,
+                        reason: answer::short(reason, 200),
+                    };
+                    // The model may take seconds, and another agent may have changed the
+                    // folder meanwhile: the fixed rules are run again before an "allow".
+                    let verdict = match verdict {
+                        answer::Verdict::Allow(_) => match answer::hard_rules(tool, args, &spec.cwd, mode_only, batch_changes, known) {
+                            Err(why) => answer::Verdict::AskUser(why, Some("the folder changed while it decided")),
+                            // A `/plan` typed while the model decided holds this call too.
+                            Ok(_) if answer::blocked_by_plan(self.parent_planning.load(Ordering::Relaxed), tool) => {
+                                answer::Verdict::AskUser("You asked for a plan first.".into(), Some("a plan was asked for while it decided"))
+                            }
+                            Ok(_) => verdict,
+                        },
+                        other => other,
+                    };
+                    let choice = answer::choice(&verdict);
+                    match verdict {
+                        answer::Verdict::Allow(why) | answer::Verdict::Deny(why) => {
+                            let choice = choice.unwrap_or(PromptChoice::Deny);
+                            let denied = choice == PromptChoice::Deny;
+                            let item = entry(if denied { answer::Outcome::Denied } else { answer::Outcome::Allowed }, &why);
+                            self.update_record_and_emit(&spec.id, None, |r| {
+                                answer::remember(&mut r.answered, item);
+                                r.active_tool = Some(tool.to_owned());
+                            }, on_update);
+                            return (choice, denied.then_some(why));
+                        }
+                        answer::Verdict::AskUser(why, cause) => {
+                            // Why Typo could not decide is kept in the agent's details; the
+                            // reply's text is not.
+                            if let Some(cause) = cause {
+                                let item = entry(answer::Outcome::AskedYou, &format!("Typo could not decide: {cause}."));
+                                self.update_record_and_emit(&spec.id, None, |r| answer::remember(&mut r.answered, item), on_update);
+                            }
+                            why
+                        }
+                    }
+                }
+            },
+        };
+        if stopped() {
+            return (PromptChoice::Deny, None);
+        }
+        self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("waiting for your approval: {tool}")), on_update);
+        let shown = match (reason.trim(), why.trim()) {
+            (r, "") => r.to_owned(),
+            ("", w) => w.to_owned(),
+            (r, w) => format!("{r}\n{w}"),
+        };
+        asking.store(true, Ordering::Relaxed);
+        let choice = crate::permissions::prompt_child_approval(
+            &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+            &spec.cwd,
+            tool,
+            args,
+            &shown,
+            stopped,
+        )
+        .unwrap_or(PromptChoice::Deny);
+        asking.store(false, Ordering::Relaxed);
+        self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
+        (choice, None)
     }
 
     /// Whether the session lets a workflow reviewer send work back.
@@ -2152,6 +2334,7 @@ impl SubagentManager {
             sent: None,
             in_line: false,
             stream_chars: 0,
+            answered: answer::answers_from_json(&item["typoAnswered"]),
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -3522,6 +3705,7 @@ impl SubagentManager {
             sent: None,
             in_line: false,
             stream_chars: 0,
+            answered: Vec::new(),
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -4384,27 +4568,13 @@ impl SubagentManager {
             if !spec.policy.can_ask || cancel.aborted() {
                 return false;
             }
-            self.update_record_and_emit(
-                &spec.id,
-                None,
-                |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
-                on_update,
-            );
-            asking.store(true, Ordering::Relaxed);
-            let choice = crate::permissions::prompt_child_approval(
-                &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
-                &spec.cwd,
-                tool,
-                args,
-                "",
-                &|| cancel.aborted(),
-            );
-            asking.store(false, Ordering::Relaxed);
-            self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
-            if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
+            // An outside harness says only that it wants approval, not why: never a
+            // routine mode question, so the hard rules send it to the user.
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, &Default::default(), &|| cancel.aborted(), &asking, on_update);
+            if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
-            choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
+            choice != crate::permissions::PromptChoice::Deny
         };
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
@@ -4846,6 +5016,9 @@ impl SubagentManager {
         let mut final_text = String::new();
         let mut turn_error: Option<String> = None;
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
+        // `read` and `write` calls by id, and the files they opened once they succeeded.
+        let mut file_starts: HashMap<String, (String, Value)> = HashMap::new();
+        let mut known_files = answer::Known::new();
         let mut turns_seen = 0usize;
         let mut ended = false;
         let mut over_limit = false;
@@ -4894,39 +5067,28 @@ impl SubagentManager {
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
-                    let who = spec.shown_name();
-                    self.update_record_and_emit(
-                        &spec.id,
-                        None,
-                        |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
+                    // Only a child that says the permission mode alone asked may be answered
+                    // by the coordinator; a missing field means the user is asked.
+                    let (choice, refusal) = self.answer_child(
+                        spec,
+                        tool,
+                        &event["args"],
+                        event["reason"].as_str().unwrap_or(""),
+                        event["modeOnly"] == true,
+                        event["batchChanges"] == true,
+                        &known_files,
+                        &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
+                        &asking,
                         on_update,
                     );
-                    asking.store(true, Ordering::Relaxed);
-                    let choice = if spec.policy.can_ask && !cancel.aborted() {
-                        crate::permissions::prompt_child_approval(
-                            &crate::interactive::strip_ansi_and_controls(&who, false),
-                            &spec.cwd,
-                            tool,
-                            &event["args"],
-                            event["reason"].as_str().unwrap_or(""),
-                            &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
-                        )
-                        .unwrap_or(crate::permissions::PromptChoice::Deny)
-                    } else {
-                        crate::permissions::PromptChoice::Deny
-                    };
-                    asking.store(false, Ordering::Relaxed);
-                    self.update_record_and_emit(
-                        &spec.id,
-                        None,
-                        |r| r.active_tool = Some(tool.to_owned()),
-                        on_update,
-                    );
-                    let reply = object! {
+                    let mut reply = object! {
                         "type": "permission_response",
                         id: event["id"].clone(),
                         choice: ask::choice_word(choice),
                     };
+                    if let Some(why) = refusal {
+                        reply["reason"] = why.into();
+                    }
                     if let Ok(mut guard) = child_stdin.lock()
                         && let Some(stdin) = guard.as_mut()
                     {
@@ -5020,6 +5182,9 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool").to_owned();
                     let call_id = event["toolCallId"].as_str().unwrap_or("").to_owned();
                     let summary = summarize_tool_args(&tname, &event["args"]);
+                    if matches!(tname.as_str(), "read" | "write") {
+                        file_starts.insert(call_id.clone(), (tname.clone(), event["args"].clone()));
+                    }
                     tool_starts.insert(call_id, Instant::now());
                     self.update_record_and_emit(
                         &spec.id,
@@ -5046,6 +5211,12 @@ impl SubagentManager {
                     let tname = event["toolName"].as_str().unwrap_or("tool");
                     let call_id = event["toolCallId"].as_str().unwrap_or("");
                     let is_err = event["isError"] == true;
+                    // Keyed and stamped now that the call is over.
+                    if let Some((tool, args)) = file_starts.remove(call_id)
+                        && !is_err
+                    {
+                        answer::remember_file(&mut known_files, &tool, &args, &spec.cwd);
+                    }
                     let dur = tool_starts
                         .remove(call_id)
                         .map(|t| t.elapsed().as_millis() as u64);

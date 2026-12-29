@@ -140,6 +140,9 @@ Subagents & peer messaging
                               all, I details, F filter, Esc back one step.
                               In the chat, press Esc twice to stop the current
                               turn and its agents.
+                              In ask and auto mode Typo answers its agents'
+                              routine questions itself and asks you about
+                              anything risky; see "typo guide subagents".
                               Enables subagent, wait_subagent, send_message
                               and list_peers. On by default in the terminal,
                               but not with --tools, --no-tools or

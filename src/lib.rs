@@ -1066,6 +1066,10 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // end with this process.
     background_shells::manager().stop_all_reporting();
     timp_proxy::stop();
+    // So do commands still being waited for, such as a `!command` key that `/provider` looked
+    // up in the background.
+    #[cfg(unix)]
+    proc::end_running();
     match result {
         Ok(code) => code,
         // Ctrl+C at a first-start question: leave without a message.

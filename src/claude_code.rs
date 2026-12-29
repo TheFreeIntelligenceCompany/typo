@@ -1257,6 +1257,11 @@ pub(crate) fn forget_status(id: &str) {
 /// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
 /// `page`: asked for `/provider`, and stopped when it closes.
 pub(crate) fn account_status(config: Option<&Path>, page: bool) -> Result<crate::accounts::Status, Error> {
+    account_status_until(config, || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// [`account_status`], ended at once, with everything it started, when `stop` says so.
+pub(crate) fn account_status_until(config: Option<&Path>, stop: impl Fn() -> bool) -> Result<crate::accounts::Status, Error> {
     if crate::process_env::offline_enabled() {
         return Err("offline".into());
     }
@@ -1265,7 +1270,6 @@ pub(crate) fn account_status(config: Option<&Path>, page: bool) -> Result<crate:
     process::configure_isolated_process_group(&mut command);
     // At most 20 seconds and 64 KiB, with everything it started ended at the limit, when the
     // page closes, or when Typo exits; the answer is read from a file, never a pipe left open.
-    let stop = || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst);
     let answer = crate::proc::capture_until(command, "", std::time::Duration::from_secs(20), 64 * 1024, stop)
         .map_err(|_| "Claude Code did not answer")?;
     if answer.truncated {

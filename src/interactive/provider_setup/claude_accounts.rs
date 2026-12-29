@@ -169,23 +169,138 @@ fn sign_in(config: Option<&Path>, id: &str) -> Login {
     Login::of(status.code(), by_signal, signed_in)
 }
 
+/// `claude auth status` of several folders in the background, at most [`AT_ONCE`] at a time;
+/// each answer comes back by its index as it arrives (`None` where there was none). Dropping it
+/// stops what still runs, with everything it started, and waits for its workers.
+struct Asking {
+    answers: std::sync::mpsc::Receiver<(usize, Option<accounts::Status>)>,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+}
+
+const AT_ONCE: usize = 3;
+
+impl Asking {
+    fn start(folders: Vec<(usize, Option<PathBuf>)>) -> Self {
+        use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
+        let (send, answers) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let queue = Arc::new(Mutex::new(std::collections::VecDeque::from(folders)));
+        let workers = (0..AT_ONCE.min(queue.lock().map_or(0, |q| q.len()))).map(|_| {
+            let (queue, stop, send) = (queue.clone(), stop.clone(), send.clone());
+            std::thread::spawn(move || loop {
+                let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+                let Some((at, folder)) = next.filter(|_| !stop.load(Ordering::SeqCst)) else { break };
+                let status = claude_code::account_status_until(folder.as_deref(), || stop.load(Ordering::SeqCst)).ok();
+                if send.send((at, status)).is_err() {
+                    break;
+                }
+            })
+        }).collect();
+        Self { answers, stop, workers }
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// What the list of folders ends with.
+enum Picked {
+    Folder(usize, Option<accounts::Status>),
+    New,
+}
+
+/// The list of folders, shown at once by their short paths; an email takes a path's place as
+/// Claude Code says it. Esc works throughout. Enter on a folder waits, still answering keys,
+/// only for what the check for an account that is already here needs.
+fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked, Vec<(String, accounts::Status)>)>, Error> {
+    let total = found.len();
+    // Saved accounts whose answer is not known yet are asked after the folders shown.
+    let mut known_saved: Vec<(String, accounts::Status)> = Vec::new();
+    let mut ask: Vec<(usize, Option<PathBuf>)> = found.iter().cloned().map(Some).enumerate().collect();
+    let mut saved_ids: Vec<String> = Vec::new();
+    for account in &all.list {
+        match claude_code::status_of(&account.id) {
+            Some(status) => known_saved.push((account.id.clone(), status)),
+            None => {
+                ask.push((total + saved_ids.len(), account.dir.clone()));
+                saved_ids.push(account.id.clone());
+            }
+        }
+    }
+    let asking = Asking::start(ask);
+    let mut answers: Vec<Option<Option<accounts::Status>>> = vec![None; total + saved_ids.len()];
+    let mut term = Terminal::open(Mode::Selector)?;
+    let _esc = crate::modal::esc_says("back");
+    let (mut cursor, mut waiting) = (0usize, None::<usize>);
+    loop {
+        while let Ok((at, status)) = asking.answers.try_recv() {
+            answers[at] = Some(status);
+        }
+        if let Some(at) = waiting {
+            let saved_known = answers[total..].iter().all(Option::is_some);
+            match &answers[at] {
+                // Without an email nothing can be the same account: no need to wait for the rest.
+                Some(None) => return Ok(Some((Picked::Folder(at, None), known_saved))),
+                Some(Some(status)) if status.email.is_none() || saved_known => {
+                    known_saved.extend(saved_ids.iter().zip(&answers[total..]).filter_map(|(id, answer)| Some((id.clone(), answer.clone()??))));
+                    return Ok(Some((Picked::Folder(at, Some(status.clone())), known_saved)));
+                }
+                _ => {}
+            }
+        }
+        let labels: Vec<String> = found.iter().enumerate().map(|(i, folder)| match answers[i].as_ref().and_then(|a| a.as_ref()).and_then(accounts::Status::email_shown) {
+            Some(email) => email,
+            None => shown(home, folder),
+        }).chain([NEW.to_owned()]).collect();
+        let layout = crate::modal::Layout::of(&term);
+        let mut modal = crate::modal::Modal { title: "Add another Claude account".to_owned(), hint: term.selection_hint("choose", true), ..crate::modal::Modal::default() };
+        if waiting.is_some() {
+            modal.rows.push(crate::canvas::muted("Checking whether it is already here…"));
+            modal.rows.push(String::new());
+        } else if answers[..total].iter().any(Option::is_none) {
+            modal.rows.push(crate::canvas::muted("Asking Claude Code which account each folder holds…"));
+            modal.rows.push(String::new());
+        }
+        let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
+        modal.min_rows = layout.rows;
+        cursor = cursor.min(labels.len() - 1);
+        let start = cursor.saturating_sub(height - 1);
+        for (row, label) in labels.iter().enumerate().skip(start).take(height) {
+            modal.rows.push(crate::modal::choice(label, row == cursor, layout.width));
+        }
+        modal.draw(&mut term)?;
+        match term.wait_key(std::time::Duration::from_millis(100))? {
+            Some(Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete) => return Ok(None),
+            Some(Key::Up) if waiting.is_none() => cursor = (cursor + labels.len() - 1) % labels.len(),
+            Some(Key::Down) if waiting.is_none() => cursor = (cursor + 1) % labels.len(),
+            Some(Key::Enter) if waiting.is_none() => {
+                if cursor == total {
+                    return Ok(Some((Picked::New, known_saved)));
+                }
+                waiting = Some(cursor);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// "Add another account": a Claude Code folder found in the home directory, or a new sign-in.
 /// The note says whether it is good news: a failed or cancelled sign-in is never shown as one.
 fn add(dir: &Path, all: &Accounts) -> Result<Option<(bool, String)>, Error> {
     let home = crate::path_input::home_dir().unwrap_or_default();
     let found: Vec<PathBuf> = accounts::claude_folders_in(&home).into_iter()
         .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
-    // Claude Code says which account each folder holds; asked two at a time.
-    let statuses = statuses(found.iter().map(|folder| Some(folder.clone())).collect());
-    let mut labels: Vec<String> = found.iter().zip(&statuses).map(|(folder, status)| match status.as_ref().and_then(accounts::Status::email_shown) {
-        Some(email) => email,
-        None => shown(&home, folder),
-    }).collect();
-    labels.push(NEW.to_owned());
-    let _esc = crate::modal::esc_says("back");
-    let Some(picked) = crate::session_picker::select_provider("Add another Claude account", &labels, "")? else { return Ok(None) };
-    if let Some(folder) = found.get(picked) {
-        if let Some(here) = statuses[picked].as_ref().and_then(|status| already_here(all, status)) {
+    let Some((picked, saved)) = pick(&home, &found, all)? else { return Ok(None) };
+    if let Picked::Folder(at, status) = picked {
+        let folder = &found[at];
+        if let Some(here) = status.as_ref().and_then(|status| accounts::same_as(&saved, status)).map(|id| accounts::label("Claude", all, id)) {
             return Ok(Some((true, format!("Already here as {here}."))));
         }
         let (id, now) = change(dir, |now| {
@@ -235,20 +350,26 @@ fn shown(home: &Path, folder: &Path) -> String {
     crate::interactive::strip_ansi_and_controls(&path, false)
 }
 
-/// `claude auth status` of several folders, two at a time; `None` where it gave no answer.
-fn statuses(folders: Vec<Option<PathBuf>>) -> Vec<Option<accounts::Status>> {
-    let mut out = Vec::new();
-    for pair in folders.chunks(2) {
-        let threads: Vec<_> = pair.iter().cloned().map(|folder| std::thread::spawn(move || claude_code::account_status(folder.as_deref(), false).ok())).collect();
-        out.extend(threads.into_iter().map(|thread| thread.join().ok().flatten()));
-    }
-    out
-}
-
 /// The saved account that already is the account in `status`, by its label. The first counts.
+/// What the page already knows is used; the rest is asked a few at a time, each bounded.
 fn already_here(all: &Accounts, status: &accounts::Status) -> Option<String> {
-    let known: Vec<(String, accounts::Status)> = all.list.iter().zip(statuses(all.list.iter().map(|a| a.dir.clone()).collect()))
-        .filter_map(|(account, status)| Some((account.id.clone(), status?))).collect();
+    let mut known: Vec<(String, accounts::Status)> = Vec::new();
+    let mut ask = Vec::new();
+    for (at, account) in all.list.iter().enumerate() {
+        match claude_code::status_of(&account.id) {
+            Some(status) => known.push((account.id.clone(), status)),
+            None => ask.push((at, account.dir.clone())),
+        }
+    }
+    let waiting = ask.len();
+    let asking = Asking::start(ask);
+    for (at, answer) in asking.answers.iter().take(waiting) {
+        if let Some(answer) = answer {
+            known.push((all.list[at].id.clone(), answer));
+        }
+    }
+    // In the accounts' order, so that the first counts first.
+    known.sort_by_key(|(id, _)| all.list.iter().position(|a| &a.id == id));
     accounts::same_as(&known, status).map(|id| accounts::label("Claude", all, id))
 }
 
@@ -272,6 +393,21 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[test]
+    fn folders_are_asked_in_the_background_and_stop_when_the_list_closes() {
+        // Real `claude auth status` where it is installed; without it each answer is "none" at once.
+        let dir = std::env::temp_dir().join(format!("typo-asking-{}", std::process::id()));
+        let folders: Vec<(usize, Option<PathBuf>)> = (0..5).map(|i| (i, Some(dir.join(format!("f{i}"))))).collect();
+        let started = std::time::Instant::now();
+        let asking = Asking::start(folders);
+        assert!(asking.workers.len() <= AT_ONCE, "a few at a time");
+        let first = asking.answers.recv_timeout(std::time::Duration::from_secs(25));
+        assert!(first.is_ok_and(|(at, _)| at < 5));
+        // Closing the list ends what still runs at once, not after every folder had its turn.
+        drop(asking);
+        assert!(started.elapsed() < std::time::Duration::from_secs(30));
+    }
 
     #[test]
     fn a_sign_in_that_failed_or_was_cancelled_is_never_shown_as_done() {

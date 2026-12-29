@@ -51,6 +51,7 @@ rows at every width 1–40.
 |---|---|---|---|---|
 | low | A saved or live `workflow`/subagent result in a terminal narrower than 36 columns used a 36-column minimum card; at width 4 the top border was 37 columns. At width 36, the full card border was also one column too wide. Background-start rows could also exceed narrow widths. | `src/interactive/transcript.rs` (`render_subagent_card`; the fixed minimum interior width and narrow receipt) | yes | `workflow_cards_fit_narrow_terminals` |
 | low | A message containing U+202E/U+202C, `ESC[2J`, or U+009B CSI was rendered by Markdown; bidi format controls and CSI parameter debris reached terminal output. Reproduced with a saved user message in the real pty run. | `src/interactive.rs:46` (`printable`, used by Markdown rendering) | yes | `untrusted_text_drops_bidi_and_terminal_controls_before_markdown` |
+| low (unresolved) | After 15 or more split key/paste/mouse steps with repeated resizes, or after `ESC [ M` then 2–4 Ctrl+C bytes, the saved-session pty stayed alive past the 1–5 second exit wait. | `src/terminal.rs:1308` (input reassembly; cause not isolated) | no | Python pty state sequence; no Rust regression test |
 
 The Markdown regression failed before the fix with raw `U+202E`/`U+202C`, `[2J`,
 and `31mred` in its rendered value. It passed after `printable` reused the
@@ -68,10 +69,21 @@ arrived in 0.152 seconds. The process stayed alive through resizes to widths
 The injected OSC title did not appear in output. The pty run did not time an
 ordinary redraw separately from initial session load.
 
+A separate seeded pty input run used 30 split key/paste/mouse steps with
+interleaved resizes from 1–40 rows and 1–220 columns. The process did not exit
+after two Ctrl+C bytes and was forcibly killed after five seconds. Prefixes of
+0, 5 and 10 steps exited; prefixes of 15, 20, 25 and 30 did not. Follow-up
+saved-session runs also stayed alive after `ESC [ M` followed by 2, 3 or 4
+Ctrl+C bytes. This is an observed unresolved behavior; the exact reader or
+editor state that prevents exit was not isolated, and no regression test was
+added. The successful fixed-sequence pty run above exited normally.
+
 ### Round 2 not done yet
 
 - Live/saved equivalence, footer, doc panel, completion with odd paths, image
-  chips, editor redo, and a state-machine run of resize/input interleavings have
-  not yet been run in Round 2.
+  chips, and editor undo behavior beyond the existing tests have not yet been
+  fuzzed in Round 2.
+- The pty shutdown failure described above remains unresolved and needs a
+  focused reproduction with the key reader and a real terminal.
 - No separate ordinary-size redraw timing has been taken; the 0.152-second
   measurement includes loading and drawing the 5,000-entry session.

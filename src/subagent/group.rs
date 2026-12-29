@@ -253,7 +253,6 @@ pub(super) fn execute(
         mode,
         limits,
     };
-    let mut planned = 0;
     let mut review_summary = None;
     let (mode, goal, rows) = match request {
         Request::Single => unreachable!("the parent dispatches single requests"),
@@ -261,14 +260,9 @@ pub(super) fn execute(
             let group = group("parallel");
             (group.mode, None, group.parallel(&tasks)?)
         }
-        Request::Chain(tasks) => {
-            let group = group("chain");
-            planned = tasks.len();
-            (group.mode, None, group.chain(tasks)?)
-        }
-        Request::Workflow { goal, read_only } => {
+        Request::Workflow(goal) => {
             let group = group("workflow");
-            let (runs, summary) = group.workflow(&goal, read_only)?;
+            let (runs, summary) = group.workflow(&goal)?;
             review_summary = summary;
             (group.mode, Some(goal), runs)
         }
@@ -279,7 +273,7 @@ pub(super) fn execute(
     {
         return Err(ABORTED.into());
     }
-    let mut result = finish(mode, goal.as_deref(), rows, planned, start.elapsed().as_millis() as u64);
+    let mut result = finish(mode, goal.as_deref(), rows, start.elapsed().as_millis() as u64);
     if let Some(summary) = review_summary {
         // Right after the title, so that it is read first.
         let mut content: Vec<Value> = result["content"].members().cloned().collect();
@@ -463,34 +457,7 @@ impl Group<'_> {
         Ok(rows)
     }
 
-    fn chain(&self, tasks: Vec<Task>) -> Result<Vec<Value>, Error> {
-        let mut rows = Vec::with_capacity(tasks.len());
-        let mut previous = String::new();
-        for task in tasks {
-            if self.check_cancel().is_err() {
-                break;
-            }
-            // Bound the expanded prompt before allocating it: one short task
-            // can include the same placeholder thousands of times.
-            let text = match expand_previous(&task.task, &previous) {
-                Ok(text) => text,
-                Err(error) => {
-                    rows.push(row(&task.agent, Err(error)));
-                    break;
-                }
-            };
-            let result = self.run(None, &task.agent, task.title.as_deref(), &text, task.read_only, None, None);
-            let completed = result["status"] == "completed";
-            previous = result["preview"].as_str().unwrap_or_default().to_owned();
-            rows.push(result);
-            if !completed {
-                break;
-            }
-        }
-        Ok(rows)
-    }
-
-    fn workflow(&self, goal: &str, read_only: bool) -> Result<(Vec<Value>, Option<String>), Error> {
+    fn workflow(&self, goal: &str) -> Result<(Vec<Value>, Option<String>), Error> {
         let capture = PlanCapture::default();
         let mut planner = self.run(None, "planner", None, &format!(
             "Goal: {goal}\n\nPlan only. Call submit_plan once with independent worker tasks, each with a short title and self-contained instructions. Then stop."
@@ -521,7 +488,7 @@ impl Group<'_> {
                     "Context for this task (the coordinator already planned the work): {goal}\n\nYour assignment ({}):\n{}\n\nReturn your result directly.",
                     item.title, item.task
                 ),
-                read_only,
+                read_only: false,
             })
             .collect();
         let mut workers = self.parallel(&work)?;
@@ -541,8 +508,8 @@ impl Group<'_> {
             })
             .collect::<Vec<_>>()
             .join("\n\n");
-        // A read-only workflow has nothing to fix, so its reviewer only reports.
-        let can_edit = !read_only && !self.parent_read_only() && self.manager.review_allowed();
+        // A read-only session has nothing to fix, so its reviewer only reports.
+        let can_edit = !self.parent_read_only() && self.manager.review_allowed();
         let capture = can_edit.then(ReviewCapture::default);
         let verdict = if can_edit {
             "\n\nThen give your verdict with submit_review: pass, or send_back with each problem and the number of the worker task it belongs to."
@@ -551,7 +518,7 @@ impl Group<'_> {
         };
         let mut review = self.run(None, "reviewer", None, &format!(
             "Check the work against this goal and report the results and any problems.\n\nGoal: {goal}\n\nPlan:\n{full_plan}\n\nWorker results:\n{report}\n\nReport the final answer and any discrepancies directly.{verdict}"
-        ), read_only, None, capture.clone());
+        ), false, None, capture.clone());
         let summary = match &capture {
             Some(capture) if review["status"] == "completed" => {
                 self.review_loop(&tasks, &mut workers, &mut review, capture)
@@ -758,31 +725,9 @@ fn review_summary(outcome: Outcome, reviews: usize, tasks: &[PlanTask], open: &[
     text
 }
 
-fn expand_previous(task: &str, previous: &str) -> Result<String, Error> {
-    const KEY: &str = "{previous}";
-    let holes = task.matches(KEY).count();
-    let size = task.len() - holes * KEY.len() + holes * previous.len();
-    if size > 2 * TEXT_LIMIT {
-        return Err(
-            "The expanded chain task exceeds 32 KiB. Use fewer {previous} placeholders.".into(),
-        );
-    }
-    Ok(task.replace(KEY, previous))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_chain_substitutes_literal_output_and_limits_expansion() {
-        assert_eq!(
-            expand_previous("{previous}/{previous}", "$1").unwrap(),
-            "$1/$1"
-        );
-        assert_eq!(expand_previous("{previous} begin", "").unwrap(), " begin");
-        assert!(expand_previous(&"{previous}".repeat(6), &"x".repeat(TEXT_LIMIT)).is_err());
-    }
 
     #[test]
     fn built_in_roles_keep_the_parents_rights_unless_restricted() {

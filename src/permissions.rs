@@ -269,7 +269,7 @@ impl PermissionRule {
                 && (arguments["command"].is_string()
                     || matches!(
                         tool_name,
-                        "bash" | "powershell" | "background_shell" | "subagent" | "delegate_external_agent"
+                        "bash" | "powershell" | "background_shell" | "subagent" | "workflow" | "delegate_external_agent"
                     ))
             {
                 return false;
@@ -733,8 +733,6 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "search_skills"
             | "load_tools"
             | "classify"
-            | "workflow_list"
-            | "workflow_status"
             | "preview_3d_model"
             | "preview_media"
             | "bg_list"
@@ -742,6 +740,17 @@ pub fn is_read_only_tool(name: &str) -> bool {
             | "ask_user"
             | "submit_plan"
     )
+}
+
+/// Whether this call changes nothing. Unlike [`is_read_only_tool`], it also reads the arguments:
+/// `workflow` lists and shows without a question but runs and saves like any change. `own` is
+/// false for an extension, SDK or MCP tool of that name, whose arguments prove nothing.
+fn only_reads(tool_name: &str, arguments: &Value, own: bool) -> bool {
+    if own && tool_name == crate::workflows::TOOL_NAME {
+        return matches!(arguments["action"].as_str(), Some("list" | "status"));
+    }
+    // Waiting for an agent changes nothing; stopping one does.
+    is_read_only_tool(tool_name) && !(tool_name == "wait_subagent" && arguments["action"] == "abort")
 }
 
 /// Collapse repeated `/` and lexical `.`/`..` segments for safety-floor path matching.
@@ -2166,7 +2175,17 @@ impl PermissionPolicy {
         self.evaluate_static_in(tool_name, arguments, agent_dir.as_deref())
     }
 
+    /// [`Self::evaluate_static`] for an extension, SDK or MCP tool named like one of Typo's own.
+    pub(crate) fn evaluate_foreign(&self, tool_name: &str, arguments: &Value) -> PolicyVerdict {
+        let agent_dir = crate::resources::agent_dir().ok();
+        self.evaluate_as(tool_name, arguments, agent_dir.as_deref(), false)
+    }
+
     fn evaluate_static_in(&self, tool_name: &str, arguments: &Value, agent_dir: Option<&Path>) -> PolicyVerdict {
+        self.evaluate_as(tool_name, arguments, agent_dir, true)
+    }
+
+    fn evaluate_as(&self, tool_name: &str, arguments: &Value, agent_dir: Option<&Path>, own: bool) -> PolicyVerdict {
         let cwd = self.cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
         if let Some(reason) = &self.broken {
             return PolicyVerdict::Deny { reason: reason.clone() };
@@ -2199,9 +2218,7 @@ impl PermissionPolicy {
             return PolicyVerdict::Deny { reason };
         }
 
-        // Waiting for an agent changes nothing; stopping one does.
-        let only_reads = is_read_only_tool(tool_name)
-            && !(tool_name == "wait_subagent" && arguments["action"] == "abort");
+        let only_reads = only_reads(tool_name, arguments, own);
         // 4. ReadOnly mode blocks all non-read-only tools immediately.
         if self.mode == PermissionMode::ReadOnly && !only_reads {
             return PolicyVerdict::Deny {
@@ -2478,57 +2495,99 @@ const DELEGATION_EXTRAS: [&str; 6] = ["harness", "provider", "model", "cwd", "to
 fn runs_elsewhere(arguments: &Value) -> bool {
     std::iter::once(arguments)
         .chain(arguments["tasks"].members())
-        .chain(arguments["chain"].members())
+        .chain(arguments["steps"].members())
         .any(|item| DELEGATION_EXTRAS.iter().any(|&key| !item[key].is_empty()))
+}
+
+/// Text from the model, shown on one line with nothing hidden in it.
+fn one_line(value: &Value) -> String {
+    visible_controls(&value.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// One line of a question: who starts, where and with what when the call asks for something
+/// else than usual, and on what. `shared` holds what the whole call set.
+fn agent_line(n: usize, shared: &Value, item: &Value) -> String {
+    let mut extra: Vec<String> = DELEGATION_EXTRAS
+        .iter()
+        .filter_map(|&key| {
+            let value = if item[key].is_null() { &shared[key] } else { &item[key] };
+            let value = match value.as_str() {
+                Some(text) => text.to_owned(),
+                None if value.is_empty() => return None,
+                None => value.members().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", "),
+            };
+            let label = if key == "session_id" { "session" } else { key };
+            (!value.is_empty()).then(|| format!("{label} {}", visible_controls(&value)))
+        })
+        .collect();
+    if shared["background"] == true {
+        extra.push("in the background".into());
+    }
+    // Before the task, so a long one cannot push them out of sight.
+    let extra = if extra.is_empty() { String::new() } else { format!("({}) ", extra.join(", ")) };
+    let who = ["handle", "agent", "role", "id"].iter().find_map(|&key| item[key].as_str().filter(|s| !s.is_empty()));
+    let who = who.map_or_else(String::new, |who| format!("{} · ", visible_controls(who)));
+    // A workflow step says `prompt`, an agent `task`.
+    let task = if item["task"].is_string() { &item["task"] } else { &item["prompt"] };
+    format!("{n}. {who}{extra}{}", one_line(task))
 }
 
 /// The approval prompt's question, e.g. "Allow write to notes.txt?".
 /// Delegation reads as a question about agents and one line per task, not as JSON.
 fn delegation(arguments: &Value) -> Option<(String, Vec<String>)> {
-    let one_line = |v: &Value| visible_controls(&v.as_str().unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" "));
-    // Where and with what it runs, when the call asks for something else than usual.
-    let line = |n: usize, item: &Value| {
-        let mut extra: Vec<String> = DELEGATION_EXTRAS
-            .iter()
-            .filter_map(|&key| {
-                let value = if item[key].is_null() { &arguments[key] } else { &item[key] };
-                let value = match value.as_str() {
-                    Some(text) => text.to_owned(),
-                    None if value.is_empty() => return None,
-                    None => value.members().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(", "),
-                };
-                let label = if key == "session_id" { "session" } else { key };
-                (!value.is_empty()).then(|| format!("{label} {}", visible_controls(&value)))
-            })
-            .collect();
-        if arguments["background"] == true {
-            extra.push("in the background".into());
-        }
-        // Before the task, so a long one cannot push them out of sight.
-        let extra = if extra.is_empty() { String::new() } else { format!("({}) ", extra.join(", ")) };
-        let who = ["handle", "agent", "role"].iter().find_map(|&key| item[key].as_str().filter(|s| !s.is_empty()));
-        let who = who.map_or_else(String::new, |who| format!("{} · ", visible_controls(who)));
-        format!("{n}. {who}{extra}{}", one_line(&item["task"]))
-    };
-    let goal = &arguments["workflow"]["goal"];
-    if goal.is_string() {
-        return Some(("Start a planner, its workers and a reviewer?".into(), vec![one_line(goal)]));
-    }
-    let chain = arguments["chain"].is_array() && !arguments["chain"].is_empty();
-    let list = if chain { &arguments["chain"] } else { &arguments["tasks"] };
-    let lines: Vec<String> = if list.is_array() && !list.is_empty() {
-        list.members().enumerate().map(|(i, item)| line(i + 1, item)).collect()
+    let tasks = &arguments["tasks"];
+    let lines: Vec<String> = if tasks.is_array() && !tasks.is_empty() {
+        tasks.members().enumerate().map(|(i, item)| agent_line(i + 1, arguments, item)).collect()
     } else if arguments["task"].is_string() {
-        vec![line(1, arguments)]
+        vec![agent_line(1, arguments, arguments)]
     } else {
         return None;
     };
     let question = match lines.len() {
         1 => "Start 1 agent?".to_owned(),
-        n if chain => format!("Start {n} agents, one after another?"),
         n => format!("Start {n} agents?"),
     };
     Some((question, lines))
+}
+
+/// What `workflow` with action `run` starts. Other actions are asked about like any tool.
+fn workflow_run(arguments: &Value) -> Option<(String, Vec<String>)> {
+    if arguments["action"] != "run" {
+        return None;
+    }
+    let steps = &arguments["steps"];
+    if steps.is_array() && !steps.is_empty() {
+        let lines = steps.members().enumerate().map(|(i, step)| agent_line(i + 1, &Value::Null, step)).collect();
+        let question = match steps.len() {
+            1 => "Run a workflow of 1 step?".to_owned(),
+            n => format!("Run a workflow of {n} steps?"),
+        };
+        return Some((question, lines));
+    }
+    let name = arguments["name"].as_str().map(str::trim).filter(|name| !name.is_empty())?;
+    if name == crate::workflows::BUILD {
+        let goal = one_line(&arguments["inputs"]["goal"]);
+        return Some(("Start a planner, its workers and a reviewer?".into(), vec![goal]));
+    }
+    let name = visible_controls(name);
+    let mut lines = vec![format!("workflow {name}")];
+    if let Some(run) = arguments["resumeRunId"].as_str().filter(|run| !run.is_empty()) {
+        lines.push(format!("resumes run {}", visible_controls(run)));
+    }
+    for (key, value) in arguments["inputs"].entries() {
+        let value = value.as_str().map_or_else(|| value.dump(), str::to_owned);
+        lines.push(format!("{} = {}", visible_controls(key), one_line(&value.into())));
+    }
+    Some((format!("Run the saved workflow {name}?"), lines))
+}
+
+/// The question and lines for a call that starts agents.
+fn starts_agents(tool_name: &str, arguments: &Value) -> Option<(String, Vec<String>)> {
+    match tool_name {
+        "subagent" => delegation(arguments),
+        crate::workflows::TOOL_NAME => workflow_run(arguments),
+        _ => None,
+    }
 }
 
 /// `Create a.txt? (12 lines)` or `Replace a.txt? (12 → 40 lines)`: the lines it has,
@@ -2599,9 +2658,7 @@ fn approval_question(cwd: &Path, tool_name: &str, arguments: &Value) -> String {
     {
         return question;
     }
-    if tool_name == "subagent"
-        && let Some((question, _)) = delegation(arguments)
-    {
+    if let Some((question, _)) = starts_agents(tool_name, arguments) {
         return question;
     }
     if tool_name == "saveTool" {
@@ -2679,9 +2736,7 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
         }
         lines.join("\n")
     });
-    let delegated = (tool_name == "subagent")
-        .then(|| delegation(arguments))
-        .flatten()
+    let delegated = starts_agents(tool_name, arguments)
         .map(|(_, lines)| lines.join("\n"))
         // Everything that is saved, since later sessions read all of it.
         .or_else(|| (tool_name == "saveTool").then(|| format!(
@@ -2855,7 +2910,7 @@ fn approval(
         text,
         // A hidden line could change what runs, or hide the replacement text:
         // while one is out of sight the dialog starts on Deny.
-        runs: replaces || runs_what_it_shows(tool_name) || tool_name == "subagent" && runs_elsewhere(arguments),
+        runs: replaces || runs_what_it_shows(tool_name) || matches!(tool_name, "subagent" | "workflow") && runs_elsewhere(arguments),
         // Each row of an edit or a replaced file is marked `- ` or `+ `.
         diff: replaces || tool_name == "edit",
     });
@@ -2903,6 +2958,7 @@ fn session_choice(agent: bool, tool: &str) -> String {
         "bash" | "powershell" => format!("all {tool} commands"),
         "background_shell" => "all background commands".to_owned(),
         "subagent" => "starting any agent".to_owned(),
+        "workflow" => "saving and running any workflow".to_owned(),
         other => format!("all {other} calls"),
     };
     format!("Allow {what} {}", if agent { "by this agent" } else { "until you exit" })
@@ -2927,6 +2983,46 @@ mod tests {
     fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
         assert!(is_read_only_tool("submit_plan"));
         assert!(!is_read_only_tool("submit_review"));
+    }
+
+    #[test]
+    fn workflow_list_and_status_only_read_and_run_and_save_do_not() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let allow = PermissionRule::from_json(&json::object! {tool:"*", path:"**"}).unwrap();
+        let policy = |mode| PermissionPolicy { mode, cwd: Some(std::env::temp_dir()), allow: vec![allow.clone()], ..Default::default() };
+        let (ask, read_only) = (policy(PermissionMode::Ask), policy(PermissionMode::ReadOnly));
+        for action in ["list", "status"] {
+            let call = json::object! {action: action};
+            assert!(matches!(ask.evaluate_static("workflow", &call), PolicyVerdict::Allow { .. }), "{action}");
+            assert!(matches!(read_only.evaluate_static("workflow", &call), PolicyVerdict::Allow { .. }), "{action}");
+            // Another tool of that name proves nothing by its arguments.
+            assert!(matches!(ask.evaluate_foreign("workflow", &call), PolicyVerdict::Ask { .. }), "{action}");
+            assert!(matches!(read_only.evaluate_foreign("workflow", &call), PolicyVerdict::Deny { .. }), "{action}");
+        }
+        for call in [
+            json::object! {action: "run", name: "build"},
+            // A `path` the tool never opens must not turn a path rule into an approval.
+            json::object! {action: "run", name: "w", path: "a.txt"},
+            json::object! {action: "save", name: "w"},
+            json::object! {},
+        ] {
+            assert!(matches!(ask.evaluate_static("workflow", &call), PolicyVerdict::Ask { .. }), "{}", call.dump());
+            assert!(matches!(read_only.evaluate_static("workflow", &call), PolicyVerdict::Deny { .. }), "{}", call.dump());
+        }
+        assert!(!super::is_read_only_tool("workflow"));
+    }
+
+    #[test]
+    fn a_workflow_question_shows_what_starts() {
+        let cwd = std::path::Path::new(".");
+        let build = json::object! {action: "run", name: "build", inputs: {goal: "add\n\u{1b}login"}};
+        assert_eq!(super::approval_question(cwd, "workflow", &build), "Start a planner, its workers and a reviewer?");
+        assert_eq!(super::approval_preview("workflow", &build).unwrap(), "add \\x1blogin");
+        let steps = json::object! {action: "run", steps: [{id: "a", prompt: "map it"}, {id: "b", agent: "x", model: "m", prompt: "fix"}]};
+        assert_eq!(super::approval_question(cwd, "workflow", &steps), "Run a workflow of 2 steps?");
+        assert_eq!(super::approval_preview("workflow", &steps).unwrap(), "1. a · map it\n2. x · (model m) fix");
+        let saved = json::object! {action: "run", name: "deploy", inputs: {env: "prod"}};
+        assert_eq!(super::approval_question(cwd, "workflow", &saved), "Run the saved workflow deploy?");
     }
 
     #[test]

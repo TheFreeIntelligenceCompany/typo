@@ -1,7 +1,6 @@
 //! Request validation for FreePi subagent execution modes.
 
 use crate::Error;
-use crate::freepi::choice::MAX_PLAN_TASKS;
 use json::{JsonValue as Value, array, object};
 
 pub(super) const TEXT_LIMIT: usize = 16 * 1024;
@@ -10,8 +9,8 @@ pub(super) const TEXT_LIMIT: usize = 16 * 1024;
 pub(super) enum Request {
     Single,
     Parallel(Vec<Task>),
-    Chain(Vec<Task>),
-    Workflow { goal: String, read_only: bool },
+    /// The built-in `build` workflow; never parsed from `subagent` arguments.
+    Workflow(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,29 +53,15 @@ pub(crate) fn tidy(args: &Value) -> Value {
         }
     }
     // An `agent` beside a list is meant for each entry that names none.
-    for list in ["tasks", "chain"] {
-        if tidy["agent"].is_string() && tidy[list].is_array() && tidy[list].members().all(Value::is_object) {
-            let agent = tidy.remove("agent");
-            for task in tidy[list].members_mut().filter(|task| blank(&task["agent"])) {
-                task["agent"] = agent.clone();
-            }
+    if tidy["agent"].is_string() && tidy["tasks"].is_array() && tidy["tasks"].members().all(Value::is_object) {
+        let agent = tidy.remove("agent");
+        for task in tidy["tasks"].members_mut().filter(|task| blank(&task["agent"])) {
+            task["agent"] = agent.clone();
         }
     }
-    // The same single task sent in every form at once is that one task.
-    // A form that limits the agent is kept, and so refused: dropping it would drop the limit.
-    if tidy["tasks"].len() == 1 {
-        let only = tidy["tasks"][0].clone();
-        let task = only["task"].clone();
-        let same = |form: &Value| *form == only || !(restricted(form) || form["tools"].is_array());
-        if tidy["chain"].len() == 1 && tidy["chain"][0]["task"] == task && same(&tidy["chain"][0]) {
-            tidy.remove("chain");
-        }
-        if task.is_string() && tidy["workflow"]["goal"] == task && same(&tidy["workflow"]) {
-            tidy.remove("workflow");
-        }
-        if task.is_string() && tidy["task"] == task {
-            tidy.remove("task");
-        }
+    // The same single task sent in both forms is that one task.
+    if tidy["tasks"].len() == 1 && tidy["task"].is_string() && tidy["task"] == tidy["tasks"][0]["task"] {
+        tidy.remove("task");
     }
     tidy
 }
@@ -87,18 +72,12 @@ fn an_agent_beside_a_list_is_for_the_entries_without_one() {
     let wanted = json::object! {background:true,tasks:[{task:"a",agent:"worker"},{agent:"scout",task:"b"}]};
     assert_eq!(tidy(&sent), wanted);
     assert!(parse(&sent).is_ok());
-    let one = json::object! {tasks:[{agent:"worker",task:"a"}]};
-    let mut all = one.clone();
-    all["chain"] = one["tasks"].clone();
-    all["workflow"] = json::object! {goal:"a"};
-    assert_eq!(tidy(&all), one);
-    all["workflow"] = json::object! {goal:"a",read_only:true};
-    assert!(parse(&all).is_err());
-    all["workflow"] = json::object! {goal:"b"};
-    assert!(parse(&all).is_err());
-    let mut limited = one.clone();
-    limited["chain"] = json::array![{agent:"scout",task:"a",read_only:true}];
-    assert!(parse(&limited).is_err());
+    let mut both = json::object! {tasks:[{agent:"worker",task:"a"}]};
+    let one = both.clone();
+    both["task"] = "a".into();
+    assert_eq!(tidy(&both), one);
+    both["task"] = "b".into();
+    assert!(parse(&both).is_err());
 }
 
 /// Whether the caller limits a child to reading. Without this, a child has the
@@ -118,7 +97,7 @@ fn harmless(key: &str, value: &Value) -> bool {
     }
 }
 
-fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
+pub(super) fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
     let Some(text) = value.as_str() else {
         return Err(invalid(field));
     };
@@ -134,12 +113,12 @@ fn bounded_text(value: &Value, field: &'static str) -> Result<String, Error> {
     Ok(trimmed.to_owned())
 }
 
-/// Independent tasks in one call. Steps of a chain and tasks of a plan stay few.
+/// Independent tasks in one call.
 const MAX_TASKS: usize = 100;
 
-fn parse_tasks(value: &Value, most: usize, read_only: bool) -> Result<Vec<Task>, Error> {
-    if !value.is_array() || value.is_empty() || value.len() > most {
-        return Err(invalid(format!("Subagent task list must contain 1 to {most} tasks.")));
+fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
+    if !value.is_array() || value.is_empty() || value.len() > MAX_TASKS {
+        return Err(invalid(format!("Subagent task list must contain 1 to {MAX_TASKS} tasks.")));
     }
 
     value
@@ -173,10 +152,6 @@ fn parse_tasks(value: &Value, most: usize, read_only: bool) -> Result<Vec<Task>,
         .collect()
 }
 
-/// Said when a chain or workflow was asked to run in the background: its steps wait for
-/// each other, so it cannot.
-pub(super) const FOREGROUND: &str = "This ran in the foreground: `background` applies to `tasks` and to a single agent, not to `chain` or `workflow`.";
-
 /// `background: true` on the call, or on every task of a parallel group.
 pub(crate) fn wants_background(args: &Value) -> bool {
     args["background"] == true
@@ -190,46 +165,25 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
     }
 
     let args = &tidy(args);
-    let modes = ["tasks", "chain", "workflow"]
-        .into_iter()
-        .filter(|key| args.has_key(key))
-        .collect::<Vec<_>>();
-
-    if !modes.is_empty() {
+    // Ignoring these would run something else than what was asked.
+    if let Some(key) = ["chain", "workflow"].into_iter().find(|key| args.has_key(key)) {
+        return Err(invalid(format!(
+            r#"A subagent call has no `{key}`. Remove it and send {{"task":"..."}} for one agent, or {EXAMPLE} for several."#
+        )));
+    }
+    if args.has_key("tasks") {
         let extra = args
             .entries()
-            .filter(|(key, value)| {
-                *key != modes[0] && !LIMIT_KEYS.contains(key) && !harmless(key, value)
-            })
+            .filter(|(key, value)| *key != "tasks" && !LIMIT_KEYS.contains(key) && !harmless(key, value))
             .map(|(key, _)| format!("`{key}`"))
             .collect::<Vec<_>>()
             .join(", ");
         if !extra.is_empty() {
             return Err(invalid(format!(
-                "A grouped request takes one of `tasks`, `chain` or `workflow`, plus optional `read_only`, `timeout_secs` and `max_turns`. Remove {extra} and send {EXAMPLE}, or drop `{}` and send {{\"task\":\"...\"}} for one agent.",
-                modes[0]
+                "A grouped request takes `tasks`, plus optional `read_only`, `timeout_secs` and `max_turns`. Remove {extra} and send {EXAMPLE}, or drop `tasks` and send {{\"task\":\"...\"}} for one agent."
             )));
         }
-        return match modes[0] {
-            "tasks" => Ok(Request::Parallel(parse_tasks(&args["tasks"], MAX_TASKS, restricted(args))?)),
-            "chain" => Ok(Request::Chain(parse_tasks(&args["chain"], MAX_PLAN_TASKS, restricted(args))?)),
-            "workflow" => {
-                let workflow = &args["workflow"];
-                if !workflow.is_object()
-                    || !workflow.has_key("goal")
-                    || workflow
-                        .entries()
-                        .any(|(key, value)| key != "goal" && !harmless(key, value))
-                {
-                    return Err(invalid(r#"Send {"workflow":{"goal":"..."}} with nothing else."#));
-                }
-                Ok(Request::Workflow {
-                    goal: bounded_text(&workflow["goal"], "Workflow goal must be nonempty text.")?,
-                    read_only: restricted(args) || restricted(workflow),
-                })
-            }
-            _ => unreachable!("mode key came from the fixed mode list"),
-        };
+        return Ok(Request::Parallel(parse_tasks(&args["tasks"], restricted(args))?));
     }
 
     let Some(task) = args["task"].as_str() else {
@@ -255,24 +209,6 @@ pub(super) fn parse(args: &Value) -> Result<Request, Error> {
 pub(super) fn extend_schema(parameters: &mut Value) {
     let props = &mut parameters["properties"];
     props["tasks"] = task_list_schema("Parallel mode: independent tasks run concurrently.", MAX_TASKS);
-    props["chain"] = task_list_schema(
-        "Chain mode: each task receives the previous step's final text as {previous}.",
-        MAX_PLAN_TASKS,
-    );
-    props["workflow"] = object! {
-        "type": "object",
-        "description": "Workflow mode: a planner splits the goal into parallel tasks, then a reviewer checks the result.",
-        "properties": {
-            "goal": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": TEXT_LIMIT,
-                "description": "The workflow goal.",
-            },
-        },
-        "required": ["goal"],
-        "additionalProperties": false,
-    };
 
     let mut required = array![];
     if parameters["required"].is_array() {
@@ -362,17 +298,12 @@ mod tests {
     #[test]
     fn group_children_are_read_only_only_when_the_caller_says_so() {
         let limits = |raw: &str| match parse(&args(raw)).unwrap() {
-            Request::Parallel(tasks) | Request::Chain(tasks) => {
-                tasks.iter().map(|t| t.read_only).collect::<Vec<_>>()
-            }
-            Request::Workflow { read_only, .. } => vec![read_only],
-            Request::Single => unreachable!(),
+            Request::Parallel(tasks) => tasks.iter().map(|t| t.read_only).collect::<Vec<_>>(),
+            _ => unreachable!(),
         };
         let two = r#"[{"agent":"scout","task":"a","read_only":true},{"agent":"reviewer","task":"b"}]"#;
         assert_eq!(limits(&format!(r#"{{"tasks":{two}}}"#)), [true, false]);
-        assert_eq!(limits(&format!(r#"{{"chain":{two},"mode":"read_only"}}"#)), [true, true]);
-        assert_eq!(limits(r#"{"workflow":{"goal":"g"}}"#), [false]);
-        assert_eq!(limits(r#"{"workflow":{"goal":"g"},"read_only":true}"#), [true]);
+        assert_eq!(limits(&format!(r#"{{"tasks":{two},"mode":"read_only"}}"#)), [true, true]);
     }
 
     #[test]
@@ -385,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_parallel_and_chain_task_lists() {
+    fn parses_a_task_list() {
         let parallel = parse(&args(
             r#"{"tasks":[{"agent":"scout","task":" map the code "},{"agent":"worker","task":"fix the bug"}]}"#,
         ))
@@ -394,34 +325,22 @@ mod tests {
             panic!("expected parallel mode");
         };
         assert_eq!(tasks.len(), 2);
-        assert_eq!(
-            (&*tasks[0].agent, &*tasks[0].task),
-            ("scout", "map the code")
-        );
-        assert_eq!(
-            (&*tasks[1].agent, &*tasks[1].task),
-            ("worker", "fix the bug")
-        );
-
-        let chain = parse(&args(
-            r#"{"chain":[{"agent":"planner","task":"plan"},{"agent":"reviewer","task":"review"}]}"#,
-        ))
-        .expect("chain request should parse");
-        let Request::Chain(tasks) = chain else {
-            panic!("expected chain mode");
-        };
-        assert_eq!(tasks.len(), 2);
-        assert_eq!((&*tasks[0].agent, &*tasks[0].task), ("planner", "plan"));
-        assert_eq!((&*tasks[1].agent, &*tasks[1].task), ("reviewer", "review"));
+        assert_eq!((&*tasks[0].agent, &*tasks[0].task), ("scout", "map the code"));
+        assert_eq!((&*tasks[1].agent, &*tasks[1].task), ("worker", "fix the bug"));
     }
 
     #[test]
-    fn parses_workflow_goal_and_trims_outer_whitespace() {
-        assert!(matches!(
-            parse(&args(r#"{"workflow":{"goal":"  ship the fix  "}}"#))
-                .expect("workflow request should parse"),
-            Request::Workflow { goal, read_only: false } if goal == "ship the fix"
-        ));
+    fn chain_and_workflow_are_refused_and_never_run_as_something_else() {
+        for raw in [
+            r#"{"task":"a","chain":[{"agent":"scout","task":"b"}]}"#,
+            r#"{"task":"a","workflow":{"goal":"b"}}"#,
+            r#"{"chain":[{"agent":"scout","task":"b"}]}"#,
+            r#"{"workflow":{"goal":"b"}}"#,
+            r#"{"tasks":[{"agent":"scout","task":"a"}],"chain":[{"agent":"scout","task":"a"}]}"#,
+            r#"{"tasks":[{"agent":"scout","task":"a"}],"workflow":{"goal":"a"}}"#,
+        ] {
+            assert!(parse(&args(raw)).is_err(), "accepted {raw}");
+        }
     }
 
     #[test]
@@ -429,11 +348,8 @@ mod tests {
         for raw in [
             r#"{"task":"single","tasks":[{"agent":"worker","task":"parallel"}]}"#,
             r#"{"tasks":null}"#,
-            r#"{"chain":[]}"#,
             r#"{"tasks":[{"agent":"unknown","task":"work"}]}"#,
             r#"{"tasks":[{"agent":"worker","task":"work","tools":[] }]}"#,
-            r#"{"workflow":{"goal":"work","agent":"planner"}}"#,
-            r#"{"workflow":{"goal":"  "}}"#,
             r#"{"task":"  "}"#,
             r#"{"unrecognized":true}"#,
             r#"null"#,
@@ -449,22 +365,10 @@ mod tests {
             parse(&args(&format!("{{\"{mode}\":[{tasks}]}}"))).is_ok()
         };
         assert!(accepts("tasks", 100) && !accepts("tasks", 101));
-        assert!(accepts("chain", 8) && !accepts("chain", 9));
 
         let at_limit = "x".repeat(16 * 1024);
         let over_limit = "x".repeat(16 * 1024 + 1);
-        assert!(
-            parse(&args(&format!(
-                "{{\"tasks\":[{{\"agent\":\"worker\",\"task\":\"{at_limit}\"}}]}}"
-            )))
-            .is_ok()
-        );
-        assert!(
-            parse(&args(&format!(
-                "{{\"workflow\":{{\"goal\":\"{over_limit}\"}}}}"
-            )))
-            .is_err()
-        );
+        assert!(parse(&args(&format!("{{\"tasks\":[{{\"agent\":\"worker\",\"task\":\"{over_limit}\"}}]}}"))).is_err());
     }
 
     #[test]
@@ -492,12 +396,7 @@ mod tests {
             schema["properties"]["tasks"]["items"]["properties"]["agent"]["enum"][0].as_str(),
             Some("scout")
         );
-        assert!(schema["properties"]["chain"]["minItems"].as_u32() == Some(1));
-        assert!(schema["properties"]["chain"]["maxItems"].as_u32() == Some(8));
-        assert_eq!(
-            schema["properties"]["workflow"]["properties"]["goal"]["type"].as_str(),
-            Some("string")
-        );
+        assert!(schema["properties"]["chain"].is_null() && schema["properties"]["workflow"].is_null());
         assert!(
             !schema["required"]
                 .members()

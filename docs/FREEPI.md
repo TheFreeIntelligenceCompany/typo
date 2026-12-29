@@ -101,29 +101,20 @@ The pending proposal stays in memory for the current session. Changing sessions 
 
 ### Subagent delegation
 
-Use the native `subagent` tool for one task or a group. A single task can use a custom agent mode. Groups use four built-in roles. Every role has the same tools and permissions as the session that starts it. Add `read_only: true` to one task, or to the whole call, to limit agents to reading. A group member cannot start more agents. A single task resolves named local modes first, then matches built-in roles regardless of capitalization. Typo rejects an unknown name before launching a worker. If you have an agent file named after a built-in role, its `mode: read_only` and `tools` limits also apply to that role in groups and workflows. When you have trusted a project’s files, its rules and hooks also apply to subagents in the same folder, including when you chose **Trust this session only**.
+Use the native `subagent` tool for one task or a group. A single task can use a custom agent mode. Groups use four built-in roles. Every role has the same tools and permissions as the session that starts it. Add `read_only: true` to one task, or to the whole call, to limit agents to reading. A group member cannot start more agents. A single task resolves named local modes first, then matches built-in roles regardless of capitalization. Typo rejects an unknown name before launching a worker. If you have an agent file named after a built-in role, its `mode: read_only` and `tools` limits also apply to that role in groups and in the `build` workflow. When you have trusted a project’s files, its rules and hooks also apply to subagents in the same folder, including when you chose **Trust this session only**.
 
 - Use `tasks` for 1 to 100 independent tasks. All agents of a session share its `maxSubagents` slots (100); further tasks of a group wait for one.
-- Use `chain` for one to eight steps in order. Each `{previous}` marker inserts the preceding step's reply. The chain stops at the first failure.
-- Use `workflow` for a goal that needs planning and review. The planner, which only reads, submits one structured plan with up to eight tasks. Typo runs workers in parallel and gives the reviewer the goal, complete plan and a bounded summary of each result. If the planner omits the plan or submits more than one, Typo marks the planner as failed and stops.
-
-This chain asks a scout to summarize a parser and a reviewer to check the summary.
+- For steps in order, or planning and review, use the [`workflow` tool](../src/guide/subagents.md#workflows). Its built-in `build` takes a `goal`. The planner, which only reads, submits one structured plan with up to eight tasks. Typo runs workers in parallel and gives the reviewer the goal, complete plan and a bounded summary of each result. If the planner omits the plan or submits more than one, Typo marks the planner as failed and stops.
 
 ```json
-{"chain":[{"agent":"scout","task":"Find the parser entry point and summarize its inputs."},{"agent":"reviewer","task":"Check this summary for gaps. {previous}"}]}
-```
-
-For a planner-led review, send the goal as the only property inside `workflow`.
-
-```json
-{"workflow":{"goal":"Check how the parser handles invalid input and identify any missing tests."}}
+{"action":"run","name":"build","inputs":{"goal":"Check how the parser handles invalid input and add any missing tests."}}
 ```
 
 On FreePi, subagent requests are filed under the parent session, so parallel children are not refused as concurrent sessions.
 
-`background: true` with `tasks` starts each task as its own background agent with its own handle and returns at once; tasks over `maxSubagents` are named as not started. `chain` and `workflow` run in the foreground and say so.
+`background: true` with `tasks` starts each task as its own background agent with its own handle and returns at once; tasks over `maxSubagents` are named as not started.
 
-Use one mode per call. Empty fields (`null`, `""`, `[]`) are ignored, as are keys that cannot change what a child may do, such as `handle` or `background`. `read_only: true` (or `mode: "read_only"`) limits every child to reading. Anything else that sets scope or runtime (`tools`, `cwd`, `model`, `agent`) is refused on a group, and the error says what to send. `timeout_secs` and `max_turns` are accepted and apply to each child. A grouped task or goal can contain up to 16 KiB of text. Typo limits each reply in the group result to 16 KiB (`wait_subagent` with one `subagent_id` returns the whole report) and each expanded chain step to 32 KiB. Cancel the parent turn to stop the group, including tasks waiting for a slot. The result then holds the reports of the children that had finished. Each member has a ten-minute limit unless `timeout_secs` says otherwise, never more than the parent's time allowance. Read-only members can inspect git with `git_inspect`, and `send_message` continues a completed member (see the [subagent guide](../src/guide/subagents.md)). The result includes each child's role, status, elapsed time and reply or error. These calls do not create saved workflows managed by `workflow_save`, `workflow_run` or `workflow_status`.
+Use one mode per call. Empty fields (`null`, `""`, `[]`) are ignored, as are keys that cannot change what a child may do, such as `handle` or `background`. `read_only: true` (or `mode: "read_only"`) limits every child to reading. Anything else that sets scope or runtime (`tools`, `cwd`, `model`, `agent`) is refused on a group, and the error says what to send. `timeout_secs` and `max_turns` are accepted and apply to each child. A grouped task or `build` goal can contain up to 16 KiB of text. Typo limits each reply in the group result to 16 KiB (`wait_subagent` with one `subagent_id` returns the whole report). Cancel the parent turn to stop the group, including tasks waiting for a slot. The result then holds the reports of the children that had finished. Each member has a ten-minute limit unless `timeout_secs` says otherwise, never more than the parent's time allowance. Read-only members can inspect git with `git_inspect`, and `send_message` continues a completed member (see the [subagent guide](../src/guide/subagents.md)). The result includes each child's role, status, elapsed time and reply or error.
 
 ### Workflows and connected tools
 

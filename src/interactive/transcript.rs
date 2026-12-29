@@ -609,7 +609,7 @@ fn render_image_read_result(
 /// transcript replay (`Ctrl+O`, resize, overlay dismissal, `/resume`) so
 /// parallel subagents never interleave unclosed box borders.
 pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
-    let group = args["tasks"].len().max(args["chain"].len());
+    let group = args["tasks"].len();
     let fallback = if group > 1 { format!("{group} agents") } else { "agent".to_owned() };
     let handle = super::strip_ansi_and_controls(
         args["handle"].as_str().or_else(|| args["role"].as_str()).unwrap_or(&fallback),
@@ -620,8 +620,7 @@ pub(crate) fn render_subagent_launch(args: &Value, width: usize) -> String {
         .as_str()
         .or_else(|| (args["read_only"] == true).then_some("read_only"))
         .unwrap_or("coding");
-    // A chain or workflow runs in the foreground whatever was asked.
-    let bg = crate::subagent::wants_background(args) && args["chain"].is_empty() && args["workflow"].is_null();
+    let bg = crate::subagent::wants_background(args);
     let harness = args["harness"]
         .as_str()
         .map(str::trim)
@@ -1352,6 +1351,10 @@ pub(crate) fn render_bus_tool_result_labeled(
         _ => summary.to_owned(),
     };
     match name {
+        // The built-in `build` workflow ends like any group of agents: one row per agent.
+        "workflow" if details["kind"] == "freepi_subagent" => {
+            Some(render_subagent_card(details, is_error, result_text, expanded, width))
+        }
         "save_capability" => {
             if is_error {
                 let first = result_text.lines().next().unwrap_or("Save failed");

@@ -13,6 +13,19 @@ then loaded with --list-models to verify its runtime imports resolve.
 import json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 PI, RUST = [str(Path(binary).resolve()) for binary in sys.argv[1:3]]
 FAIL = []
 # Default to the official distribution's examples (next to the Pi binary).
@@ -329,7 +342,7 @@ export default function (pi) {
 '''
 
 def env_for(root: Path):
-    return dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(root / "agent"),
+    return dict(_inherited(), HOME=str(root), PI_CODING_AGENT_DIR=str(root / "agent"),
                 PI_FIXTURE_LOG=str(root / "fixture.log"), PI_OFFLINE="1",
                 NO_COLOR="1", FORCE_COLOR="0")
 

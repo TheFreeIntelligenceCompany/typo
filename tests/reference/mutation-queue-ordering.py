@@ -23,6 +23,19 @@ import sys
 import tempfile
 import threading
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "mutation_queue_ordering.mjs"
 MCP_FIXTURE = Path(__file__).resolve().parent.parent / "fixtures" / "mcp_out_of_order.py"
 JSON_SCENARIOS = ("alias-chain", "alias-mixed", "split-batches", "nested-alias",
@@ -195,7 +208,7 @@ def prepare_root(root):
 
 
 def scenario_env(root, scenario):
-    env = dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(root / "agent"),
+    env = dict(_inherited(), HOME=str(root), PI_CODING_AGENT_DIR=str(root / "agent"),
                PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
     env.pop("MUTATION_HOOK_LOG", None)
     env.pop("MUTATION_HOOK_REWRITE", None)

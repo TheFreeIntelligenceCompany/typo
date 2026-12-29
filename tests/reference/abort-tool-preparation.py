@@ -11,6 +11,19 @@ import tempfile
 import threading
 
 
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
+
 def run(binary, execution=False, mixed=False):
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -70,7 +83,7 @@ def run(binary, execution=False, mixed=False):
 };''')
         else:
             extension.write_text('export default pi => {};' if execution else 'export default pi => pi.on("tool_call", async e => { if(e.toolCallId === "first") await new Promise(r => setTimeout(r,700)); });')
-        env = dict(os.environ, HOME=tmp, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+        env = dict(_inherited(), HOME=tmp, PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
         tool_args = ["--tools", "bash,probe,codemode"] if mixed else []
         process = subprocess.Popen([str(Path(binary).resolve()), "--mode", "rpc", "--no-session", "--provider", "local", "--model", "test", *tool_args, "-e", str(extension)],
             cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

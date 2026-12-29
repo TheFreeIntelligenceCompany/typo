@@ -25,6 +25,19 @@ import tempfile
 import termios
 import time
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 EXT = """import {writeFileSync} from "node:fs";
 export default pi => pi.on("session_shutdown", e => writeFileSync(process.env.SHUTDOWN_MARKER, e.reason));
 """
@@ -75,7 +88,7 @@ def sleep_pids(token):
 
 def start(binary, root):
     (root / "ext.mjs").write_text(EXT)
-    env = dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(root),
+    env = dict(_inherited(), HOME=str(root), PI_CODING_AGENT_DIR=str(root),
                SHUTDOWN_MARKER=str(root / "closed"), PI_OFFLINE="1")
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))

@@ -15,6 +15,19 @@ import tempfile
 import time
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 PIN = "a13d35a742c6ef8462812a28fbe1d8c8b7431c32"
 SUITE = "packages/coding-agent/test/extensions-discovery.test.ts"
 ROOT = Path(__file__).resolve().parents[2]
@@ -67,7 +80,7 @@ def run_vitest(vitest, package_root, relative_suite, output, env=None, config=No
     result = subprocess.run(
         command,
         cwd=package_root,
-        env={**os.environ, **(env or {})},
+        env={**_inherited(), **(env or {})},
         text=True,
         capture_output=True,
     )

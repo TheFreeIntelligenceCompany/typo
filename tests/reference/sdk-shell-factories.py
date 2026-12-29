@@ -6,6 +6,19 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 EXTENSION = r"""
 import { writeFileSync } from "node:fs";
 import { join, delimiter } from "node:path";
@@ -86,7 +99,7 @@ def capture(binary):
         ext = root / "probe.mjs"
         ext.write_text(EXTENSION)
         result = root / "result.json"
-        env = dict(os.environ, HOME=tmp, USERPROFILE=tmp, PI_CODING_AGENT_DIR=str(root / "agent"),
+        env = dict(_inherited(), HOME=tmp, USERPROFILE=tmp, PI_CODING_AGENT_DIR=str(root / "agent"),
                    SHELL="/bin/false", PI_OFFLINE="1", SHELL_FACTORY_REPORT=str(result))
         subprocess.run([binary, "--mode", "rpc", "--offline", "--no-session", "--no-tools",
                         "--no-extensions", "--no-skills", "--no-themes", "-e", ext],

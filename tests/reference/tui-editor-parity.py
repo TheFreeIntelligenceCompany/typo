@@ -36,6 +36,19 @@ import time
 import unicodedata
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 EXT = r"""
 import fs from "node:fs";
 export default pi => {
@@ -285,7 +298,7 @@ def run_render(exe, mode, width, padding):
     with tempfile.TemporaryDirectory(prefix="tui-editor-render-") as tmp:
         root = Path(tmp)
         (root / "settings.json").write_text(json.dumps({"editorPaddingX": padding}))
-        env = dict(os.environ, HOME=tmp, PI_CODING_AGENT_DIR=tmp,
+        env = dict(_inherited(), HOME=tmp, PI_CODING_AGENT_DIR=tmp,
                    PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1",
                    TERM="xterm-256color")
         for key in list(env):
@@ -411,7 +424,7 @@ def run_one(exe, mode):
     with tempfile.TemporaryDirectory(prefix="tui-editor-parity-") as tmp:
         root = Path(tmp)
         (root / "capture.mjs").write_text(EXT)
-        env = dict(os.environ, HOME=tmp, PI_CODING_AGENT_DIR=tmp,
+        env = dict(_inherited(), HOME=tmp, PI_CODING_AGENT_DIR=tmp,
                    PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1",
                    TERM="xterm-256color")
         for key in list(env):

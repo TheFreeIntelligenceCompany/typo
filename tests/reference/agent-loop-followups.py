@@ -15,6 +15,19 @@ both possible winners (original-first and follow-up-first).
 import argparse, http.server, json, os, queue, subprocess, tempfile, threading, time
 from pathlib import Path
 
+
+# The developer's own credentials and settings must not reach this script.
+# `TYPO_AGENT_DIR` outranks `PI_CODING_AGENT_DIR` (`resources::agent_dir`) and `TYPO_OFFLINE` is
+# honoured beside `PI_OFFLINE` (`resources::offline`), so both are dropped rather than pinned.
+# Names are matched by shape, not listed: thirty key-shaped variables exist today. Tracked in #140.
+def _inherited():
+    return {k: v for k, v in os.environ.items()
+            if not (k.endswith(("_API_KEY", "_AUTH_TOKEN", "_OAUTH_TOKEN", "_TOKEN",
+                                "_CREDENTIALS", "_BASE_URL"))
+                    or k.startswith(("AWS_", "GOOGLE_", "GCLOUD_", "VERTEX_", "AZURE_",
+                                     "ANTHROPIC_", "OPENAI_", "CLAUDE_CODE_"))
+                    or k in ("TYPO_AGENT_DIR", "TYPO_SESSION_DIR", "TYPO_OFFLINE"))}
+
 SEED, ORIGINAL = "seed fixture history", "original RPC prompt"
 F1, F2, SUMMARY = "followup one", "followup two", "fixture checkpoint summary"
 ERR = "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."
@@ -132,7 +145,7 @@ def setup(root, server, multi, delayed, input_mode, throw_for, hold_request=Fals
         "apiKey": "fixture", "models": [{"id": "small", "contextWindow": 20000, "maxTokens": 1024}]}}}))
     st = {"compaction": {"enabled": False, "keepRecentTokens": 3, "reserveTokens": 10}, "retry": {"enabled": False}}
     (agent / "settings.json").write_text(json.dumps(st))
-    env = dict(os.environ, HOME=str(root), PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
+    env = dict(_inherited(), HOME=str(root), PI_CODING_AGENT_DIR=str(agent), PI_OFFLINE="1", PI_SKIP_VERSION_CHECK="1")
     return env, st, agent / "settings.json"
 
 def hooks(root):

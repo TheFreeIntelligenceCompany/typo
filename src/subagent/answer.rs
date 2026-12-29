@@ -584,7 +584,7 @@ mod tests {
         let blob = repo::git_command().args(["rev-parse", "HEAD:.env"]).current_dir(&dir).output().unwrap();
         let blob = String::from_utf8(blob.stdout).unwrap();
         let blob = blob.trim();
-        asks(&dir, &["git show", "git show HEAD", "git diff HEAD~1", "git diff HEAD~1..HEAD", &format!("git show {blob}"), &format!("git diff {blob} HEAD:README")]);
+        asks(&dir, &["git show", "git show HEAD", "git diff HEAD~1", "git diff HEAD~1..HEAD", &format!("git show {blob}"), &format!("git diff {blob} HEAD:README"), &format!("git show -s {blob}"), "git diff HEAD~1: HEAD:", "git log -p README 's*'", "git stash show --"]);
         answers(&dir, &["git show --stat", "git show HEAD~1", "git show HEAD -- src/lib.rs"]);
         git(&dir, &["mv", ".env", "plain"]);
         asks(&dir, &["git diff --cached"]);

@@ -115,6 +115,9 @@ impl Accounts {
 
     pub(crate) fn rename(&mut self, id: &str, name: &str) -> bool {
         let name = clean_name(name);
+        // Two accounts never share a name, as when one is added: "work", then "work 2".
+        let taken = |name: &str| self.list.iter().any(|account| account.id != id && account.name == name);
+        let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
         match self.list.iter_mut().find(|account| account.id == id) {
             Some(account) if !name.is_empty() => { account.name = name; true }
             _ => false,
@@ -882,5 +885,17 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&made).unwrap().permissions()) & 0o777, 0o700);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn renaming_to_a_name_another_account_has_keeps_the_names_apart() {
+        let mut accounts = Accounts::first("main");
+        let work = accounts.add("work", None);
+        assert!(accounts.rename(&work, "main"));
+        let names: Vec<_> = accounts.list.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["main", "main 2"], "two accounts never share a name, as when added");
+        // Its own name again is no change.
+        assert!(accounts.rename(&work, "main 2"));
+        assert_eq!(accounts.list[1].name, "main 2");
     }
 }

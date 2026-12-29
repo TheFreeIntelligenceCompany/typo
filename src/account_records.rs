@@ -354,6 +354,10 @@ pub(crate) fn rename(doc: &mut Value, provider: &str, id: &str, name: &str) -> R
     if !recorded(doc, provider) && in_use(doc, provider).as_deref() == Some(id) {
         record_the_only(doc, provider);
     }
+    // Two accounts never share a name, as when one is added: "work", then "work 2".
+    let others: Vec<String> = accounts(doc, provider).list.into_iter().filter(|account| account.id != id).map(|account| account.name).collect();
+    let taken = |name: &str| others.iter().any(|other| other == name);
+    let name = if taken(&name) { (2..).map(|n| format!("{name} {n}")).find(|name| !taken(name)).unwrap_or(name) } else { name };
     let target = if in_use(doc, provider).as_deref() == Some(id) { &mut store(doc, provider)[IN_USE] } else { &mut store(doc, provider)[OTHERS][id] };
     if !target.is_object() || name.is_empty() {
         tidy(doc, provider);
@@ -828,5 +832,18 @@ mod tests {
         assert!(change(&dir, P, |doc| add(doc, P, &sign_in("w", "a", "a"), false)).is_err());
         assert_eq!(std::fs::read_to_string(dir.join("auth.json")).unwrap(), "{not json");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn renaming_to_a_name_another_codex_account_has_keeps_the_names_apart() {
+        let mut doc = object! {};
+        add(&mut doc, P, &sign_in("w", "u1", "one"), true).unwrap();
+        let Added::New(second) = add(&mut doc, P, &sign_in("w", "u2", "two"), false).unwrap() else { panic!() };
+        rename(&mut doc, P, &second, "work").unwrap();
+        let first = in_use(&doc, P).unwrap();
+        rename(&mut doc, P, &first, "work").unwrap();
+        let names: Vec<_> = accounts(&doc, P).list.into_iter().map(|a| a.name).collect();
+        assert_eq!(names.len(), 2);
+        assert_ne!(names[0], names[1], "two accounts never share a name");
     }
 }

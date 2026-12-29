@@ -505,6 +505,10 @@ mod tests {
     use json::object;
     use std::path::PathBuf;
 
+    fn commit(dir: &Path, message: &str) {
+        git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message]);
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let status = repo::git_command().args(args).current_dir(dir).status().unwrap();
         assert!(status.success(), "git {args:?}");
@@ -570,8 +574,7 @@ mod tests {
     #[test]
     fn git_does_not_print_tracked_hidden_files() {
         let dir = project("print-hidden");
-        let commit = |message: &str| git(&dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", message]);
-        commit("one");
+        commit(&dir, "one");
         std::fs::write(dir.join("src/lib.rs"), "fn a() {}\n").unwrap();
         git(&dir, &["add", "src/lib.rs"]);
         answers(&dir, &["git diff --cached", "git diff HEAD", "git show HEAD", "git show HEAD:src/lib.rs", "git log -p -- src/lib.rs"]);
@@ -579,7 +582,7 @@ mod tests {
         git(&dir, &["add", "-f", ".env"]);
         asks(&dir, &["git diff --cached", "git diff --staged -w", "git diff HEAD", "git log -p", "git log -p src", "git stash show -p", "git diff --cached --check"]);
         answers(&dir, &["git diff", "git diff --cached --stat", "git diff --cached src/lib.rs", "git show HEAD", "git log --stat"]);
-        commit("two");
+        commit(&dir, "two");
         // A file moved out of hiding still prints what it held; an object id can be a file's.
         let blob = repo::git_command().args(["rev-parse", "HEAD:.env"]).current_dir(&dir).output().unwrap();
         let blob = String::from_utf8(blob.stdout).unwrap();
@@ -593,6 +596,7 @@ mod tests {
     #[test]
     fn routine_commands_may_be_answered_by_the_coordinator() {
         let cwd = project("routine");
+        commit(&cwd, "one");
         // A Windows path has backslashes, which always go to the user.
         let home = if cfg!(unix) { cwd.display().to_string() } else { ".".into() };
         let here = format!("cd {home} && cargo test --locked");
@@ -634,6 +638,8 @@ mod tests {
     #[test]
     fn literal_quotes_counts_pipes_and_revisions_are_read_as_the_shell_reads_them() {
         let cwd = project("literal");
+        commit(&cwd, "one");
+        commit(&cwd, "two");
         answers(&cwd, &[
             "git commit -m \"fix(tui): x\"",
             "git commit -m 'fix: a; b | c $d'",

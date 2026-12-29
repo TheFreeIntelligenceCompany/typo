@@ -322,17 +322,22 @@ pub(crate) fn credential_with_validity(
     // rotation and a concurrent in-place Pi write cannot be read halfway.
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
     let mut doc = resources::auth_config(dir)?;
-    crate::account_records::reconcile(&mut doc, provider);
+    // Several accounts are Codex's alone; every other provider keeps its one record as before.
+    let accounts = provider == crate::plan_usage::CODEX;
+    if accounts {
+        crate::account_records::reconcile(&mut doc, provider);
+    }
     // The account whose sign-in this is: the one the request's turn fixed, else the one in use.
     // One that was removed since stops the request; another is never taken in its place.
     let account = match pin {
-        Some((id, name)) if provider == crate::plan_usage::CODEX => {
+        _ if !accounts => None,
+        Some((id, name)) => {
             if !crate::account_records::accounts(&doc, provider).list.iter().any(|a| a.id == id) {
                 return Err(crate::accounts::gone("Codex", id, name).into());
             }
             Some(id.to_owned())
         }
-        _ => crate::account_records::in_use(&doc, provider),
+        None => crate::account_records::in_use(&doc, provider),
     };
     let mut credential = match &account {
         Some(id) => crate::account_records::record(&doc, provider, id).clone(),
@@ -374,6 +379,13 @@ pub(crate) fn credential_with_validity(
             |doc| {
                 // Preserve a new login or logout which completed during the provider callback,
                 // and every other account's sign-in: only the record it came from is written.
+                if !accounts {
+                    if doc[provider] != credential {
+                        return Ok(false);
+                    }
+                    doc[provider] = next;
+                    return Ok(true);
+                }
                 crate::account_records::reconcile(doc, provider);
                 Ok(crate::account_records::write_back(doc, provider, account.as_deref(), &credential, &next))
             },
@@ -448,6 +460,26 @@ fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
 #[cfg(test)]
 mod refresh_hint_tests {
     use crate::provider::Cancellation;
+
+    #[test]
+    fn another_providers_sign_in_is_read_and_written_back_as_one_record() {
+        // OpenRouter's refresh keeps its record as it is, so the whole path runs without a server.
+        let dir = std::env::temp_dir().join(format!("typo-oauth-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = json::object! {"type":"oauth",access:"made-up-access",refresh:"made-up-refresh",expires:1};
+        std::fs::write(dir.join("auth.json"), json::object! {openrouter: record.clone()}.dump()).unwrap();
+        for _ in 0..2 {
+            let got = super::credential_with_validity("openrouter", &Default::default(), &dir, &Cancellation::default(), super::Validity::new(0), None).unwrap();
+            assert_eq!(got, record, "found again after it was due and written back");
+        }
+        // No account bookkeeping is added for it: only Codex has several accounts.
+        let saved = json::parse(&std::fs::read_to_string(dir.join("auth.json")).unwrap()).unwrap();
+        assert!(!saved.has_key(crate::account_records::PARKED), "{saved}");
+        let mut doc = saved.clone();
+        assert!(!crate::account_records::reconcile(&mut doc, "openrouter") && doc == saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_sent_refresh_runs_to_its_end_whatever_the_request_does() {

@@ -64,6 +64,11 @@ fn store<'a>(doc: &'a mut Value, provider: &str) -> &'a mut Value {
 /// is dropped: the account that was in use stays, parked without a sign-in, so it can be signed
 /// in again. Returns whether anything changed.
 pub(crate) fn reconcile(doc: &mut Value, provider: &str) -> bool {
+    // Only Codex keeps several accounts: another provider's record is never given an id here,
+    // or each read would name it anew and its refresh would be written to none of them.
+    if provider != crate::plan_usage::CODEX {
+        return false;
+    }
     let top = &doc[provider];
     let known = &doc[PARKED][provider][IN_USE];
     if !top.is_object() || top["type"] != "oauth" {

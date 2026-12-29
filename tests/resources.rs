@@ -1037,11 +1037,13 @@ fn an_extension_that_continues_on_failure_cannot_restart_the_truncated_call_boun
     fs::write(
         &ext,
         r#"
+        import {appendFileSync} from "node:fs";
         export default pi => {
             let continues = 0;
             pi.on("agent_before_settle", event => {
                 if (event.outcome !== "error" || continues >= 3) return;
                 ++continues;
+                appendFileSync("continued", ".");
                 return {continue:true,entries:[
                     {type:"custom_message",customType:"again",display:false,content:"try again"}
                 ]};
@@ -1068,18 +1070,24 @@ fn an_extension_that_continues_on_failure_cannot_restart_the_truncated_call_boun
         "the run ended for some other reason: {said}"
     );
     // The stub runs in the agent's cwd, and a missing file must fail rather than count zero.
+    const MAX: usize = 3; // MAX_TRUNCATED_CALL_ATTEMPTS
     let count = fs::read_to_string(p.cwd.join("requests"))
         .expect("the provider stub never ran")
         .lines()
         .count();
     assert!(count > 0, "no provider request was recorded");
+    // Three continuations must actually have been requested, or the request count below would
+    // be bounded by an extension that never ran rather than by the fix.
+    let continued = fs::read_to_string(p.cwd.join("continued")).unwrap_or_default().len();
+    assert_eq!(continued, 3, "the extension did not continue three times");
     // The bound is three consecutive cut-off replies. The first run spends all three, and each
-    // of the three continuations then costs exactly one more request before the carried count
-    // refuses it: six. Were the count per `run_turns` call, every continuation would start over
-    // and spend three of its own, which is twelve (#126).
-    assert!(
-        count <= 7,
-        "the truncated-call bound restarted across continuations: {count} provider requests"
+    // continuation then costs exactly one more request before the carried count refuses it: six.
+    // Were the count per `run_turns` call, every continuation would start over and spend three of
+    // its own, which is twelve (#126). A continuation still costs one request; see the issue.
+    assert_eq!(
+        count,
+        MAX + 3,
+        "the truncated-call bound restarted across continuations"
     );
     assert!(!p.cwd.join("never").exists(), "a cut-off call must never run");
 }

@@ -11062,6 +11062,11 @@ impl Agent {
                     break;
                 }
             }
+            if pending {
+                // Queued input is a new user prompt, so it starts the bound over. Without this
+                // it would inherit an exhausted count and refuse its own first cut-off reply.
+                self.truncated_calls_in_a_row = 0;
+            }
             result = self.run_turns(None, before_start, sink, pending);
         }
         if sink.print_run.rejected() {

@@ -140,6 +140,8 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
 fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: usize) -> String {
     let note = clean(&item.note.1);
     if let Some(left) = item.meter {
+        // Without a hairline the value may use the rest of the row.
+        let notes = if left < 0.0 { width.saturating_sub(5 + title_col + 1).max(notes) } else { notes };
         let title = fit(&clean(&item.title), title_col);
         let value = crate::session_picker::clipped_ellipsis(&note, notes);
         let value = format!("{}{value}", " ".repeat(notes.saturating_sub(visible_width(&value))));
@@ -187,6 +189,10 @@ mod meter_tests {
         assert!(!row(76.0, 20).contains('━'));
         assert_eq!(row(76.0, 46).matches(['━', '─']).count(), 24);
         assert!(!row(-1.0, 46).contains(['━', '─']));
+        // A value alone is not cut while the row has room for it.
+        let item = Item { title: "OpenRouter".into(), note: (Tone::Dim, "not available".into()), meter: Some(-1.0), ..Item::default() };
+        let text = crate::interactive::strip_ansi_and_controls(&item_row(&item, false, 38, 12, 12), false);
+        assert!(text.ends_with("not available"), "{text:?}");
     }
 }
 

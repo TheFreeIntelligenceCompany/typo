@@ -212,6 +212,14 @@ fn said(saved: &[SavedProvider], accounts: &[(String, Account)], now: u64, offse
     crate::balance::sentence(&figures, now, offset)
 }
 
+/// How far the hairlines have grown, from 0 to 1, this long after figures first showed.
+fn grown_by(since: Option<Duration>, still: bool) -> f64 {
+    match since {
+        Some(since) if !still => (since.as_secs_f64() / GROW.as_secs_f64()).min(1.0),
+        _ => 1.0,
+    }
+}
+
 /// Lines grow in only where the terminal wants motion.
 fn still() -> bool {
     std::env::var("TERM").is_ok_and(|t| t == "dumb") || std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())
@@ -296,11 +304,7 @@ fn drive(
         if figures && grown.is_none() {
             grown = Some(Instant::now());
         }
-        let grow = match grown {
-            Some(_) if still => 1.0,
-            Some(start) => (start.elapsed().as_secs_f64() / GROW.as_secs_f64()).min(1.0),
-            None => 1.0,
-        };
+        let grow = grown_by(grown.map(|start| start.elapsed()), still);
         let mut items = items(saved, &accounts, now, grow);
         if !typed.is_empty() {
             items.retain(|i| {
@@ -311,7 +315,9 @@ fn drive(
         }
         if !placed {
             placed = true;
-            if let Some(i) = at.and_then(|a| items.iter().position(|it| it.id == a.to_string())) {
+            // `usize::MAX` stands for the row that connects more.
+            let id = at.map(|a| if a == usize::MAX { CONNECT.to_owned() } else { a.to_string() });
+            if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id)) {
                 index = i;
             }
         }
@@ -420,7 +426,7 @@ fn drive(
             }
             Key::Enter if items.is_empty() && !typed.is_empty() => return Ok(Some(Pick::Connect)),
             Key::Enter => {
-                *at = chosen.as_deref().and_then(|id| id.parse().ok());
+                *at = chosen.as_deref().map(|id| id.parse().unwrap_or(usize::MAX));
                 return Ok(Some(match chosen.as_deref().map(str::parse::<usize>) {
                     Some(Ok(n)) => Pick::Provider(n),
                     _ => Pick::Connect,
@@ -452,6 +458,16 @@ mod tests {
         let key = "sk-or-v1-0123456789abcdef0123456789abcdef";
         assert!(!super::masked(key).contains("sk-or"));
         assert_eq!(super::masked("localhost:8080"), "localhost:8080");
+    }
+
+    #[test]
+    fn lines_grow_in_once_over_300_ms_unless_the_terminal_wants_stillness() {
+        use std::time::Duration;
+        assert_eq!(super::grown_by(Some(Duration::ZERO), false), 0.0);
+        assert!((super::grown_by(Some(Duration::from_millis(150)), false) - 0.5).abs() < 1e-9);
+        assert_eq!(super::grown_by(Some(Duration::from_secs(5)), false), 1.0);
+        assert_eq!(super::grown_by(Some(Duration::ZERO), true), 1.0);
+        assert_eq!(super::grown_by(None, false), 1.0);
     }
 
     #[test]

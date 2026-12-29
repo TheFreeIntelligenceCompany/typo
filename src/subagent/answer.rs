@@ -941,6 +941,24 @@ mod tests {
         answers(&cwd, &["git status"]);
     }
 
+    /// Filters, diff converters and signing programs named in git's settings run on
+    /// ordinary git commands, so one from the project goes to the user.
+    #[test]
+    fn programs_in_git_settings_go_to_the_user() {
+        let cwd = project("programs");
+        for key in ["filter.f.clean", "filter.f.process", "diff.d.textconv", "diff.d.command", "diff.external", "gpg.program", "gpg.ssh.program", "core.fsmonitor"] {
+            for value in ["./run.sh clean", "sh run.sh", "/bin/sh ./run.sh", "python3 -m tool", "./git-lfs clean", "git-lfs clean; ./run.sh"] {
+                git(&cwd, &["config", key, value]);
+                asks(&cwd, &["git status", "git add src/lib.rs"]);
+            }
+            for value in ["git-lfs clean -- %f", "/opt/homebrew/bin/gpg"] {
+                git(&cwd, &["config", key, value]);
+                answers(&cwd, &["git status", "git add src/lib.rs"]);
+            }
+            git(&cwd, &["config", "--unset", key]);
+        }
+    }
+
     /// Round 5, point 1: reading the settings starts no fsmonitor, hook, pager or alias.
     #[test]
     fn reading_git_settings_runs_nothing() {

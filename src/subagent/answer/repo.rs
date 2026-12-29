@@ -252,6 +252,25 @@ fn last<'a>(settings: &'a [Setting], key: &str) -> Option<&'a Setting> {
     settings.iter().rev().find(|s| s.key == key)
 }
 
+/// Settings that name a program the allowed git commands may start: `add`, `diff` and
+/// `status` run filters, `diff`, `log -p` and `show` run converters, `commit` may sign.
+fn runs_program(key: &str) -> bool {
+    matches!(key, "core.fsmonitor" | "diff.external" | "gpg.program")
+        || (key.starts_with("filter.") && [".clean", ".smudge", ".process"].iter().any(|end| key.ends_with(end)))
+        || (key.starts_with("diff.") && [".command", ".textconv"].iter().any(|end| key.ends_with(end)))
+        || (key.starts_with("gpg.") && [".program", ".defaultkeycommand"].iter().any(|end| key.ends_with(end)))
+}
+
+/// Programs that run no code from the project, by a bare name or a path outside it.
+/// Anything else could be a script the agent may edit, or start one.
+fn known_program(value: &str, repo: &Repo, root: &Path) -> bool {
+    let Some(program) = value.split_whitespace().next() else { return false };
+    let path = Path::new(program);
+    !value.contains([';', '|', '&', '$', '`', '\n', '<', '>', '(', ')'])
+        && matches!(path.file_name().and_then(|n| n.to_str()), Some("git-lfs" | "gpg" | "gpg2" | "gpgsm" | "ssh-keygen" | "op-ssh-sign" | "difft"))
+        && (path.as_os_str() == path.file_name().unwrap_or_default() || path.is_absolute() && !inside(path, repo, root))
+}
+
 /// Why git's settings make any git command unsafe here, or the hooks folder they give.
 fn hooks_dir(repo: &Repo, root: &Path, settings: &[Setting]) -> Result<PathBuf, String> {
     if settings.iter().any(|s| s.key.starts_with("hook.")) {
@@ -277,13 +296,11 @@ fn hooks_dir(repo: &Repo, root: &Path, settings: &[Setting]) -> Result<PathBuf, 
             }
         }
     }
-    if let Some(monitor) = last(settings, "core.fsmonitor").and_then(|s| s.value.as_deref()) {
-        let boolean = matches!(monitor.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
-        if !boolean {
-            let program = setting_path(monitor, &repo.top)?;
-            if !Path::new(monitor).is_absolute() && !monitor.starts_with("~/") || inside(&program, repo, root) {
-                return Err("Git's fsmonitor setting runs a program from the project.".into());
-            }
+    for setting in settings.iter().filter(|s| runs_program(&s.key)) {
+        let value = setting.value.as_deref().unwrap_or("");
+        let boolean = matches!(value.to_ascii_lowercase().as_str(), "" | "true" | "false" | "yes" | "no" | "on" | "off" | "1" | "0");
+        if !boolean && !known_program(value, repo, root) {
+            return Err(format!("Git's setting {} runs a program Typo does not know.", setting.key));
         }
     }
     match last(settings, "core.hookspath").and_then(|s| s.value.as_deref()) {

@@ -87,7 +87,11 @@ pub(crate) fn reconcile(doc: &mut Value, provider: &str) -> bool {
             entry["identity"] = now;
             entry
         }
-        None => object! {id: new_id(doc, provider), name: "", identity: now},
+        None => {
+            // Named as a new account is, after those already saved, which stay.
+            let n = accounts(doc, provider).list.len() + 1;
+            object! {id: new_id(doc, provider), name: default_name(top, n), identity: now}
+        }
     };
     park_without_sign_in(doc, provider);
     store(doc, provider)[IN_USE] = entry;
@@ -103,18 +107,28 @@ fn park_without_sign_in(doc: &mut Value, provider: &str) {
     }
 }
 
+/// The name of an account the user did not name: the email its sign-in's token names, else its
+/// plan, else `account <n>`, so that two are told apart.
+pub(crate) fn default_name(sign_in: &Value, n: usize) -> String {
+    let who = sign_in["access"].as_str().map(crate::codex_responses::who);
+    who.as_ref().and_then(|who| who.email_shown().or_else(|| who.plan.clone()))
+        .map(|name| crate::accounts::clean_name(&name)).filter(|name| !name.is_empty())
+        .unwrap_or_else(|| format!("account {n}"))
+}
+
 /// The accounts as the page and the footer show them, the one in use first.
 pub(crate) fn accounts(doc: &Value, provider: &str) -> crate::accounts::Accounts {
     let mut list = Vec::new();
     let mut active = String::new();
-    let entry = |id: &str, entry: &Value| crate::accounts::Account { id: id.to_owned(), name: entry["name"].as_str().map(crate::accounts::clean_name).filter(|n| !n.is_empty()).unwrap_or_else(|| "account".into()), dir: None };
+    let entry = |id: &str, entry: &Value, sign_in: &Value, n: usize| crate::accounts::Account { id: id.to_owned(), name: entry["name"].as_str().map(crate::accounts::clean_name).filter(|n| !n.is_empty()).unwrap_or_else(|| default_name(sign_in, n)), dir: None };
     let in_use = &doc[PARKED][provider][IN_USE];
     if let Some(id) = in_use["id"].as_str() {
         active = id.to_owned();
-        list.push(entry(id, in_use));
+        list.push(entry(id, in_use, &doc[provider], 1));
     }
     for (id, parked) in doc[PARKED][provider][OTHERS].entries() {
-        list.push(entry(id, parked));
+        let n = list.len() + 1;
+        list.push(entry(id, parked, &parked["record"], n));
     }
     crate::accounts::Accounts::of(list, active)
 }
@@ -189,7 +203,8 @@ pub(crate) fn add(doc: &mut Value, provider: &str, sign_in: &Value, use_it: bool
         return Ok(Added::Updated(id));
     }
     let id = new_id(doc, provider);
-    let entry = object! {name: "", identity: who};
+    let count = accounts(doc, provider).list.len();
+    let entry = object! {name: default_name(sign_in, count + 1), identity: who};
     if in_use(doc, provider).is_none() && !doc[provider].is_object() {
         doc[provider] = sign_in.clone();
         let mut entry = entry;
@@ -400,7 +415,7 @@ mod tests {
         assert!(reconcile(&mut doc, P));
         let c = in_use(&doc, P).unwrap();
         assert!(c != a && c != b);
-        assert_eq!(accounts(&doc, P).list.iter().find(|x| x.id == c).unwrap().name, "account");
+        assert_eq!(accounts(&doc, P).list.iter().find(|x| x.id == c).unwrap().name, "account 3", "told apart from the two");
         assert_eq!(record(&doc, P, &b)["refresh"], "refresh-b", "B is kept");
         // It signs in to B in place: B becomes the one in use, under B's id and name.
         doc[P] = sign_in("w", "b", "b-new");
@@ -496,6 +511,22 @@ mod tests {
         change(&dir, P, |doc| remove(doc, P, &first)).unwrap();
         let error = credential(Some((&first, "personal"))).unwrap_err().to_string();
         assert!(error.contains("\"personal\"") && error.contains("/provider"), "{error}");
+    }
+
+    #[test]
+    fn an_account_nobody_named_is_called_by_its_email_or_plan() {
+        let with = |claims: Value| {
+            let token = format!("made-up.{}.made-up", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.dump()));
+            object! {"type":"oauth",access:token,refresh:"r",expires:1}
+        };
+        let email = with(object! {"https://api.openai.com/profile":{email:"me@example.com"},"https://api.openai.com/auth":{chatgpt_plan_type:"plus"}});
+        assert_eq!(default_name(&email, 2), "me@example.com");
+        assert_eq!(default_name(&with(object! {"https://api.openai.com/auth":{chatgpt_plan_type:"pro"}}), 2), "pro");
+        assert_eq!(default_name(&object! {access:"made-up-opaque"}, 2), "account 2");
+        // Saved with the account when it is added.
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};
+        let Added::New(id) = add(&mut doc, P, &sign_in("w2", "u2", "two"), false).unwrap() else { panic!() };
+        assert_eq!(doc[PARKED][P][OTHERS][id.as_str()]["name"], "account 2");
     }
 
     #[test]

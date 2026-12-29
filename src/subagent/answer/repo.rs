@@ -44,7 +44,15 @@ pub(crate) fn find(root: &Path) -> Result<Repo, String> {
             return Err("A folder here looks like a bare git repository, whose settings could run a command.".into());
         }
         let entry = dir.join(".git");
-        let Ok(meta) = std::fs::symlink_metadata(&entry) else { continue };
+        let Ok(meta) = std::fs::symlink_metadata(&entry) else {
+            // Git takes a folder with `HEAD` for a repository, whatever else is beside it
+            // (`commondir` can point to the rest), and file systems may ignore case.
+            let entries = std::fs::read_dir(dir).map_err(|_| "A folder here could not be read.".to_owned())?;
+            if entries.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case("HEAD")) {
+                return Err("A folder here has a `HEAD` entry, which git could take for a repository.".into());
+            }
+            continue;
+        };
         let git_dir = if meta.is_dir() {
             entry
         } else if meta.is_file() {
@@ -73,6 +81,14 @@ fn config_files(repo: &Repo) -> Vec<PathBuf> {
     let mut files = vec![repo.common_dir.join("config"), repo.git_dir.join("config.worktree")];
     files.extend(home.map(|h| h.join(".gitconfig")));
     files.extend(xdg.map(|x| x.join("git/config")));
+    // A git installed under another prefix reads `<prefix>/etc/gitconfig`.
+    for dir in std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>()).unwrap_or_default() {
+        if dir.join("git").is_file()
+            && let Some(prefix) = dir.parent()
+        {
+            files.push(prefix.join("etc/gitconfig"));
+        }
+    }
     for system in [
         "/etc/gitconfig",
         "/usr/local/etc/gitconfig",
@@ -88,7 +104,41 @@ fn config_files(repo: &Repo) -> Vec<PathBuf> {
 /// Why `git commit` or `git switch` could run a hook, or `None` when none can run: the
 /// hooks folder git uses holds nothing executable but `.sample` files. A folder moved by
 /// `core.hooksPath`, or a configuration that includes others, cannot be followed safely.
-pub(crate) fn hooks_problem(repo: &Repo) -> Option<String> {
+/// Hooks every git command may run: refreshing the index, or moving a ref.
+pub(crate) const EVERY_COMMAND_HOOKS: &[&str] = &["post-index-change", "reference-transaction"];
+
+/// The hooks folders `core.hooksPath` names in the repository's settings, as git resolves
+/// them (relative to the work tree).
+fn named_hooks_folders(repo: &Repo) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for file in config_files(repo) {
+        let Ok(bytes) = std::fs::read(&file) else { continue };
+        for line in String::from_utf8_lossy(&bytes).lines() {
+            let line = line.trim();
+            let Some((key, value)) = line.split_once('=') else { continue };
+            if key.trim().eq_ignore_ascii_case("hookspath") {
+                let value = value.trim().trim_matches('"');
+                found.push(repo.top.join(value));
+            }
+        }
+    }
+    found
+}
+
+/// Why changing `path` could plant a hook: it is inside a hooks folder git would use.
+pub(crate) fn hooks_folder_problem(path: &Path) -> Option<String> {
+    let start = path.ancestors().find(|p| p.is_dir())?;
+    let repo = find(start).ok()?;
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let target = real(start).join(path.strip_prefix(start).ok()?);
+    let inside = std::iter::once(repo.common_dir.join("hooks"))
+        .chain(named_hooks_folders(&repo))
+        .any(|folder| path.starts_with(&folder) || target.starts_with(real(&folder)));
+    inside.then(|| "It changes the folder git runs hooks from.".to_owned())
+}
+
+/// `only`: just these hooks matter (`None`: any hook).
+pub(crate) fn hooks_problem(repo: &Repo, only: Option<&[&str]>) -> Option<String> {
     for file in config_files(repo) {
         let text = match std::fs::read(&file) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).to_ascii_lowercase(),
@@ -107,7 +157,8 @@ pub(crate) fn hooks_problem(repo: &Repo) -> Option<String> {
     };
     for entry in entries {
         let Ok(entry) = entry else { return Some("Git's hooks folder could not be read.".into()) };
-        if entry.file_name().to_string_lossy().ends_with(".sample") {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.ends_with(".sample") || only.is_some_and(|list| !list.contains(&name.as_str())) {
             continue;
         }
         let Ok(meta) = std::fs::metadata(entry.path()) else {

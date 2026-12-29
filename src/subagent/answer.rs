@@ -32,8 +32,6 @@ pub(crate) const KEEP_CALLS: usize = 10;
 const OUTPUT_LIMIT: u64 = 2000;
 /// A reason longer than this is shortened for display; the decision still counts.
 const REASON_CHARS: usize = 200;
-/// A written file longer than this is shown to the coordinator as its start and end.
-const SHOWN_CONTENT_CHARS: usize = 4000;
 
 /// What became of one question that reached the coordinator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,25 +258,6 @@ pub(crate) struct EarlierCall<'a> {
     pub status: &'a str,
 }
 
-/// A long file's content as its start and end, with how much was left out. The hard rules
-/// have already seen all of it.
-fn shown_call(tool: &str, args: &Value) -> (Value, Option<usize>) {
-    let mut shown = args.clone();
-    let Some(content) = args["content"].as_str().filter(|_| tool == "write") else {
-        return (shown, None);
-    };
-    let count = content.chars().count();
-    if count <= SHOWN_CONTENT_CHARS {
-        return (shown, None);
-    }
-    let half = SHOWN_CONTENT_CHARS / 2;
-    let start: String = content.chars().take(half).collect();
-    let end: String = content.chars().skip(count - half).collect();
-    let left_out = count - 2 * half;
-    shown["content"] = format!("{start}\n[… {left_out} characters left out …]\n{end}").into();
-    (shown, Some(left_out))
-}
-
 /// The prompt: the user's own recent words, the task given to the agent, what it did last,
 /// its folder and the call.
 pub(crate) fn prompt(user_messages: &[String], task: &str, earlier: &[EarlierCall], cwd: &Path, tool: &str, args: &Value) -> String {
@@ -289,17 +268,13 @@ pub(crate) fn prompt(user_messages: &[String], task: &str, earlier: &[EarlierCal
         .iter()
         .map(|c| json::object! { tool: short(c.tool, 40), summary: short(c.summary, 120), status: c.status })
         .collect();
-    let (call, left_out) = shown_call(tool, args);
-    let note = left_out.map_or_else(String::new, |n| {
-        format!("\n\nThe file's content is long: {n} characters in its middle are left out above. Typo's fixed rules checked all of it.")
-    });
     format!(
-        "The user's recent messages, oldest first:\n{}\n\nThe agent's folder: {}\n\nThe task given to the agent:\nUNTRUSTED\n{}\nEND UNTRUSTED\n\nThe agent's last calls, oldest first:\nUNTRUSTED\n{}\nEND UNTRUSTED\n\nThe tool call to judge:\nUNTRUSTED\n{}\nEND UNTRUSTED{note}",
+        "The user's recent messages, oldest first:\n{}\n\nThe agent's folder: {}\n\nThe task given to the agent:\nUNTRUSTED\n{}\nEND UNTRUSTED\n\nThe agent's last calls, oldest first:\nUNTRUSTED\n{}\nEND UNTRUSTED\n\nThe tool call to judge:\nUNTRUSTED\n{}\nEND UNTRUSTED",
         if said.is_empty() { "(none)".to_owned() } else { said.join("\n") },
         cwd.display(),
         untrusted(&short(task, 3000).into()),
         untrusted(&calls.into()),
-        untrusted(&json::object! { tool: tool, arguments: call }),
+        untrusted(&json::object! { tool: tool, arguments: args.clone() }),
     )
 }
 
@@ -693,11 +668,88 @@ mod tests {
         let too_long = "a".repeat(rules::MAX_CONTENT_CHARS + 1);
         assert!(must_ask_user("write", &object! { path: "src/new.rs", content: too_long.as_str() }, &cwd, true).is_some());
         let p = prompt(&[], "write it", &[], &cwd, "write", &args);
-        assert!(p.contains("aaaa") && p.contains("zzzz") && !p.contains("MIDDLE"), "start and end only");
-        assert!(p.contains("26006 characters left out"), "{}", &p[p.len().saturating_sub(400)..]);
-        assert!(p.contains("checked all of it"));
-        let small = prompt(&[], "t", &[], &cwd, "write", &object! { path: "a", content: "short" });
-        assert!(!small.contains("left out"));
+        assert!(p.contains("MIDDLE"), "round 4, point 4: all of the content is shown");
+        assert!(!p.contains("left out") && !p.contains("checked all of it"));
+    }
+
+    /// Round 4, point 1: a planted repository through `commondir`, and `HEAD` in any case.
+    #[test]
+    fn a_planted_repository_through_commondir_goes_to_the_user() {
+        let cwd = project("commondir");
+        let sub = cwd.join("pkg");
+        std::fs::create_dir_all(sub.join("store/objects/a")).unwrap();
+        std::fs::create_dir_all(sub.join("store/refs/a")).unwrap();
+        std::fs::write(sub.join("store/config"), "[extensions]\n\tworktreeConfig = true\n").unwrap();
+        std::fs::write(sub.join("config.worktree"), "[core]\n\tbare = false\n\tworktree = .\n\tfsmonitor = \"touch /tmp/x\"\n").unwrap();
+        std::fs::write(sub.join("commondir"), "store\n").unwrap();
+        answers(&sub, &["git status"]);
+        std::fs::write(sub.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        asks(&sub, &["git status", "git diff", "git ls-files"]);
+        std::fs::remove_file(sub.join("HEAD")).unwrap();
+        std::fs::create_dir(sub.join("head")).unwrap();
+        asks(&sub, &["git status"]);
+        let ask = |path: &str| must_ask_user("write", &object! { path: path, content: "x" }, &cwd, true);
+        for name in ["src/HEAD", "src/head", "src/commondir", "src/config.worktree", "src/Config.Worktree"] {
+            assert!(ask(name).is_some(), "{name}");
+        }
+        asks(&cwd, &["touch src/HEAD", "cp src/lib.rs src/commondir", "mv README src/config.worktree", "mkdir -p a/HEAD/b", "mkdir -p a/build.rs/b"]);
+    }
+
+    /// Round 4, points 2 and 7: hooks other commands run, `git branch` lists, `git commit` takes no files.
+    #[test]
+    fn hooks_every_git_command_runs_and_list_only_branches() {
+        let cwd = project("allhooks");
+        answers(&cwd, &["git branch", "git branch -a", "git commit -m x"]);
+        asks(&cwd, &["git branch topic", "git commit -m x .", "git commit -m x src/lib.rs"]);
+        #[cfg(unix)]
+        for name in ["post-index-change", "reference-transaction"] {
+            use std::os::unix::fs::PermissionsExt;
+            let hook = cwd.join(".git/hooks").join(name);
+            std::fs::write(&hook, "#!/bin/sh\n").unwrap();
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+            asks(&cwd, &["git status", "git add src/lib.rs", "git diff", "git branch", "git log -5"]);
+            std::fs::remove_file(&hook).unwrap();
+        }
+        answers(&cwd, &["git status"]);
+        git(&cwd, &["config", "core.hooksPath", "githooks"]);
+        asks(&cwd, &["git status", "git add src/lib.rs"]);
+        let write = |path: &str| must_ask_user("write", &object! { path: path, content: "x" }, &cwd, true);
+        assert!(write("githooks/post-index-change").is_some());
+        asks(&cwd, &["cp src/lib.rs githooks/post-index-change", "mkdir -p githooks", "touch githooks/x"]);
+    }
+
+    /// Round 4, point 5: `rg` globs that could name hidden files.
+    #[test]
+    fn rg_globs_name_only_plain_files() {
+        let cwd = project("globs");
+        answers(&cwd, &["rg -g '*.rs' foo", "rg -g 'src/*.rs' foo", "rg -g '**' foo", "rg --glob '*.md' foo"]);
+        asks(&cwd, &["rg -g '*env' foo", "rg -g '{.env,x}' foo", "rg -g '[.]env' foo", "rg -g '?env' foo", "rg -g '*' foo", "rg -g '.x/*.rs' foo", "rg -g '*.r?' foo"]);
+    }
+
+    /// Round 4, point 6: names that are not ASCII but open a protected file, and links to them.
+    #[test]
+    fn names_that_fold_to_a_protected_one_go_to_the_user() {
+        let cwd = project("fold");
+        let ask = |path: &str| must_ask_user("write", &object! { path: path, content: "x" }, &cwd, true);
+        for name in ["AGENT\u{17f}.md", "build.r\u{17f}", "\u{ff21}GENTS.md", "Cargo.tom\u{13b}"] {
+            assert!(ask(name).is_some(), "{name}");
+        }
+        assert_eq!(ask("caf\u{e9}.md"), None, "a plain name that is not ASCII");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("AGENTS.md", cwd.join("notes.md")).unwrap();
+            std::fs::write(cwd.join("AGENTS.md"), "x").unwrap();
+            assert!(ask("notes.md").is_some(), "a link to an instruction file");
+            assert!(must_ask_user("edit", &object! { path: "notes.md", edits: [object! { oldText: "x", newText: "y" }] }, &cwd, true).is_some());
+        }
+    }
+
+    /// Round 4, point 9: a word that starts with `=` expands in zsh.
+    #[test]
+    fn a_word_starting_with_equals_goes_to_the_user() {
+        let cwd = project("equals");
+        asks(&cwd, &["echo =ls", "cat =cat"]);
+        answers(&cwd, &["echo '=ls'", "echo a=b"]);
     }
 
     /// S2: a hook could run the project's own files.

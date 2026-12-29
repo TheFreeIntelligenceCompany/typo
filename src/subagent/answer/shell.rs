@@ -76,6 +76,8 @@ fn lex(command: &str) -> Result<Vec<Token>, &'static str> {
                 flush(&mut tokens, &mut word, &mut in_word, &mut quoted);
                 tokens.push(Token::Pipe);
             }
+            // zsh replaces an unquoted `=name` with the path of the program `name`.
+            '=' if !in_word => return Err("a word starting with `=`, which zsh expands"),
             '2' if !in_word
                 && chars[i..].starts_with(&['2', '>', '&', '1'])
                 && chars.get(i + 4).is_none_or(|next| matches!(next, ' ' | '\t')) =>
@@ -266,8 +268,9 @@ const GIT: &[(&str, Spec)] = &[
     // Named files only: `-A`, `-u`, `.` and folders could stage what nobody looked at.
     ("add", spec(&["-v", "--verbose"], &[])),
     // No `-a`: it commits every changed file, reviewed or not.
-    ("commit", spec(&["-q", "--quiet", "-v", "--verbose", "-s", "--signoff"], &["-m", "--message"])),
-    ("branch", spec(&["--list", "-a", "--all", "-v", "--verbose", "-r", "--remotes", "--show-current"], &[])),
+    // `git commit -m x .` commits everything: no operands. `git branch` only lists.
+    ("commit", Spec { max_operands: 0, ..spec(&["-q", "--quiet", "-v", "--verbose", "-s", "--signoff"], &["-m", "--message"]) }),
+    ("branch", Spec { max_operands: 0, ..spec(&["-a", "--all", "-v", "--verbose", "-r", "--remotes", "--show-current"], &[]) }),
     // Only a new branch where it is: switching to another one overwrites ignored files.
     ("switch", Spec { max_operands: 0, ..spec(&["-q", "--quiet"], &["-c", "--create"]) }),
     ("stash list", NO_OPTIONS),
@@ -485,6 +488,11 @@ fn lead_problem(cmd: &[Word], words: &[String], root: &Path) -> Option<String> {
         {
             return Some(why);
         }
+        if matches!(name.as_str(), "-g" | "--glob")
+            && let Some(why) = value.and_then(glob_problem)
+        {
+            return Some(why);
+        }
     }
     let kind = if std::ptr::eq(last, spec) { spec.operands } else { last.operands };
     let mut operands = &parsed.operands[..];
@@ -503,8 +511,12 @@ fn lead_problem(cmd: &[Word], words: &[String], root: &Path) -> Option<String> {
                     return Some(why);
                 }
                 let path = root.join(operand);
+                // `mkdir -p` creates every part of the path, not only the last.
                 if matches!(program, "mkdir" | "touch")
-                    && let Some(why) = written_name_problem(&path)
+                    && let Some(why) = Path::new(operand)
+                        .ancestors()
+                        .filter(|part| !part.as_os_str().is_empty())
+                        .find_map(|part| written_name_problem(&root.join(part)))
                 {
                     return Some(why);
                 }
@@ -518,6 +530,16 @@ fn lead_problem(cmd: &[Word], words: &[String], root: &Path) -> Option<String> {
     }
 }
 
+/// An `rg` glob names only plain files: `**`, or plain folder names and `*.ext`.
+fn glob_problem(glob: &str) -> Option<String> {
+    let plain = |part: &str| !part.is_empty() && !part.starts_with('.') && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    let mut parts: Vec<&str> = glob.split('/').collect();
+    let last = parts.pop().unwrap_or_default();
+    let ext = last.strip_prefix("*.").is_some_and(|e| !e.is_empty() && e.chars().all(|c| c.is_ascii_alphanumeric()));
+    let fine = (glob == "**") || (ext && parts.iter().all(|p| plain(p)));
+    (!fine).then(|| "The glob could name hidden files.".to_owned())
+}
+
 /// Git: a real repository, no bare-looking folder, no hook for commits and switches, and
 /// every operand (also the path after `rev:`) inside the folder.
 fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Option<String> {
@@ -525,9 +547,10 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
         Ok(repo) => repo,
         Err(why) => return Some(why),
     };
-    if matches!(sub, "commit" | "switch")
-        && let Some(why) = repo::hooks_problem(&repo)
-    {
+    // Commits and switches run many hooks; every git command may refresh the index or
+    // move a ref, which runs `post-index-change` and `reference-transaction`.
+    let only = if matches!(sub, "commit" | "switch") { None } else { Some(repo::EVERY_COMMAND_HOOKS) };
+    if let Some(why) = repo::hooks_problem(&repo, only) {
         return Some(why);
     }
     if sub == "switch" && !parsed.has(&["-c", "--create"]) {

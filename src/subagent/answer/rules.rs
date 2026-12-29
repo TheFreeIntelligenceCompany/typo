@@ -154,7 +154,11 @@ fn file_problem(raw: &str, cwd: &Path, root: &Path, tool: &str) -> Option<String
         return Some("The path could not be resolved.".into());
     };
     absolute_problem(&opened, root).or_else(|| {
-        matches!(tool, "edit" | "write").then(|| written_name_problem(&opened)).flatten()
+        if !matches!(tool, "edit" | "write") {
+            return None;
+        }
+        // A link is judged by the file it opens as well as by its own name.
+        written_name_problem(&opened).or_else(|| std::fs::canonicalize(&opened).ok().and_then(|real| written_name_problem(&real)))
     })
 }
 
@@ -229,6 +233,25 @@ const BARE_PARTS: [&str; 4] = ["HEAD", "config", "objects", "refs"];
 /// repository beside the others. `path` is where it would be created or changed.
 pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
     let name = path.file_name()?.to_string_lossy().into_owned();
+    // A file system may fold case or normalise (`AGENTſ.md` opens `AGENTS.md` on macOS):
+    // a name that is not ASCII is judged in every form it could take.
+    if !name.is_ascii() {
+        use unicode_normalization::UnicodeNormalization;
+        let forms = [name.to_lowercase(), name.to_uppercase(), name.nfkc().collect(), name.nfkd().collect::<String>().to_uppercase()];
+        for form in forms {
+            let ascii: String = form.chars().filter(char::is_ascii).collect();
+            for candidate in [form.as_str(), ascii.as_str()] {
+                if candidate != name && candidate.is_ascii() && !candidate.is_empty()
+                    && let Some(why) = written_name_problem(&path.with_file_name(candidate))
+                {
+                    return Some(why);
+                }
+            }
+        }
+    }
+    if let Some(why) = super::repo::hooks_folder_problem(path) {
+        return Some(why);
+    }
     if instruction_file(&name) {
         return Some("It changes instructions that Typo or other agents load.".into());
     }
@@ -240,6 +263,11 @@ pub(crate) fn written_name_problem(path: &Path) -> Option<String> {
     // file picks which published crates, with their build scripts, are used.
     if matches!(lower.as_str(), "cargo.toml" | "cargo.lock") {
         return Some("It changes what cargo builds and runs.".into());
+    }
+    // `HEAD` alone makes git take a folder for a repository (`commondir` names the rest),
+    // and `config.worktree` holds settings that run commands.
+    if ["HEAD", "commondir", "config.worktree"].iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+        return Some("It would make a folder look like a git repository.".into());
     }
     if let Some(part) = BARE_PARTS.iter().find(|p| p.eq_ignore_ascii_case(&name)) {
         let parent = path.parent()?;

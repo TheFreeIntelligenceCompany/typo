@@ -686,7 +686,7 @@ impl McpServerState {
         match self.policy.evaluate_static(tool_name, args) {
             PolicyVerdict::Allow { .. } => Ok(()),
             PolicyVerdict::Deny { reason } => Err(reason),
-            PolicyVerdict::Ask { reason } => Err(format!(
+            PolicyVerdict::Ask { reason, .. } => Err(format!(
                 "Tool `{tool_name}` blocked in headless MCP mode: {reason}"
             )),
             PolicyVerdict::NeedsClassifier => {

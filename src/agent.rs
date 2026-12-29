@@ -251,6 +251,8 @@ pub struct Agent {
     messages: Value,
     /// `(session id, text)` of the last message the user sent. See `user_intent`.
     human_intent: Option<(String, String)>,
+    /// The user's last few messages in that session, for the coordinator.
+    recent_said: Option<(String, Vec<String>)>,
     estimate: crate::context::Estimate,
     nested: crate::nested_calls::NestedCalls,
     pub prompt_resources: std::sync::Arc<PromptResources>,
@@ -318,6 +320,13 @@ pub struct Agent {
     unasked_notice: Vec<String>,
     /// Minimal-harness Freehand mode (`--freehand` / `/freehand`).
     pub(crate) freehand: crate::freehand::FreehandState,
+}
+
+/// What a child agent reads when its parent's coordinator refused a call.
+pub(crate) fn refused_by_coordinator(tool_name: &str, why: &str) -> String {
+    format!(
+        "Typo, answering for the user, refused this `{tool_name}` call, so it did not run: {why} Choose another way that stays within your task, or say in your result what you needed."
+    )
 }
 
 pub(crate) type PermissionPrompter = std::sync::Arc<
@@ -1643,6 +1652,7 @@ impl Agent {
                 policy
             },
             human_intent: None,
+            recent_said: None,
             permission_prompter: None,
             permission_call_id: Value::Null,
             claude: None,
@@ -2473,6 +2483,30 @@ impl Agent {
             !self.args.no_builtin_tools
                 && !self.args.exclude_tools.iter().any(|t| t == crate::subagent::review::SUBMIT_REVIEW_TOOL),
         );
+        // The session answers its own agents' routine questions only where Typo itself asks
+        // the user: in "Ask me first" or "Ask when risky", with a terminal, not as a child
+        // (whose questions go up as before) and not with spending stopped.
+        self.publish_coordinator();
+    }
+
+    /// Give the agent manager the session's model as it is now, to answer its agents'
+    /// routine questions, or nothing. Called wherever the connection, the mode or the
+    /// conversation changes, so a question never goes to a provider the user has left.
+    /// The spending limit is checked again before each request.
+    pub(crate) fn publish_coordinator(&self) {
+        let coordinator = self.connection.as_ref()
+            .filter(|conn| crate::subagent::answer::may_coordinate(
+                self.permissions.mode,
+                self.interactive_prompt_available,
+                self.permission_prompter.is_some(),
+                &conn.descriptor,
+            ))
+            .map(|conn| (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn.clone())));
+        self.subagents.set_coordinator(coordinator);
+        let planning = self.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
+        self.subagents.set_parent_planning(planning);
+        let said = self.recent_said.as_ref().filter(|(session, _)| *session == self.session_key());
+        self.subagents.set_user_said(said.map(|(_, said)| said.clone()).unwrap_or_default());
     }
 
     pub(crate) fn active_parent_tool_names(&self) -> Vec<String> {
@@ -3672,7 +3706,10 @@ impl Agent {
         level: Option<&str>,
         source: &str,
     ) -> Result<Vec<Value>, Error> {
-        let events = self.selection().switch_model(model, level, source)?;
+        let switched = self.selection().switch_model(model, level, source);
+        // Even a switch that failed half way may have changed the connection.
+        self.publish_coordinator();
+        let events = switched?;
         if events.iter().any(|e| e["type"] == "model_select") {
             self.cache_warmer.cancel("conversation context changed");
             self.sync_provider_tools()?;
@@ -3685,7 +3722,9 @@ impl Agent {
         model: &Value,
     ) -> Result<Option<(Value, Vec<Value>)>, Error> {
         self.sync_rpc_selection();
-        let Some(events) = self.selection().switch_extension_model(model)? else {
+        let switched = self.selection().switch_extension_model(model);
+        self.publish_coordinator();
+        let Some(events) = switched? else {
             return Ok(None);
         };
         if events.iter().any(|event| event["type"] == "model_select") {
@@ -3906,6 +3945,7 @@ impl Agent {
             let update = std::mem::take(&mut *changes.lock().unwrap());
             if let Some(model) = update.model {
                 self.connection = Some(model);
+                self.publish_coordinator();
                 // This path also runs at shutdown, when the extension host can
                 // already be gone. The local registry is updated before notifying it.
                 if let Err(error) = self.sync_provider_tools() {
@@ -4829,6 +4869,13 @@ impl Agent {
             if !already_started {
                 self.emit_lifecycle(object! {"type":"tool_execution_start",toolName:name.as_str(),toolCallId:call["id"].clone(),args:args.clone()}, sink)?;
             }
+            // Every call in a batch is checked before any runs: tell the parent when more
+            // than one of them can change files, so moves and copies go to the user.
+            let changing = calls
+                .members()
+                .filter(|c| matches!(c["function"]["name"].as_str(), Some("edit" | "write" | "bash")))
+                .count();
+            crate::subagent::ask::set_batch_changes(changing > 1);
             let validation = if already_started {
                 Ok(PreparedToolCall::Ready {
                     input: args.clone(),
@@ -4903,6 +4950,7 @@ impl Agent {
                     result_event: None,
                 })
             };
+            crate::subagent::ask::set_batch_changes(false);
             match validation {
                 Ok(PreparedToolCall::Ready {
                     input,
@@ -7743,6 +7791,14 @@ impl Agent {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
+    fn is_own_builtin_tool(&self, name: &str) -> bool {
+        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit")
+            && !self.native_tools.iter().any(|t| t.name == name)
+            && !self.extensions.registered.contains(name)
+            && !self.mcp.contains(name)
+    }
+
     fn decide_tool_permission(
         &mut self,
         tool_name: &str,
@@ -7755,7 +7811,7 @@ impl Agent {
         asked: &mut bool,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
-        use crate::permissions::{ClassifierVerdict, PolicyVerdict, PromptChoice};
+        use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
         if tool_name == "subagent" && arguments.has_key("workflow")
             && (self.args.no_builtin_tools
                 || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
@@ -7829,18 +7885,25 @@ impl Agent {
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
-            _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default() },
+            _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default(), cause: AskCause::Other },
             _ if build_step.is_some() => PolicyVerdict::Ask {
                 reason: "You asked for a plan first. Allowing this starts the build.".to_owned(),
+                cause: AskCause::Other,
             },
             (_, Some(Permission::Allow)) => return Ok(None),
-            (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned() },
+            (_, Some(Permission::Ask)) => PolicyVerdict::Ask { reason: "a hook asked for approval".to_owned(), cause: AskCause::Other },
             (other, _) => other,
         };
+        // Only a question the permission mode alone raised, about Typo's own built-in tool,
+        // may be answered by the parent session's model. A matching `ask` rule, a hook, a room,
+        // a plan step or a tool an extension, SDK or MCP server provides goes to the user.
+        let mode_only = hook.is_none()
+            && matches!(verdict, PolicyVerdict::NeedsClassifier | PolicyVerdict::Ask { cause: AskCause::Mode, .. })
+            && self.is_own_builtin_tool(tool_name);
         let escalation_reason = match verdict {
             PolicyVerdict::Allow { .. } => return Ok(None),
             PolicyVerdict::Deny { reason } => return Ok(Some(reason)),
-            PolicyVerdict::Ask { reason } => reason,
+            PolicyVerdict::Ask { reason, .. } => reason,
             PolicyVerdict::NeedsClassifier => {
                 match crate::permissions::classify_tool_call(
                     &self.permissions,
@@ -7870,7 +7933,10 @@ impl Agent {
             .then(|| tools::AskedWrite::new(&self.settings.shell.cwd, arguments))
             .flatten();
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
-            prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
+            crate::subagent::ask::set_mode_only(mode_only);
+            let choice = prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel);
+            crate::subagent::ask::set_mode_only(false);
+            choice?
         } else if self.interactive_prompt_available {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel, &self.reply_cancel)?
         } else {
@@ -7889,6 +7955,11 @@ impl Agent {
         }
         if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
             self.build_approved = build_step.zip(self.session.as_ref().map(|s| s.leaf_id().clone()));
+        }
+        // The parent session's coordinator refused it, with a reason the agent can act on.
+        let refusal = crate::subagent::ask::take_refusal();
+        if choice == PromptChoice::Deny && let Some(why) = refusal {
+            return Ok(Some(refused_by_coordinator(tool_name, &why)));
         }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
@@ -8434,6 +8505,8 @@ impl Agent {
             user = session_message::decode(&user_message)?.ok_or("Missing user message")?;
         }
         self.record(&user_message, sink)?;
+        // A `/plan` sent now holds back the model's answers to agents at once.
+        self.publish_coordinator();
         self.estimate.observe(
             &user_message,
             user_message["timestamp"].as_u64().unwrap_or(0),
@@ -8626,7 +8699,17 @@ impl Agent {
                 let intent = crate::tasks_loop::lifts_goal_pause(&text).then(|| text.clone());
                 self.user(text, images, sink, new_messages)?;
                 if let Some(intent) = intent {
-                    self.human_intent = Some((self.session_key(), intent));
+                    // The coordinator judges agents' calls against what the user said lately.
+                    let key = self.session_key();
+                    let said = match self.recent_said.take() {
+                        Some((session, said)) if session == key => said,
+                        _ => Vec::new(),
+                    };
+                    let mut said = said;
+                    crate::subagent::answer::remember_said(&mut said, intent.clone());
+                    self.subagents.set_user_said(said.clone());
+                    self.recent_said = Some((key.clone(), said));
+                    self.human_intent = Some((key, intent));
                 }
                 Ok(())
             }
@@ -11440,6 +11523,8 @@ impl Agent {
                     .default_service_tier
                     .clone_from(&self.settings.service_tier);
             }
+            // A refreshed key or registration reaches the coordinator too.
+            self.publish_coordinator();
             // Already loaded: say it is too small before the model answers.
             self.check_ollama_context(sink, &mut told_small_context)?;
             let selected = self.selected()?.clone();
@@ -12357,6 +12442,54 @@ mod result_hook_tests {
 #[cfg(test)]
 mod inherited_credentials_tests {
     use super::*;
+
+    #[test]
+    fn the_coordinator_follows_the_session_connection() {
+        let Some(root) = crate::freepi::isolated_test_home(
+            "agent::inherited_credentials_tests::the_coordinator_follows_the_session_connection",
+        ) else {
+            return;
+        };
+        // Two models of a provider of the user's own; no request is ever sent.
+        std::fs::write(root.join("models.json"), r#"{"providers":{"mine":{"baseUrl":"http://127.0.0.1:9/v1","api":"openai-completions","apiKey":"unused","models":[{"id":"first"},{"id":"second"}]}}}"#).unwrap();
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            subagents: true,
+            permission_mode: Some("ask".into()),
+            ..Args::default()
+        };
+        let mut agent = Agent::load(&args, None).unwrap();
+        agent.set_interactive_prompt_available(true);
+        let models = crate::catalog::available(&agent.prompt_resources.providers).unwrap();
+        let model = |id: &str| models.iter().find(|m| m["provider"] == "mine" && m["id"] == id).cloned().unwrap();
+        let first = Connection::catalog_model(&model("first"), &agent.prompt_resources.providers).unwrap();
+        agent.connection = Some(first);
+        agent.publish_coordinator();
+        assert_eq!(agent.subagents.coordinator_model().as_deref(), Some("mine/first"));
+        // `/model`: the next question goes to the new model, never the old one.
+        agent.switch_model(&model("second"), None, "manual").unwrap();
+        assert_eq!(agent.subagents.coordinator_model().as_deref(), Some("mine/second"));
+        // A virtual model picks its connection per request: no coordinator.
+        agent.connection.as_mut().unwrap().descriptor["api"] = "pi-virtual".into();
+        agent.publish_coordinator();
+        assert_eq!(agent.subagents.coordinator_model(), None);
+        agent.connection.as_mut().unwrap().descriptor["api"] = "openai-completions".into();
+        agent.permissions.mode = crate::permissions::PermissionMode::Unrestricted;
+        agent.sync_delegation_policy();
+        assert_eq!(agent.subagents.coordinator_model(), None, "Run freely asks nobody");
+        agent.permissions.mode = crate::permissions::PermissionMode::Ask;
+        agent.sync_delegation_policy();
+        assert_eq!(agent.subagents.coordinator_model().as_deref(), Some("mine/second"));
+        agent.set_interactive_prompt_available(false);
+        agent.publish_coordinator();
+        assert_eq!(agent.subagents.coordinator_model(), None, "headless, RPC and ACP");
+        agent.set_interactive_prompt_available(true);
+        agent.connection = None;
+        agent.publish_coordinator();
+        assert_eq!(agent.subagents.coordinator_model(), None);
+    }
 
     #[test]
     fn custom_parent_cannot_delegate_tools_outside_its_scope() {

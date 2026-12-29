@@ -702,7 +702,7 @@ pub(crate) fn run_one_shot(
     Ok(text)
 }
 
-fn extract_reply_text(reply: &Value) -> String {
+pub(crate) fn extract_reply_text(reply: &Value) -> String {
     if let Some(s) = reply["content"].as_str() {
         return s.to_owned();
     }

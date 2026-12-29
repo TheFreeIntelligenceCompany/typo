@@ -87,8 +87,6 @@ fn running() -> MutexGuard<'static, Vec<u32>> {
     RUNNING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// List or unlist a long-running program that leads its own process group, so that a forced exit
-/// ends it too.
 /// Start `command` and list it under the same lock, so that leaving Typo cannot miss it.
 pub(crate) fn spawn_listed(command: &mut Command) -> std::io::Result<std::process::Child> {
     let mut pids = running();
@@ -121,6 +119,8 @@ pub(crate) fn is_listed(id: u32) -> bool {
     running().contains(&id)
 }
 
+/// List or unlist a long-running program that leads its own process group, so that leaving
+/// Typo ends it too.
 pub(crate) fn listed(id: u32, on: bool) {
     let mut pids = running();
     pids.retain(|&listed| listed != id);

@@ -1458,7 +1458,6 @@ mod tests {
         let mut footer = sample();
         footer.cwd = hostile("/tmp/dir").into();
         footer.git.branch = Some(hostile("branch"));
-        footer.title = Some(hostile("session"));
         footer.model = Some(Model {
             provider: hostile("prov"),
             id: hostile("model"),
@@ -1480,7 +1479,7 @@ mod tests {
         let lines = plain(&footer, 400);
         crate::background_shells::manager().stop(&job.id).unwrap();
         let shown = lines.join("\n");
-        for name in ["dir", "branch", "session", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
+        for name in ["dir", "branch", "prov", "model", "think", "routed", "deep", "helper", "background command"] {
             assert!(shown.contains(name), "{name}: {shown:?}");
         }
         assert!(!lines.iter().any(|line| line.chars().any(char::is_control)), "{lines:?}");

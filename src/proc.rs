@@ -129,18 +129,29 @@ pub(crate) fn listed(id: u32, on: bool) {
     }
 }
 
-/// On the way out, forced or not: kill the process group of every command still being
-/// waited for, which would otherwise outlive this process. The list stays locked, so nothing
-/// else starts or is reaped before the exit.
+/// Kill the process group of every command still being waited for, which would otherwise
+/// outlive this process.
+#[cfg(unix)]
+pub(crate) fn end_running() {
+    end(&running());
+}
+
+/// `end_running` for a forced exit: the list stays locked, so nothing else starts or is
+/// reaped before the exit.
 #[cfg(unix)]
 pub(crate) fn kill_running() {
     let pids = running();
-    for &id in pids.iter() {
+    end(&pids);
+    std::mem::forget(pids);
+}
+
+#[cfg(unix)]
+fn end(pids: &[u32]) {
+    for &id in pids {
         if let Some(group) = i32::try_from(id).ok().and_then(rustix::process::Pid::from_raw) {
             let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
         }
     }
-    std::mem::forget(pids);
 }
 
 /// Run `cmd` with `stdin`, at most `timeout`, keeping the first `limit` bytes of each output.

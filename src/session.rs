@@ -997,6 +997,18 @@ impl Session {
             Some(crate::session_list::first_words(&entry["message"]["content"])).filter(|text| !text.is_empty())
         })
     }
+    /// What this conversation is about, on one line: its name, or else what the first message
+    /// of the current branch asks for.
+    pub(crate) fn headline(&self) -> Option<String> {
+        if let Some(name) = self.name() {
+            return crate::session_list::one_line(name);
+        }
+        let first = self.branch_entries().filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user").last()?;
+        let content = &first["message"]["content"];
+        let text = content.as_str().map(str::to_owned)
+            .unwrap_or_else(|| content.members().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join(" "));
+        crate::session_list::headline(&text)
+    }
     pub fn name(&self) -> Option<&str> {
         self.transcript
             .iter()
@@ -2007,6 +2019,24 @@ mod discovery_tests {
                 stored
             );
         }
+    }
+
+    #[test]
+    fn the_headline_is_of_the_branch_in_use() {
+        let mut session = Session::memory(None).unwrap();
+        assert_eq!(session.headline(), None);
+        let ask = |session: &mut Session, text: &str| {
+            session.append_entry(object! {"type":"message","message":{role:"user",content:[{"type":"text",text:text}]}}).unwrap();
+        };
+        ask(&mut session, "Fix login");
+        ask(&mut session, "and logout");
+        assert_eq!(session.headline().as_deref(), Some("Fix login"));
+        session.navigate(None, None).unwrap();
+        assert_eq!(session.headline(), None);
+        ask(&mut session, "Build search");
+        assert_eq!(session.headline().as_deref(), Some("Build search"));
+        session.rename("My name").unwrap();
+        assert_eq!(session.headline().as_deref(), Some("My name"));
     }
 
     #[test]

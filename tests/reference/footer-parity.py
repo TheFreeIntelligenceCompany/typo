@@ -239,16 +239,21 @@ def run_case(label, ref_bin, cand_bin, root, project, *, mode="regular", extra=(
         compare("model-back", lambda rows: any("echo-a" in text for text, _ in rows))
 
         for item in (results["ref"]["pty"], results["cand"]["pty"]):
-            item.send(b"/name Demo\r")
-        compare("session-name", lambda rows: any("Demo" in text for text, _ in rows))
-
-        for item in (results["ref"]["pty"], results["cand"]["pty"]):
             item.send(b"AMBER\r")
         compare("context-warning", lambda rows: any("81.0%" in text for text, _ in rows))
 
         for item in (results["ref"]["pty"], results["cand"]["pty"]):
             item.send(b"RED\r")
         compare("context-error", lambda rows: any("96.0%" in text for text, _ in rows))
+
+        # Typo shows the name in the line above the message box, Pi beside the folder.
+        cand = results["cand"]["pty"]
+        cand.send(b"/name Demo\r")
+        rows = wait_footer(cand, lambda _: any(row["text"].rstrip().endswith("─ Demo ─") for row in cand.screen.snapshot()))
+        ok = rows is not None and not any("Demo" in text for text, _ in rows)
+        print(f"{'PASS' if ok else 'FAIL'} {label} session-name")
+        failed += not ok
+        checks.append(ok)
 
         return failed, len(checks)
     finally:

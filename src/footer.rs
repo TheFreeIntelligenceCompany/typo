@@ -186,7 +186,7 @@ pub(crate) struct Footer {
     cwd: PathBuf,
     home: Option<PathBuf>,
     git: Git,
-    /// What the conversation is about: shown in the line above the message box.
+    /// What the conversation is about, on one short line: shown above the message box.
     title: Option<String>,
     totals: Totals,
     /// Session cost attributed to the currently selected model.
@@ -550,7 +550,7 @@ impl Footer {
                 .or_else(|| nonempty_env("USERPROFILE"))
                 .map(PathBuf::from),
             git: Git::load(&cwd),
-            title: session.and_then(|session| session.title()),
+            title: session.and_then(crate::session::Session::headline),
             totals,
             model_cost,
             other_model_cost,
@@ -689,18 +689,16 @@ impl Footer {
         (live, totals)
     }
 
-    /// What the conversation is about, on one line: its name, or else its first message.
+    /// What the conversation is about, see [`crate::session::Session::headline`].
     pub(crate) fn title(&self) -> Option<String> {
-        let title = clean(self.title.as_deref()?).split_whitespace().collect::<Vec<_>>().join(" ");
-        Some(title).filter(|title| !title.is_empty())
+        self.title.clone()
     }
 
     /// The first message, while the conversation does not hold it yet. A command is no title,
     /// except what `/plan` is asked to plan.
     pub(crate) fn title_from(&mut self, message: &str) {
-        let message = message.strip_prefix("/plan ").unwrap_or(message);
-        if self.title.is_none() && !message.starts_with(['/', '!']) {
-            self.title = Some(crate::session_list::first_words(&message.into()));
+        if self.title.is_none() && (message.starts_with("/plan ") || !message.starts_with(['/', '!'])) {
+            self.title = crate::session_list::headline(message);
         }
     }
 
@@ -1542,9 +1540,7 @@ mod tests {
         assert_eq!(footer.title().as_deref(), Some("Demo"));
         footer.title_from("later message");
         assert_eq!(footer.title().as_deref(), Some("Demo"), "the first message or name stays");
-        footer.title = Some("fix\r\n  the \x1b]0;pwned\x07\x1b[31mlogin".into());
-        assert_eq!(footer.title().as_deref(), Some("fix the login"));
-        for (typed, title) in [("/compact", None), ("!ls", None), ("/plan a login page", Some("a login page")), ("fix\nthe login", Some("fix the login"))] {
+        for (typed, title) in [("/compact", None), ("!ls", None), ("/plan a login page", Some("a login page")), ("fix\r\n  the \x1b]0;pwned\x07\x1b[31mlogin", Some("fix the login"))] {
             footer.title = None;
             footer.title_from(typed);
             assert_eq!(footer.title().as_deref(), title, "{typed}");

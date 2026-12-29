@@ -141,8 +141,8 @@ fn titled_border(title: Option<&str>, width: usize, color: Option<(&str, &str)>)
     let Some(title) = title.filter(|_| room >= 12) else {
         return paint(color, &"─".repeat(width));
     };
-    let title = crate::session_picker::clipped_ellipsis(title, room);
-    let left = width - crate::width::visible_width(&title) - 3;
+    let title = crate::footer::truncate(title, room, "…");
+    let left = width.saturating_sub(crate::width::visible_width(&title) + 3);
     format!("{}{}{}", paint(color, &"─".repeat(left)), crate::canvas::muted(&format!(" {title} ")), paint(color, "─"))
 }
 
@@ -628,7 +628,7 @@ mod tests {
     fn the_line_above_the_box_names_the_conversation_and_keeps_its_width() {
         let line = |title: &str, width| crate::interactive::strip_ansi_and_controls(&titled_border(Some(title), width, None), false);
         assert!(line("Fix the login", 40).ends_with("── Fix the login ─"));
-        for title in ["Fix the login", "a much longer title than any narrow window can show at once", "修复登录页面上的错误修复登录页面上的错误"] {
+        for title in ["Fix the login", "a much longer title than any narrow window can show at once", "修复登录页面上的错误修复登录页面上的错误", "لالالالالالالالالالالالا", "👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦👩‍👩‍👧‍👦"] {
             for width in [1, 8, 19, 20, 21, 40, 120] {
                 assert_eq!(crate::width::visible_width(&line(title, width)), width, "{title} at {width}");
             }

@@ -1332,14 +1332,21 @@ pub(crate) fn price_label(id: &str, cost: &json::JsonValue) -> String {
         return String::new();
     };
     if input > 0.0 || output > 0.0 {
-        let money = |value: f64| {
-            let text = format!("{value:.3}");
-            format!("${}", text.strip_suffix('0').unwrap_or(&text))
-        };
-        return format!("{} in  {} out", money(input.max(0.0)), money(output.max(0.0)));
+        return format!("{} in  {} out", price_amount(input), price_amount(output));
     }
     let free = input == 0.0 && output == 0.0 && (id.ends_with(":free") || id.ends_with("/free"));
     if free { "free".into() } else { String::new() }
+}
+
+fn price_amount(value: f64) -> String {
+    let value = value.max(0.0);
+    let text = if value >= 1e9 || (value > 0.0 && value < 1e-6) {
+        format!("{value:.3e}")
+    } else {
+        let precision = if value > 0.0 && value < 0.001 { 6 } else { 3 };
+        format!("{value:.precision$}").trim_end_matches('0').trim_end_matches('.').to_owned()
+    };
+    format!("${text}")
 }
 
 /// The input and output halves of a `price_label`, when it has both.
@@ -3452,6 +3459,13 @@ mod tests {
         // Both columns line up whatever the amounts.
         assert_eq!(align_price(&price("a", 5.0, 25.0), (6, 6)), " $5.00 in  $25.00 out");
         assert_eq!(align_price("free", (6, 6)), "free");
+    }
+
+    #[test]
+    fn model_prices_keep_tiny_and_huge_costs_distinguishable() {
+        let price = |value: f64| price_label("provider/model", &json::object! {input:value, output:value});
+        assert_eq!(price(0.0004), "$0.0004 in  $0.0004 out");
+        assert_eq!(price(1e100), "$1.000e100 in  $1.000e100 out");
     }
 
     #[test]

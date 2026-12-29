@@ -70,7 +70,9 @@ fn capitalised(text: &str) -> String {
 }
 
 fn ask_name(title: &str, prefill: &str) -> Result<Option<String>, Error> {
-    let mut term = Terminal::open(Mode::TreeSelector)?;
+    // A text field: Ctrl+U, Ctrl+A and the other editing keys work as in Typo's other fields
+    // (in the tree's mode they would filter the tree).
+    let mut term = Terminal::open(Mode::DialogInput)?;
     let head: [crate::session_picker::HeadRow; 1] = [(crate::canvas::bold_accent, title.to_owned())];
     let hint = format!("{} save   {} cancel", term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
     let typed = crate::session_picker::line_input(&mut term, &head, "› ", &hint, prefill, false)?;

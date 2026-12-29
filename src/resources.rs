@@ -1625,7 +1625,7 @@ impl Resources {
     }
 }
 pub fn read_text(path: &Path) -> Option<String> {
-    match fs::read(path) {
+    match read_regular(path) {
         Ok(bytes) => Some(
             String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                 .into_owned(),

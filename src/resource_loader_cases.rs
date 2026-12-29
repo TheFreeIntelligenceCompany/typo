@@ -625,7 +625,13 @@ fn an_untrusted_agents_symlink_cannot_read_an_outside_file_into_the_prompt() {
         !built.sections.dump().contains("FUZZ_SECRET_OUTSIDE_PROJECT"),
         "an untrusted project's AGENTS.md symlink exposed an outside file to the prompt"
     );
+    // `CLAUDE.md` linked to an `AGENTS.md`, also one further up, is common and stays.
     fs::remove_file(fixture.project.join("AGENTS.md")).unwrap();
+    fixture.write("shared/AGENTS.md", "SHARED_RULES");
+    symlink(fixture.path("shared/AGENTS.md"), fixture.project.join("CLAUDE.md")).unwrap();
+    let built = system_prompt::build(&resources, &[], &Default::default(), None, &[], false, "");
+    assert!(built.sections.dump().contains("SHARED_RULES"));
+    fs::remove_file(fixture.project.join("CLAUDE.md")).unwrap();
     let large = fs::File::create(fixture.project.join("AGENTS.md")).unwrap();
     large.set_len(64 * 1024 * 1024 + 1).unwrap();
     let built = system_prompt::build(&resources, &[], &Default::default(), None, &[], false, "");

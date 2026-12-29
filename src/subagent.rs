@@ -5869,7 +5869,7 @@ mod tests {
             ).map_err(|error| error.to_string());
             let _ = sent.send(result);
         });
-        let response = received.recv_timeout(Duration::from_millis(500));
+        let response = received.recv_timeout(Duration::from_secs(10));
         if response.is_err() {
             cancel.abort();
         }

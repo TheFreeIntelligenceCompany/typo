@@ -160,16 +160,13 @@ impl Accounts {
     /// at least 85% used, and another with at least 30 points more left.
     /// `used` gives the highest share used of an account's limits, 0 to 100, when known.
     pub(crate) fn better(&self, used: &impl Fn(&str) -> Option<f64>) -> Option<&Account> {
-        // Decimal percentages (and fractions scaled by 100) can put an exact
-        // 30-point gap just below the cutoff, e.g. 92.74 minus 62.74.
-        const ROUNDING: f64 = 100.0 * f64::EPSILON;
         let now = used(&self.active)?;
         if now < 85.0 {
             return None;
         }
         self.list.iter().filter(|account| account.id != self.active)
             .filter_map(|account| Some((account, used(&account.id)?)))
-            .filter(|(_, other)| now - other >= 30.0 - ROUNDING)
+            .filter(|(_, other)| now - other >= 30.0)
             .min_by(|a, b| a.1.total_cmp(&b.1)).map(|(account, _)| account)
     }
 
@@ -793,15 +790,6 @@ mod tests {
         assert!(accounts.better(&used(80.0, 0.0)).is_none(), "not low yet");
         assert!(accounts.better(&used(95.0, 70.0)).is_none(), "not clearly more");
         assert!(accounts.better(&|id: &str| (id == FIRST).then_some(99.0)).is_none(), "unknown is not better");
-    }
-
-    #[test]
-    fn exactly_thirty_points_more_left_qualifies_with_fractional_usage() {
-        let mut accounts = Accounts::first("personal");
-        accounts.add_as("a1", "work", None);
-        let suggestion = |other| accounts.better(&|id| Some(if id == FIRST { 92.74 } else { other }));
-        assert_eq!(suggestion(62.74).map(|a| a.name.as_str()), Some("work"));
-        assert!(suggestion(62.75).is_none());
     }
 
     #[test]

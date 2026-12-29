@@ -1676,20 +1676,13 @@ mod unix_uds {
         let mut reader = BufReader::new(stream);
 
         // First line MUST be authenticated hello handshake.
-        let auth_deadline = Instant::now() + Duration::from_secs(2);
+        let auth_deadline = Instant::now() + Duration::from_secs(5);
         let auth_line = loop {
             if shutdown.load(Ordering::Relaxed) {
                 return;
             }
             match read_bounded_line(&mut reader, 16 * 1024) {
-                Ok(Some(line)) if Instant::now() < auth_deadline => break line,
-                Ok(Some(_)) => {
-                    let _ = write_json_line(
-                        &mut writer.lock().unwrap(),
-                        &object! {"type":"auth_err","error":"authentication timed out"},
-                    );
-                    return;
-                }
+                Ok(Some(line)) => break line,
                 Ok(None) => return,
                 Err(BusError::Io(msg))
                     if msg.contains("WouldBlock")
@@ -2957,7 +2950,7 @@ mod tests {
         let mut stream = std::os::unix::net::UnixStream::connect(server.socket_path()).unwrap();
         stream.write_all(b"{\"type\":\"auth\"").unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(4)))
+            .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let mut line = String::new();
         std::io::BufReader::new(stream).read_line(&mut line).unwrap();

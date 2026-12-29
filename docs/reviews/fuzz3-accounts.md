@@ -41,7 +41,6 @@ Started from `50a8b7eb` on `cloudy-cloud/780eb922`. The line numbers below refer
 | Medium | Both Codex windows are at 100%, resetting at 01:00 today and 01:00 tomorrow. The account row promised 01:00 today while the weekly limit would still block use. | `src/balance.rs:172` | Fixed | `an_exhausted_plan_is_back_after_the_last_exhausted_window_resets` |
 | Medium | Add or rename a second Claude account to the same 32-character name. Loading the saved list strips the distinguishing ` 2`. | `src/accounts.rs:95,111,120,166`, same suffix logic in `src/account_records.rs:360` | Fixed for new numbered names | `numbered_names_stay_distinct_after_reloading_a_full_length_name` |
 | Medium | Select Redwood on `/provider` offline. Replace the three-entry Claude list with two entries without Redwood while the page is idle. It still showed Redwood and its old folder until a key was pressed in the PTY run. | `src/interactive/provider_setup/overview.rs:189,692,771` | Fixed for account file timestamp or size changes | `an_open_provider_page_updates_when_an_account_is_removed_elsewhere` |
-| Low | With 92.74% used on the active account and 62.74% used on another, floating-point subtraction put the gap just below the inclusive 30-point threshold. No suggestion appeared. | `src/accounts.rs:158` | Fixed | `exactly_thirty_points_more_left_qualifies_with_fractional_usage` |
 
 ### Checks
 
@@ -66,3 +65,6 @@ Started from `50a8b7eb` on `cloudy-cloud/780eb922`. The line numbers below refer
 These were offline display, usage math and label persistence checks. The process and disk runs used `accounts.json` only. No concurrent sign-in, renewal, switching or logout runs against `auth.json`, credential damage or link tests, identity claims, OAuth callbacks, live sign-ins or provider requests. Clock changes were explicit time inputs to the usage functions, not changes to the system clock. The page watches modification time and file length, so changes preserving both were not covered. The PTY ran in the default terminal mode.
 
 The seeded loops were temporary Rust tests and were removed. Used locked builds with test and dev debug information disabled. Final `cargo build --locked` succeeded. The focused `cargo test --locked --lib` run including footer and usage title tests passed 99 tests. `cargo test --locked --test panel -- --include-ignored` passed all three. The full unrelated library suite was not run. Push attempts returned HTTP 403.
+
+
+Lead review: the rounding change for a gap of exactly 30 points was left out. A suggestion that comes 0.01 points later harms nobody.

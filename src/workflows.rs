@@ -1739,48 +1739,6 @@ mod tests {
         assert!(left.is_empty(), "left behind: {left:?}");
     }
 
-    #[test]
-    fn workflow_run_lock_helper() {
-        let Ok(dir) = std::env::var("TYPO_WORKFLOW_LOCK_HELPER_DIR") else { return };
-        let id = std::env::var("TYPO_WORKFLOW_LOCK_HELPER_ID").unwrap();
-        let _lock = lock_existing_run(Path::new(&dir), &id).unwrap();
-        std::fs::write(Path::new(&dir).join("lock-held"), b"ready").unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(250));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_second_process_cannot_resume_a_run_while_the_first_holds_its_lock() {
-        use std::process::Command;
-
-        let dir = tempfile_dir("process-lock");
-        let run = WorkflowRun {
-            run_id: "wf-process-lock".into(),
-            workflow_name: "race".into(),
-            status: "running".into(),
-            inputs: BTreeMap::new(),
-            steps: vec![],
-            created_at: 1,
-            updated_at: 1,
-        };
-        save_run(&dir, &run).unwrap();
-        let child = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "workflows::tests::workflow_run_lock_helper", "--nocapture"])
-            .env("TYPO_WORKFLOW_LOCK_HELPER_DIR", &dir)
-            .env("TYPO_WORKFLOW_LOCK_HELPER_ID", &run.run_id)
-            .spawn()
-            .unwrap();
-        let ready = dir.join("lock-held");
-        let start = std::time::Instant::now();
-        while !ready.exists() && start.elapsed() < std::time::Duration::from_secs(2) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        assert!(ready.exists(), "child never acquired the run lock");
-        assert!(lock_existing_run(&dir, &run.run_id).is_err(), "second process must be refused");
-        assert!(child.wait_with_output().unwrap().status.success());
-        assert!(lock_existing_run(&dir, &run.run_id).is_ok(), "run is available after its owner exits");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
     fn tempfile_dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("wf-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

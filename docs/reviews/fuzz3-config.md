@@ -65,3 +65,6 @@ The regression test inspected the actual built prompt with a harmless sentinel; 
 - I did not test concurrent `cron jobs.json` mutation, a trust-target replacement while one live session was already open, a Windows symlink race, or provider delivery of the sentinel. The process ran as root, so chmod-only HOME permissions did not establish ordinary-user read-only behavior.
 - No persistent memory-file loader exists under `src/memory*`; this pass did not fuzz session-history loading. The update check's network path was not run.
 - The full integration suite was not run. `cargo fmt --all -- --check` could not check the workspace cleanly because vendored modules referenced by the formatter are absent and vendored sources already differ from rustfmt output; no formatting changes from that command were retained.
+
+
+Lead review: refusing every link would have broken `CLAUDE.md` linked to `AGENTS.md`. In a project that is not trusted, a link may now lead to another instruction file or stay in its folder.

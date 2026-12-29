@@ -34,46 +34,11 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
     truncate_error_body(body)
 }
 
-fn redact_provider_key<'a>(text: &'a str, key: &str) -> std::borrow::Cow<'a, str> {
-    if key.is_empty() {
-        return text.into();
-    }
-    let mut safe = if text.contains(key) {
-        text.replace(key, "[redacted]")
-    } else {
-        text.to_owned()
-    };
-    if safe.contains("\\u")
-        && let Ok(mut value) = json::parse(&safe)
-        && redact_provider_key_value(&mut value, key)
-    {
-        safe = value.dump();
-    }
-    if safe == text { text.into() } else { safe.into() }
-}
-
-fn redact_provider_key_value(value: &mut Value, key: &str) -> bool {
-    match value {
-        Value::String(text) if text.contains(key) => {
-            *text = text.replace(key, "[redacted]");
-            true
-        }
-        Value::Array(_) => {
-            let mut changed = false;
-            for value in value.members_mut() {
-                changed |= redact_provider_key_value(value, key);
-            }
-            changed
-        }
-        Value::Object(_) => {
-            let mut changed = false;
-            for (_, value) in value.entries_mut() {
-                changed |= redact_provider_key_value(value, key);
-            }
-            changed
-        }
-        _ => false,
-    }
+/// A provider may repeat the key it was sent. Taken out of the finished message, where JSON
+/// escapes are already read.
+fn without_key(error: Error, key: &str) -> Error {
+    let text = error.to_string();
+    if key.is_empty() || !text.contains(key) { error } else { text.replace(key, "[key hidden]").into() }
 }
 
 pub(crate) fn error_value_present(value: &Value) -> bool {
@@ -136,15 +101,10 @@ mod error_body_tests {
     #[test]
     fn a_provider_key_echoed_by_an_http_error_is_not_shown() {
         let key = "provider-secret-key-98431";
-        let body = format!(r#"{{"error":{{"message":"invalid key {key}"}}}}"#);
-        let safe_body = redact_provider_key(&body, key);
-        let error = native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", &safe_body);
-        assert!(!error.to_string().contains(key), "{error}");
-        let escaped = r#"{"error":{"message":"invalid key \u0070rovider-secret-key-98431"}}"#;
-        let safe_escaped = redact_provider_key(escaped, key);
-        assert!(!safe_escaped.contains(key), "{safe_escaped}");
-        let error = native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", &safe_escaped);
-        assert!(!error.to_string().contains(key), "{error}");
+        for body in [r#"{"error":{"message":"invalid key provider-secret-key-98431"}}"#, r#"{"error":{"message":"invalid key \u0070rovider-secret-key-98431"}}"#, "bad provider-secret-key-98431"] {
+            let error = without_key(native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", body), key);
+            assert!(!error.to_string().contains(key) && error.to_string().contains("[key hidden]"), "{error}");
+        }
     }
 }
 
@@ -1522,7 +1482,6 @@ fn complete_inner(
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let body = String::from_utf8_lossy(&body);
-                        let body = redact_provider_key(&body, &key);
                         if let Some(paid) = &paid {
                             may_be_paid = headers["x-should-retry"] == "false";
                             if status == 409 {
@@ -1560,6 +1519,7 @@ fn complete_inner(
                         } else {
                             native_http_error(model, status, &reason, &body)
                         };
+                        let error = without_key(error, &key);
                         return Err(match &key_hint {
                             Some(hint) if matches!(status, 401 | 403) => format!("{error}\n{hint}").into(),
                             _ => error,

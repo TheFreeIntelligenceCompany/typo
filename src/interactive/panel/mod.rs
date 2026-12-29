@@ -219,6 +219,8 @@ pub(crate) struct Panel {
     pub queued: Vec<String>,
     agents: tasks::BrowserState,
     dialog: Option<Dialog>,
+    /// A page of the detail as it was last drawn.
+    page: usize,
 }
 
 /// Approval questions wait in line while the panel has the keyboard.
@@ -249,6 +251,7 @@ impl Panel {
             queued: Vec::new(),
             agents: tasks::BrowserState::new(filter),
             dialog: None,
+            page: 1,
         }
     }
 
@@ -377,6 +380,7 @@ impl Panel {
                     view::body(&list, space.0, space.1)
                 };
                 max_scroll = body.max_scroll;
+                self.page = body.page.max(1);
                 if self.section == Section::Agents {
                     let at = body.keys.len().saturating_sub(1);
                     body.keys.insert(at, ("N new".into(), 3));
@@ -662,7 +666,7 @@ impl Panel {
             }
             return Ok(self.agents.key(snap, key, space).then_some(Outcome::Close));
         }
-        let page = space.1.saturating_sub(3).max(1);
+        let page = self.page;
         let at = self.scroll.min(max_scroll);
         match step(key, items.len(), self.index, self.full, at, max_scroll, page) {
             Some(Step::Select(i)) => {

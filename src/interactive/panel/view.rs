@@ -83,6 +83,8 @@ pub(crate) struct Body {
     pub hits: Vec<Hit>,
     pub keys: Vec<(String, u8)>,
     pub max_scroll: usize,
+    /// How many lines of the detail a page is, wherever the detail is drawn.
+    pub page: usize,
 }
 
 pub(crate) struct List<'a> {
@@ -172,6 +174,49 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
 #[cfg(test)]
 mod meter_tests {
     use super::*;
+
+    fn items() -> Vec<Item> {
+        let item = |id: &str, group: &'static str, meter| Item {
+            id: id.into(), group: group.into(), title: format!("Row {id}"), note: (Tone::Dim, "76%".into()), meter, ..Item::default()
+        };
+        vec![item("a", "One", Some(76.0)), item("b", "One", Some(-1.0)), item("c", "", None)]
+    }
+
+    #[test]
+    fn a_page_is_the_detail_as_drawn_in_every_layout() {
+        let items = items();
+        let detail: Vec<Line> = (0..80).map(|i| plain(format!("line {i}"))).collect();
+        let list = |full| List { items: &items, selected: 0, detail: &detail, full, scroll: 0, empty: &[] };
+        // Side by side and over the whole width the detail has the whole height.
+        assert_eq!(body(&list(false), 118, 29).page, 26);
+        assert_eq!(body(&list(true), 78, 18).page, 15);
+        // Stacked, it has what the list leaves: a page is that, not the whole body.
+        let stacked = body(&list(false), 78, 18);
+        let rule = |row: &String| {
+            let text = crate::interactive::strip_ansi_and_controls(row, false);
+            !text.is_empty() && text.chars().all(|c| c == '─')
+        };
+        let shown = stacked.rows.iter().skip_while(|r| !rule(r)).count() - 1;
+        assert_eq!(stacked.page, shown - 3);
+        assert!(stacked.page < 15);
+    }
+
+    #[test]
+    fn nothing_breaks_at_one_or_two_columns() {
+        let items = items();
+        let detail = [plain("Balance"), plain("━━━━")];
+        for width in 0..4 {
+            for height in 0..5 {
+                for full in [false, true] {
+                    let list = List { items: &items, selected: 1, detail: &detail, full, scroll: 3, empty: &[] };
+                    let _ = body(&list, width, height);
+                    let search = Search { text: "x", typing: true, found: 1 };
+                    let _ = titled("Providers", Some("Plenty left."), body(&list, width, height), None, &search, width, height);
+                }
+                let _ = item_row(&items[0], true, width, 4, 4);
+            }
+        }
+    }
 
     fn row(left: f64, width: usize) -> String {
         let item = Item { title: "Codex".into(), note: (Tone::Dim, "76%".into()), meter: Some(left), ..Item::default() };
@@ -276,6 +321,9 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
             .filter_map(|(y, (_, i))| i.map(|i| Hit { y, x: 0..w, target: Target::Row(i) }))
             .collect::<Vec<_>>()
     };
+    // The pane's title and blank row, and the row that says how much more there is.
+    let page = |h: usize| h.saturating_sub(3).max(1);
+    body.page = page(height);
     if list.full {
         (body.rows, body.max_scroll) = pane(width, height);
     } else if width + 2 >= WIDE {
@@ -306,6 +354,7 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
             let (side, max) = pane(width, left);
             body.rows.extend(side);
             body.max_scroll = max;
+            body.page = page(left);
         }
     }
     body

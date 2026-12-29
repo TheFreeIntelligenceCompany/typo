@@ -83,14 +83,17 @@ fn claude_billed_words(unknown: bool) -> &'static str {
 }
 
 /// What the background gave since the last tick.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct Live {
     accounts: Vec<(String, Account)>,
     claude: Option<ClaudeNow>,
+    plans: Vec<(&'static str, Plan)>,
+    /// The keys are still being looked up.
+    resolving: bool,
 }
 
 /// The value at the right of a row: a subscription's tightest limit, a balance, or a status.
-fn note(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, now: u64) -> ((Tone, String), Option<f64>) {
+fn note(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, resolving: bool, now: u64) -> ((Tone, String), Option<f64>) {
     if let Some((left, value, tone)) = plan(&p.id).and_then(|plan| crate::interactive::panel::usage_row(&plan, now)) {
         return ((tone, value), Some(left));
     }
@@ -113,10 +116,11 @@ fn note(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>
     }
     let status = if crate::freepi::is_freepi_provider(&p.id) {
         "signed in".to_owned()
-    } else if p.model.is_some() {
-        "connected".to_owned()
+    } else if resolving && matches!(p.id.as_str(), "openrouter" | "deepseek") {
+        // Its key is still being looked up.
+        "reading…".to_owned()
     } else {
-        p.status.clone()
+        row_status(&p.status, p.model.as_deref())
     };
     ((Tone::Dim, status), Some(-1.0))
 }
@@ -127,7 +131,7 @@ fn items(saved: &[SavedProvider], live: &Live, now: u64, grow: f64) -> Vec<Item>
     for name in GROUPS {
         for (i, p) in saved.iter().enumerate().filter(|(_, p)| group(p, live.claude.as_ref()) == name) {
             let account = live.accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
-            let (note, meter) = note(p, account, live.claude.as_ref(), now);
+            let (note, meter) = note(p, account, live.claude.as_ref(), live.resolving, now);
             items.push(Item {
                 id: format!("{i}"),
                 group: name.into(),
@@ -182,7 +186,17 @@ fn balance_lines(p: &SavedProvider, account: &Account, width: usize, grow: f64) 
 
 /// The right side for one provider: what is left, then its status in plain words.
 #[allow(clippy::too_many_arguments)]
-fn detail(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNow>, reads: bool, now: u64, offset: i64, width: usize, grow: f64) -> Vec<Line> {
+fn detail(
+    p: &SavedProvider,
+    account: Option<&Account>,
+    claude: Option<&ClaudeNow>,
+    reads: bool,
+    resolving: bool,
+    now: u64,
+    offset: i64,
+    width: usize,
+    grow: f64,
+) -> Vec<Line> {
     let width = width.min(46);
     let mut lines = Vec::new();
     if let Some(plan) = plan(&p.id) {
@@ -198,6 +212,8 @@ fn detail(p: &SavedProvider, account: Option<&Account>, claude: Option<&ClaudeNo
     }
     if let Some(account) = account {
         lines.extend(balance_lines(p, account, width, grow));
+    } else if reads && resolving {
+        lines.extend([dim(value_line("Balance", "reading…", width)), plain("")]);
     } else if reads {
         lines.extend([dim("Its address was changed, or it has no key, so Typo does not read its balance."), plain("")]);
     }
@@ -273,26 +289,89 @@ fn still() -> bool {
 }
 
 /// A provider whose balance can be read: its official address and its main key.
+#[derive(Clone)]
 struct Reads {
     id: String,
     home: &'static str,
     key: String,
 }
 
-/// The providers whose balance may be read, and only from their own official address.
-fn targets(saved: &[SavedProvider], registry: &crate::catalog::ProviderRegistrations) -> Vec<Reads> {
+/// The keys looked up last, for which providers, and the files they came from as they were.
+struct Keys {
+    at: Instant,
+    ids: Vec<String>,
+    files: Vec<Option<(std::time::SystemTime, u64)>>,
+    reads: Vec<Reads>,
+}
+
+/// Kept between openings, so that a `!command` key runs at most once a minute.
+static KEYS: std::sync::Mutex<Option<Keys>> = std::sync::Mutex::new(None);
+static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Keys and addresses are looked up again this often, or when their files change.
+const LOOK_AGAIN: Duration = Duration::from_secs(60);
+
+fn keys() -> std::sync::MutexGuard<'static, Option<Keys>> {
+    KEYS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// When and how big `auth.json` and `models.json` are: a saved or removed key changes them.
+fn files() -> Vec<Option<(std::time::SystemTime, u64)>> {
     let Ok(dir) = crate::resources::agent_dir() else { return Vec::new() };
-    let disk = crate::resources::config(&dir, "models.json").unwrap_or_else(|_| json::JsonValue::new_object());
-    saved
+    ["auth.json", "models.json"]
         .iter()
-        .filter(|p| matches!(p.id.as_str(), "openrouter" | "deepseek"))
-        .filter_map(|p| {
-            let home = crate::balance::configured_official(&p.id, registry.registered(&p.id), &disk)?;
-            // The balance belongs to the account: the main key, also from the environment.
-            let key = crate::connection::provider_key(&p.id, registry).ok().flatten()?;
-            Some(Reads { id: p.id.clone(), home, key })
-        })
+        .map(|name| std::fs::metadata(dir.join(name)).ok().and_then(|m| Some((m.modified().ok()?, m.len()))))
         .collect()
+}
+
+/// Whether to look the keys up again.
+fn look_again(known: Option<(Duration, &[String], &[Option<(std::time::SystemTime, u64)>])>, ids: &[String], files: &[Option<(std::time::SystemTime, u64)>]) -> bool {
+    known.is_none_or(|(ago, known_ids, known_files)| ago >= LOOK_AGAIN || known_ids != ids || known_files != files)
+}
+
+/// Where a balance may be read, as `/provider`'s own setup knows where the key goes.
+fn official_home(id: &str, registry: &crate::catalog::ProviderRegistrations) -> Option<&'static str> {
+    let dir = crate::resources::agent_dir().ok()?;
+    let readable = crate::resources::config(&dir, "models.json").is_ok();
+    let endpoint = super::setup::known_endpoint(registry, id).ok().flatten();
+    let (config, _) = registry.describe_provider(&dir, id).ok()?;
+    let headers = config.has_key("headers") || config["models"].members().any(|m| m.has_key("headers"));
+    crate::balance::may_send(id, readable, endpoint.as_ref().map(|e| e.base.as_str()), headers)
+}
+
+/// Look the keys up in the background. A slow `!command` or a sign-in that waits holds up
+/// nobody: the page draws "reading…" meanwhile, and closing it does not wait.
+fn look_up(ids: &[String], registry: &crate::catalog::ProviderRegistrations) {
+    let now = files();
+    let due = {
+        let known = keys();
+        look_again(known.as_ref().map(|k| (k.at.elapsed(), k.ids.as_slice(), k.files.as_slice())), ids, &now)
+    };
+    if !due || LOOKING.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return;
+    }
+    let (ids, registry) = (ids.to_vec(), registry.clone());
+    std::thread::spawn(move || {
+        let reads: Vec<Reads> = ids
+            .iter()
+            .filter_map(|id| {
+                let home = official_home(id, &registry)?;
+                // The balance belongs to the account: the main key, also from the environment.
+                let key = crate::connection::provider_key(id, &registry).ok().flatten()?;
+                Some(Reads { id: id.clone(), home, key })
+            })
+            .collect();
+        // A key that is gone takes what it read with it; a changed one starts over when read.
+        for id in ids.iter().filter(|id| !reads.iter().any(|r| r.id == **id)) {
+            crate::balance::forget(id);
+        }
+        *keys() = Some(Keys { at: Instant::now(), ids, files: now, reads });
+        LOOKING.store(false, std::sync::atomic::Ordering::Release);
+    });
+}
+
+/// The ids whose balance Typo can read.
+fn balance_ids(saved: &[SavedProvider]) -> Vec<String> {
+    saved.iter().filter(|p| matches!(p.id.as_str(), "openrouter" | "deepseek")).map(|p| p.id.clone()).collect()
 }
 
 /// Shows the overview until something is picked or it is closed. `typed` is the search,
@@ -307,38 +386,53 @@ pub(super) fn show(
     // The folder to start Claude Code in, when it is listed.
     claude: Option<std::path::PathBuf>,
 ) -> Result<Option<Pick>, Error> {
-    let targets = targets(saved, registry);
+    let ids = balance_ids(saved);
     let claude_model = saved.iter().find(|p| p.id == crate::claude_code::PROVIDER).and_then(|p| p.model.clone());
     let ran_before = crate::claude_code::ran_before();
     // Who pays reads settings: asked again only now and then.
-    let mut claude_now: Option<(Instant, ClaudeNow)> = None;
+    let mut claude_now: Option<ClaudeNow> = None;
+    // Files are looked at once a second; what came from the background, on every tick.
+    let mut looked: Option<Instant> = None;
     // Dropped on the way out, which cancels what is still being read.
     let mut reader = crate::balance::Reader::default();
     let mut term = Terminal::open(Mode::TreeSelector)?;
     term.wheel(true)?;
-    // Asked on every tick; both limit themselves to once a minute.
     let result = drive(&mut term, saved, typed, at, note, &mut || {
-        crate::plan_usage::refresh_codex(registry, offline);
-        for t in &targets {
-            reader.ask(&t.id, t.home, &t.key, offline);
+        let offline = crate::resources::offline(offline);
+        let second = looked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if second {
+            looked = Some(Instant::now());
+            crate::plan_usage::refresh_codex(registry, offline);
+            if !ids.is_empty() && !offline {
+                look_up(&ids, registry);
+            }
         }
-        let accounts = targets.iter().filter_map(|t| Some((t.id.clone(), crate::balance::account(&t.id)?))).collect();
+        let reads = keys().as_ref().filter(|k| k.ids == ids).map(|k| k.reads.clone());
+        let failed = || Account { balance: Read::Failed, limit: Read::Failed };
+        let accounts = if offline {
+            // Nothing is read offline.
+            ids.iter().map(|id| (id.clone(), failed())).collect()
+        } else {
+            for r in reads.iter().flatten() {
+                reader.ask(&r.id, r.home, &r.key, offline);
+            }
+            reads.iter().flatten().filter_map(|r| Some((r.id.clone(), crate::balance::account(&r.id)?))).collect()
+        };
         let claude = claude.as_ref().map(|cwd| {
             crate::claude_code::refresh_limits(cwd, claude_model.as_deref(), offline);
             let reading = crate::claude_code::reading_limits();
-            if claude_now.as_ref().is_none_or(|(at, known)| at.elapsed() > Duration::from_secs(1) || known.reading != reading) {
+            if second || claude_now.as_ref().is_none_or(|known| known.reading != reading) {
                 let (paid, _) = crate::claude_code::paid_by();
-                let now = ClaudeNow {
+                claude_now = Some(ClaudeNow {
                     reading,
                     billed: crate::claude_code::billed(),
                     status: crate::claude_code::status_words(ran_before || crate::claude_code::ran_before(), claude_model.is_some(), paid),
                     subscription: crate::claude_code::is_subscription(paid),
-                };
-                claude_now = Some((Instant::now(), now));
+                });
             }
-            claude_now.as_ref().map(|(_, now)| now.clone()).unwrap_or_default()
+            claude_now.clone().unwrap_or_default()
         });
-        Live { accounts, claude }
+        Live { accounts, claude, plans: crate::plan_usage::all(), resolving: !offline && !ids.is_empty() && reads.is_none() }
     });
     // A read of Claude's limits stops with the page; it is reaped in the background.
     crate::claude_code::stop_limits();
@@ -347,6 +441,40 @@ pub(super) fn show(
     drop(reader);
     result
 }
+
+/// The words on a row for a provider without figures. "connected" only when nothing else is
+/// true of it: a key that was not checked or is missing is said.
+fn row_status(status: &str, model: Option<&str>) -> String {
+    let rest: Vec<&str> = status
+        .split(" · ")
+        .filter(|part| *part != "in use" && Some(*part) != model && !part.ends_with(" keys"))
+        .collect();
+    if rest.is_empty() { "connected".to_owned() } else { rest.join(", ") }
+}
+
+/// What a search finds: the same tolerance as the provider picker.
+fn found(items: &[Item], saved: &[SavedProvider], typed: &str) -> Vec<usize> {
+    let labels: Vec<String> = items
+        .iter()
+        .map(|i| {
+            let p = i.id.parse::<usize>().ok().and_then(|n| saved.get(n));
+            let (id, status) = p.map_or(("", ""), |p| (p.id.as_str(), p.status.as_str()));
+            format!("{}  {}\t{id} {status} {}", i.title, i.note.1, i.group)
+        })
+        .collect();
+    crate::session_picker::finds(&labels, typed)
+}
+
+/// What a paste does to the search: a key is never put in it, nor drawn.
+fn pasted(search: &str, text: &str) -> (String, bool) {
+    let text = crate::interactive::strip_ansi_and_controls(&text.replace(['\r', '\n', '\t'], " "), false);
+    if super::is_key(text.trim()) {
+        return (search.to_owned(), true);
+    }
+    (format!("{search}{}", if search.is_empty() { text.trim() } else { text.as_str() }), false)
+}
+
+const KEY_PASTED: &str = "That looks like a key. Choose its provider, then paste it there.";
 
 #[allow(clippy::too_many_lines)]
 fn drive(
@@ -367,81 +495,94 @@ fn drive(
     // When figures first showed on this page; they grow in from then.
     let mut grown: Option<Instant> = None;
     let still = still();
+    // What the last frame was made of: it is made again only when one of these changed.
+    let mut dirty = true;
+    let mut last: Option<(Live, u64, (usize, usize))> = None;
+    let (mut items, mut hits, mut max_scroll, mut page, mut chosen): (Vec<Item>, Vec<view::Hit>, usize, usize, Option<String>) = Default::default();
+    let mut height = 0;
     loop {
         let now = crate::session::millis() / 1000;
         let live = read();
-        let accounts = &live.accounts;
-        let figures = saved.iter().any(|p| plan(&p.id).is_some())
-            || accounts.iter().any(|(_, a)| matches!(a.balance, Read::Known(_)) || matches!(a.limit, Read::Known(Some(_))));
+        term.refresh_dimensions();
+        let size = (term.width, term.height);
+        let figures = !live.plans.is_empty()
+            || live.accounts.iter().any(|(_, a)| matches!(a.balance, Read::Known(_)) || matches!(a.limit, Read::Known(Some(_))));
         if figures && grown.is_none() {
             grown = Some(Instant::now());
         }
         let grow = grown_by(grown.map(|start| start.elapsed()), still);
-        let mut items = items(saved, &live, now, grow);
-        if !typed.is_empty() {
-            items.retain(|i| {
-                let p = i.id.parse::<usize>().ok().and_then(|n| saved.get(n));
-                let (id, status) = p.map_or(("", ""), |p| (p.id.as_str(), p.status.as_str()));
-                crate::interactive::panel::matches(typed, &[&i.title, &i.note.1, &i.group, id, status])
-            });
-        }
-        if !placed {
-            placed = true;
-            // `usize::MAX` stands for the row that connects more.
-            let id = at.map(|a| if a == usize::MAX { CONNECT.to_owned() } else { a.to_string() });
-            if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id)) {
-                index = i;
+        let same = last.as_ref().is_some_and(|(seen, minute, at)| *seen == live && *minute == now / 60 && *at == size);
+        if dirty || grow < 1.0 || !same {
+            dirty = false;
+            let (width, h) = size;
+            height = h;
+            let mut all = self::items(saved, &live, now, grow);
+            if !typed.is_empty() {
+                let keep = found(&all, saved, typed);
+                all = all.into_iter().enumerate().filter(|(i, _)| keep.contains(i)).map(|(_, item)| item).collect();
             }
-        }
-        index = index.min(items.len().saturating_sub(1));
-        let chosen = items.get(index).map(|i| i.id.clone());
-        let picked = chosen.as_deref().and_then(|id| id.parse::<usize>().ok()).and_then(|n| saved.get(n));
-        term.refresh_dimensions();
-        let (width, height) = (term.width, term.height);
-        let (inner, room) = (width.saturating_sub(2), height.saturating_sub(view::CHROME));
-        let right = if inner + 2 >= 100 { inner - (inner * 45 / 100).min(70) - 3 } else { inner };
-        let detail = match (picked, chosen.as_deref()) {
-            (Some(p), _) => {
-                let account = accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
-                detail(p, account, live.claude.as_ref(), matches!(p.id.as_str(), "openrouter" | "deepseek"), now, offset, right, grow)
+            items = all;
+            if !placed {
+                placed = true;
+                // `usize::MAX` stands for the row that connects more.
+                let id = at.map(|a| if a == usize::MAX { CONNECT.to_owned() } else { a.to_string() });
+                if let Some(i) = id.and_then(|id| items.iter().position(|it| it.id == id)) {
+                    index = i;
+                }
             }
-            (None, Some(CONNECT)) => connect_lines(saved.is_empty()),
-            _ => Vec::new(),
-        };
-        let shown = masked(typed);
-        let empty = vec![plain(format!("Nothing matches \"{shown}\". Enter adds it as a provider."))];
-        let list = view::List { items: &items, selected: index, detail: &detail, full: false, scroll, empty: &empty };
-        let mut body = view::body(&list, inner, room);
-        let max_scroll = body.max_scroll;
-        scroll = scroll.min(max_scroll);
-        body.keys = vec![("↑↓ move".into(), 5), ("Enter open".into(), 1), ("C connect".into(), 2)];
-        let openrouter = picked.is_some_and(|p| p.id == "openrouter");
-        if openrouter {
-            body.keys.push(("T top up".into(), 3));
-        }
-        body.keys.push(("/ search".into(), 4));
-        body.keys.push((if filtering || !typed.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
-        let search = view::Search { text: &shown, typing: filtering, found: items.len() };
-        let sentence = said(saved, &accounts, now, offset);
-        let (rows, hits) = view::titled("Providers", sentence.as_deref(), body, notice.as_ref(), &search, width, height);
-        if rows != drawn {
-            term.output.write_all(view::frame(&rows, width).as_bytes())?;
-            term.output.flush()?;
-            drawn = rows;
+            index = index.min(items.len().saturating_sub(1));
+            chosen = items.get(index).map(|i| i.id.clone());
+            let picked = chosen.as_deref().and_then(|id| id.parse::<usize>().ok()).and_then(|n| saved.get(n));
+            let (inner, room) = (width.saturating_sub(2), height.saturating_sub(view::CHROME));
+            let right = if inner + 2 >= 100 { inner.saturating_sub((inner * 45 / 100).min(70) + 3) } else { inner };
+            let detail = match (picked, chosen.as_deref()) {
+                (Some(p), _) => {
+                    let account = live.accounts.iter().find(|(id, _)| *id == p.id).map(|(_, a)| a);
+                    let reads = matches!(p.id.as_str(), "openrouter" | "deepseek");
+                    detail(p, account, live.claude.as_ref(), reads, live.resolving, now, offset, right, grow)
+                }
+                (None, Some(CONNECT)) => connect_lines(saved.is_empty()),
+                _ => Vec::new(),
+            };
+            let shown = masked(typed);
+            let empty = vec![plain(format!("Nothing matches \"{shown}\". Enter adds it as a provider."))];
+            let list = view::List { items: &items, selected: index, detail: &detail, full: false, scroll, empty: &empty };
+            let mut body = view::body(&list, inner, room);
+            max_scroll = body.max_scroll;
+            page = body.page.max(1);
+            scroll = scroll.min(max_scroll);
+            body.keys = vec![("↑↓ move".into(), 5), ("Enter open".into(), 1), ("C connect".into(), 2)];
+            if picked.is_some_and(|p| p.id == "openrouter") {
+                body.keys.push(("T top up".into(), 3));
+            }
+            body.keys.push(("/ search".into(), 4));
+            body.keys.push((if filtering || !typed.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
+            let search = view::Search { text: &shown, typing: filtering, found: items.len() };
+            let sentence = said(saved, &live.accounts, now, offset);
+            let rows;
+            (rows, hits) = view::titled("Providers", sentence.as_deref(), body, notice.as_ref(), &search, width, height);
+            if rows != drawn {
+                term.output.write_all(view::frame(&rows, width).as_bytes())?;
+                term.output.flush()?;
+                drawn = rows;
+            }
+            last = Some((live, now / 60, size));
         }
         // Short waits only while lines grow; a key ends any wait at once.
         let wait = if grow < 1.0 { Duration::from_millis(16) } else { Duration::from_millis(100) };
         let Some(mut key) = term.wait_key(wait)? else { continue };
+        dirty = true;
         if matches!(key, Key::Resize) {
             drawn.clear();
             continue;
         }
-        let last = items.len().saturating_sub(1);
+        let openrouter = chosen.as_deref().and_then(|id| id.parse::<usize>().ok()).and_then(|n| saved.get(n)).is_some_and(|p| p.id == "openrouter");
+        let last_row = items.len().saturating_sub(1);
         if let Key::Mouse(mouse) = key {
             match crate::interactive::panel::pointer(&hits, mouse, height, false) {
                 Pointer::Move(step) => {
                     // The wheel stops at the ends, as in the panel.
-                    if (step == Key::Up && index == 0) || (step == Key::Down && index >= last) {
+                    if (step == Key::Up && index == 0) || (step == Key::Down && index >= last_row) {
                         continue;
                     }
                     key = step;
@@ -458,9 +599,18 @@ fn drive(
                 Pointer::At(_) | Pointer::Nothing => continue,
             }
         }
+        if key == Key::Paste {
+            // The pasted text on its own decides: a key never joins the search.
+            let (search, key_pasted) = pasted(if filtering { typed } else { "" }, &term.paste_line()?);
+            *typed = search;
+            filtering = true;
+            index = 0;
+            notice = key_pasted.then(|| (Tone::Warn, KEY_PASTED.to_owned()));
+            continue;
+        }
         if filtering {
             match crate::interactive::panel::search_key(typed, term, key, items.len(), index)? {
-                // Text that matches nothing, such as an address or a key, is added.
+                // Text that matches nothing, such as an address, is added.
                 Searched::Enter if items.is_empty() => return Ok(Some(Pick::Connect)),
                 Searched::Enter | Searched::Cancel => filtering = false,
                 Searched::Select(i) => index = i,
@@ -469,7 +619,6 @@ fn drive(
             notice = None;
             continue;
         }
-        let page = room.saturating_sub(3).max(1);
         match crate::interactive::panel::step(key, items.len(), index, false, scroll, max_scroll, page) {
             Some(Step::Select(i)) => {
                 index = i;
@@ -504,13 +653,6 @@ fn drive(
                     _ => Pick::Connect,
                 }));
             }
-            Key::Paste => {
-                // A pasted address or key opens the search with it, a key hidden.
-                let pasted = crate::interactive::strip_ansi_and_controls(&term.paste()?.replace(['\r', '\n', '\t'], " "), false);
-                *typed = pasted.trim().to_owned();
-                filtering = !typed.is_empty();
-                index = 0;
-            }
             _ => continue,
         }
         scroll = 0;
@@ -518,18 +660,61 @@ fn drive(
     }
 }
 
-/// A key typed into the search is never shown.
+/// A key typed into the search is never shown, also after other words.
 fn masked(typed: &str) -> String {
-    if super::is_key(typed) { "•".repeat(typed.chars().count().min(24)) } else { typed.to_owned() }
+    typed
+        .split(' ')
+        .map(|word| if super::is_key(word) { "•".repeat(word.chars().count().min(24)) } else { word.to_owned() })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
 mod tests {
+    const KEY: &str = "sk-or-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab";
+
     #[test]
     fn a_key_in_the_search_is_never_shown() {
-        let key = "sk-or-v1-0123456789abcdef0123456789abcdef";
-        assert!(!super::masked(key).contains("sk-or"));
+        assert!(!super::masked(KEY).contains("sk-or"));
+        // Also after other words, as when it was typed by hand.
+        let shown = super::masked(&format!("groq {KEY}"));
+        assert!(shown.starts_with("groq ") && !shown.contains("sk-or"), "{shown}");
         assert_eq!(super::masked("localhost:8080"), "localhost:8080");
+    }
+
+    #[test]
+    fn a_pasted_key_never_joins_the_search() {
+        // The paste is judged on its own, before it joins what was typed.
+        assert_eq!(super::pasted("groq ", KEY), ("groq ".to_owned(), true));
+        assert_eq!(super::pasted("", &format!("{KEY}\n")), (String::new(), true));
+        assert_eq!(super::pasted("", " localhost:8080\n"), ("localhost:8080".to_owned(), false));
+        assert_eq!(super::pasted("deep", "seek"), ("deepseek".to_owned(), false));
+        // Control characters in a paste are not drawn.
+        assert_eq!(super::pasted("", "open\x1b[31mrouter"), ("openrouter".to_owned(), false));
+    }
+
+    #[test]
+    fn connected_is_said_only_when_nothing_else_is_true() {
+        assert_eq!(super::row_status("in use · gpt-5", Some("gpt-5")), "connected");
+        assert_eq!(super::row_status("in use · gpt-5 · 3 keys", Some("gpt-5")), "connected");
+        assert_eq!(super::row_status("in use · gpt-5 · key not checked", Some("gpt-5")), "key not checked");
+        assert_eq!(super::row_status("in use · x · no key saved", Some("x")), "no key saved");
+        assert_eq!(super::row_status("key from your environment", None), "key from your environment");
+        assert_eq!(super::row_status("connected", None), "connected");
+    }
+
+    #[test]
+    fn keys_are_looked_up_again_after_a_minute_or_a_change() {
+        use std::time::{Duration, SystemTime};
+        let ids = ["openrouter".to_owned()];
+        let files = [Some((SystemTime::UNIX_EPOCH, 10)), None];
+        assert!(super::look_again(None, &ids, &files));
+        assert!(!super::look_again(Some((Duration::from_secs(59), &ids, &files)), &ids, &files));
+        assert!(super::look_again(Some((Duration::from_secs(60), &ids, &files)), &ids, &files));
+        // A key saved or removed changes auth.json; another provider changes the list.
+        let changed = [Some((SystemTime::UNIX_EPOCH, 11)), None];
+        assert!(super::look_again(Some((Duration::from_secs(5), &ids, &files)), &ids, &changed));
+        assert!(super::look_again(Some((Duration::from_secs(5), &ids, &files)), &["deepseek".to_owned()], &files));
     }
 
     #[test]

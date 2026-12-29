@@ -2255,6 +2255,22 @@ pub fn select_provider_at(
 
 /// With `new`, the last label stays when nothing else matches, and `query` returns what
 /// was typed so that it can be added.
+/// Which labels a search finds, the way the provider picker finds them: a misspelt word is
+/// forgiven, and a name that differs by punctuation or one letter is found after the real
+/// matches. Text after a tab is searched but not shown. In the labels' own order.
+pub(crate) fn finds(labels: &[String], query: &str) -> Vec<usize> {
+    if query.trim().is_empty() {
+        return (0..labels.len()).collect();
+    }
+    let search: Vec<String> = labels.iter().map(|s| s.to_lowercase()).collect();
+    let filter = Query::parse_filter(&crate::fuzzy::forgive(query, search.iter().map(String::as_str)));
+    let mut found: Vec<usize> = search.iter().enumerate().filter(|(_, s)| filter.score(s).is_some()).map(|(i, _)| i).collect();
+    let near: Vec<usize> = (0..labels.len()).filter(|i| !found.contains(i) && crate::fuzzy::name_match(&labels[*i], query).is_some()).collect();
+    found.extend(near);
+    found.sort_unstable();
+    found
+}
+
 pub(crate) fn select_provider_or_new(
     title: &str,
     labels: &[String],
@@ -3183,6 +3199,19 @@ mod tests {
             thinking: "off",
             thinking_levels: vec!["off"],
         }
+    }
+
+    #[test]
+    fn a_search_forgives_punctuation_and_one_letter() {
+        let labels = ["DeepSeek  not available\tdeepseek".to_owned(), "OpenRouter  $24.10\topenrouter".to_owned(), "Claude  9%\tclaude-code".to_owned()];
+        assert_eq!(finds(&labels, "deep-seek"), [0]);
+        assert_eq!(finds(&labels, "DeepSek"), [0]);
+        assert_eq!(finds(&labels, "openrouetr"), [1]);
+        assert_eq!(finds(&labels, "claude"), [2]);
+        assert_eq!(finds(&labels, ""), [0, 1, 2]);
+        // An address is not a misspelt name.
+        assert!(finds(&labels, "localhost:8080").is_empty());
+        assert!(finds(&labels, "groq").is_empty());
     }
 
     #[test]

@@ -28,6 +28,9 @@ pub(crate) const LOW_BALANCE: f64 = 5.0;
 
 /// The filled hairline: `━` for what is left, `─` for the rest. A little left still shows.
 pub(crate) fn meter(left_percent: f64, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
     let share = (left_percent / 100.0).clamp(0.0, 1.0);
     let on = if share > 0.0 { ((share * width as f64).round() as usize).clamp(1, width) } else { 0 };
     format!("{}{}", "━".repeat(on), "─".repeat(width - on))
@@ -62,25 +65,54 @@ pub(crate) fn clock(seconds: u64, offset_ms: i64) -> String {
     format!("{hour:02}:{minute:02}")
 }
 
-/// `14:38` today, otherwise `tomorrow at 09:00`, `on Saturday`, `on January 11`, or with the
-/// year when it is about 11 months or more away: `on January 11, 2028`.
-pub(crate) fn when(seconds: u64, now: u64, offset_ms: i64) -> String {
+/// When something happens, in the words the forms below are built from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Day {
+    Today(String),
+    Tomorrow(String),
+    /// Within the week: its name.
+    Weekday(&'static str),
+    /// `January 11`, with the year when it is about 11 months or more away.
+    Date(String),
+}
+
+pub(crate) fn day(seconds: u64, now: u64, offset_ms: i64) -> Day {
     let day = |s: u64| (s.saturating_mul(1000).saturating_add_signed(offset_ms) / 86_400_000) as i64;
     match day(seconds) - day(now) {
-        0 => clock(seconds, offset_ms),
-        1 => format!("tomorrow at {}", clock(seconds, offset_ms)),
+        0 => Day::Today(clock(seconds, offset_ms)),
+        1 => Day::Tomorrow(clock(seconds, offset_ms)),
         2..=6 => {
             // 1970-01-01 was a Thursday.
             const DAYS: [&str; 7] = ["Thursday", "Friday", "Saturday", "Sunday", "Monday", "Tuesday", "Wednesday"];
-            format!("on {}", DAYS[day(seconds).rem_euclid(7) as usize])
+            Day::Weekday(DAYS[day(seconds).rem_euclid(7) as usize])
         }
         days => {
             const MONTHS: [&str; 12] =
                 ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
             let (year, month, date, ..) = crate::clock::civil(seconds.saturating_mul(1000).saturating_add_signed(offset_ms));
             let name = MONTHS[(month as usize).clamp(1, 12) - 1];
-            if days.abs() > 335 { format!("on {name} {date}, {year}") } else { format!("on {name} {date}") }
+            Day::Date(if days.abs() > 335 { format!("{name} {date}, {year}") } else { format!("{name} {date}") })
         }
+    }
+}
+
+/// After "back" or "comes back": `at 14:38`, `tomorrow at 09:00`, `on Saturday`, `on January 11`.
+pub(crate) fn when(seconds: u64, now: u64, offset_ms: i64) -> String {
+    match day(seconds, now, offset_ms) {
+        Day::Today(time) => format!("at {time}"),
+        Day::Tomorrow(time) => format!("tomorrow at {time}"),
+        Day::Weekday(name) => format!("on {name}"),
+        Day::Date(date) => format!("on {date}"),
+    }
+}
+
+/// After "about", "around" or "until": `14:38`, `14:38 tomorrow`, `Saturday`, `January 11`.
+pub(crate) fn about(seconds: u64, now: u64, offset_ms: i64) -> String {
+    match day(seconds, now, offset_ms) {
+        Day::Today(time) => time,
+        Day::Tomorrow(time) => format!("{time} tomorrow"),
+        Day::Weekday(name) => name.to_owned(),
+        Day::Date(date) => date,
     }
 }
 
@@ -120,24 +152,20 @@ pub(crate) fn sentence(figures: &[Figure], now: u64, offset_ms: i64) -> Option<S
     let back = |resets: u64| (resets > now).then(|| when(resets, now, offset_ms));
     Some(match worst {
         Figure::Limit { name, left, resets, .. } if *left <= 0.0 => match back(*resets) {
-            Some(at) => format!("{name} is used up. It comes back {}.", at_word(&at)),
+            Some(at) => format!("{name} is used up. It comes back {at}."),
             None => format!("{name} is used up."),
         },
         Figure::Limit { name, runs_out: Some(out), .. } => {
-            format!("{name} is nearly used up. It lasts until about {}.", when(*out, now, offset_ms))
+            format!("{name} is nearly used up. It lasts until about {}.", about(*out, now, offset_ms))
         }
         Figure::Limit { name, resets, .. } => match back(*resets) {
-            Some(at) => format!("{name} is low. It comes back {}.", at_word(&at)),
+            Some(at) => format!("{name} is low. It comes back {at}."),
             None => format!("{name} is low."),
         },
         Figure::Balance { name, text, .. } => format!("{name} has {text} left."),
     })
 }
 
-/// `at 14:38`, `tomorrow at 09:00`, `on Saturday`.
-fn at_word(when: &str) -> String {
-    if when.starts_with(|c: char| c.is_ascii_digit()) { format!("at {when}") } else { when.to_owned() }
-}
 
 /// The tightest limit of a plan: the one with the least left.
 pub(crate) fn tightest(windows: &[Window], now: u64) -> Option<&Window> {
@@ -160,22 +188,16 @@ pub(crate) fn official(provider: &str, base_url: &str) -> Option<&'static str> {
     same.then_some(*home)
 }
 
-/// The official address of a provider Typo may ask for a balance, only when nothing
-/// changed where its requests go: no extension registers it and `models.json` gives it
-/// no address of its own, and every built-in model of it uses the official address.
-pub(crate) fn configured_official(provider: &str, registered: bool, disk: &json::JsonValue) -> Option<&'static str> {
-    if registered {
+/// Where a balance may be asked, from what Typo knows about where the provider's key goes.
+/// `config_readable`: `models.json` could be read, so nothing in it can be missed.
+/// `endpoint`: the address the key goes to, as `/provider`'s own setup finds it (none when an
+/// extension registers the provider or its models name their own addresses). `headers`:
+/// custom headers are set for it, which mean another server or account. Any doubt: no.
+pub(crate) fn may_send(provider: &str, config_readable: bool, endpoint: Option<&str>, headers: bool) -> Option<&'static str> {
+    if !config_readable || headers {
         return None;
     }
-    let own = &disk["providers"][provider];
-    if own.has_key("baseUrl") || own.has_key("headers") || own["models"].members().any(|m| m.has_key("baseUrl")) {
-        return None;
-    }
-    let bundled = crate::catalog::provider(provider)?;
-    let mut urls = bundled.values().map(|model| model["baseUrl"].as_str().unwrap_or(""));
-    let first = urls.next()?;
-    let home = official(provider, first)?;
-    urls.all(|url| official(provider, url) == Some(home)).then_some(home)
+    official(provider, endpoint?)
 }
 
 /// `GET /api/v1/credits`: `{"data":{"total_credits":..,"total_usage":..}}`.
@@ -268,6 +290,11 @@ fn hash(key: &str) -> u64 {
     hasher.finish()
 }
 
+/// The key is gone: what it read is forgotten.
+pub(crate) fn forget(provider: &str) {
+    known().remove(provider);
+}
+
 /// What is known for a provider.
 pub(crate) fn account(provider: &str) -> Option<Account> {
     known().get(provider).map(|k| k.account.clone())
@@ -317,7 +344,8 @@ impl Reader {
     /// in the background, when the last read is a minute old. Offline it is not read.
     pub(crate) fn ask(&mut self, provider: &str, home: &'static str, key: &str, offline: bool) {
         let fingerprint = hash(key);
-        if offline {
+        // `--offline`, `TYPO_OFFLINE` and `PI_OFFLINE` alike.
+        if crate::resources::offline(offline) {
             due(provider, fingerprint, std::time::Instant::now());
             store(provider, fingerprint, Account { balance: Read::Failed, limit: Read::Failed });
             return;
@@ -400,11 +428,13 @@ mod tests {
 
     #[test]
     fn meters_fill_with_what_is_left_at_every_width() {
-        for width in [1, 4, 8, 14, 46] {
+        for width in [0, 1, 2, 4, 8, 14, 46] {
             for left in [0.0, 0.5, 9.0, 50.0, 100.0, 140.0, -5.0] {
                 assert_eq!(meter(left, width).chars().count(), width, "{left}% at {width}");
             }
         }
+        assert_eq!(meter(50.0, 0), "");
+        assert_eq!(meter(0.5, 1), "━");
         assert_eq!(meter(0.0, 6), "──────");
         assert_eq!(meter(0.5, 6), "━─────");
         assert_eq!(meter(100.0, 6), "━━━━━━");
@@ -445,7 +475,12 @@ mod tests {
         assert_eq!(clock(at, 0), "13:38");
         assert_eq!(clock(at, 3_600_000), "14:38");
         assert_eq!(clock(at, -14 * 3_600_000), "23:38");
-        assert_eq!(when(at, at - 60, 3_600_000), "14:38");
+        assert_eq!(when(at, at - 60, 3_600_000), "at 14:38");
+        assert_eq!(about(at, at - 60, 3_600_000), "14:38");
+        assert_eq!(about(at + 86_400, at, 0), "13:38 tomorrow");
+        assert_eq!(about(at + 2 * 86_400, at, 0), "Monday");
+        assert_eq!(about(at + 10 * 86_400, at, 0), "January 13");
+        assert_eq!(about(at + 400 * 86_400, at, 0), "February 7, 1971");
         assert_eq!(when(at + 86_400, at, 0), "tomorrow at 13:38");
         assert_eq!(when(at + 2 * 86_400, at, 0), "on Monday");
         assert_eq!(when(at, 0, 0), "on Saturday");
@@ -474,6 +509,18 @@ mod tests {
         assert_eq!(sentence(&[limit("Claude", 90.0, None, 0), balance.clone()], 0, 0).unwrap(), "DeepSeek has $1.84 left.");
         // The more urgent one is named.
         assert_eq!(sentence(&[balance, limit("Claude", 3.0, None, 0)], 0, 0).unwrap(), "Claude is low.");
+        // Every form of a day, after "until about" and after "comes back".
+        let (day, now) = (86_400, 2 * 86_400 + 13 * 3600); // Saturday 13:00
+        let lasts = |out| sentence(&[limit("Claude", 9.0, Some(out), out + 10 * day)], now, 0).unwrap();
+        assert_eq!(lasts(now + 3600), "Claude is nearly used up. It lasts until about 14:00.");
+        assert_eq!(lasts(now + day - 4 * 3600), "Claude is nearly used up. It lasts until about 09:00 tomorrow.");
+        assert_eq!(lasts(now + 3 * day), "Claude is nearly used up. It lasts until about Tuesday.");
+        assert_eq!(lasts(now + 9 * day), "Claude is nearly used up. It lasts until about January 12.");
+        assert_eq!(lasts(now + 400 * day), "Claude is nearly used up. It lasts until about February 7, 1971.");
+        let back = |resets| sentence(&[limit("Claude", 0.0, None, resets)], now, 0).unwrap();
+        assert_eq!(back(now + day - 4 * 3600), "Claude is used up. It comes back tomorrow at 09:00.");
+        assert_eq!(back(now + 3 * day), "Claude is used up. It comes back on Tuesday.");
+        assert_eq!(back(now + 9 * day), "Claude is used up. It comes back on January 12.");
     }
 
     #[test]
@@ -552,20 +599,17 @@ mod tests {
     }
 
     #[test]
-    fn only_the_built_in_address_is_official() {
-        let none = json::object! {};
-        assert_eq!(configured_official("openrouter", false, &none), Some("https://openrouter.ai/api/v1"));
-        assert_eq!(configured_official("deepseek", false, &none), Some("https://api.deepseek.com"));
-        // An extension registered it, or models.json moved it, even to the same address.
-        assert_eq!(configured_official("openrouter", true, &none), None);
-        for own in [
-            json::object! {providers:{openrouter:{baseUrl:"https://openrouter.ai/api/v1"}}},
-            json::object! {providers:{openrouter:{baseUrl:"https://proxy.example.com/v1"}}},
-            json::object! {providers:{openrouter:{models:[{id:"x",baseUrl:"https://proxy.example.com/v1"}]}}},
-            json::object! {providers:{openrouter:{headers:{"X-Proxy":"1"}}}},
-        ] {
-            assert_eq!(configured_official("openrouter", false, &own), None, "{own}");
-        }
-        assert_eq!(configured_official("openai", false, &none), None);
+    fn a_key_is_sent_only_when_nothing_is_in_doubt() {
+        let home = "https://openrouter.ai/api/v1";
+        assert_eq!(may_send("openrouter", true, Some(home), false), Some(home));
+        assert_eq!(may_send("openrouter", true, Some("https://openrouter.ai/api"), false), Some(home));
+        // An unreadable models.json, an address of its own or an extension's, custom headers.
+        assert_eq!(may_send("openrouter", false, Some(home), false), None);
+        assert_eq!(may_send("openrouter", true, None, false), None);
+        assert_eq!(may_send("openrouter", true, Some(home), true), None);
+        assert_eq!(may_send("openrouter", true, Some("https://proxy.example.com/v1"), false), None);
+        assert_eq!(may_send("openrouter", true, Some("http://openrouter.ai/api/v1"), false), None);
+        assert_eq!(may_send("deepseek", true, Some("https://api.deepseek.com"), false), Some("https://api.deepseek.com"));
+        assert_eq!(may_send("openai", true, Some("https://api.openai.com/v1"), false), None);
     }
 }

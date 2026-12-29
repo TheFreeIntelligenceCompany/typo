@@ -32,11 +32,12 @@ pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64,
         let value = format!("{left:.0}% left");
         let name = window.name();
         let pad = width.saturating_sub(crate::width::visible_width(&name) + value.len()).max(2);
-        let back = (window.resets > now).then(|| crate::balance::when(window.resets, now, offset));
+        let back = (window.resets > now).then_some(window.resets);
+        let (when, about) = (|at| crate::balance::when(at, now, offset), |at| crate::balance::about(at, now, offset));
         let when = match (crate::balance::runs_out(window, now), back) {
-            (Some(out), Some(back)) => format!("Runs out about {}, back {}", crate::balance::when(out, now, offset), at(&back)),
-            (None, Some(back)) if left >= 100.0 => format!("Full until {}", strip_at(&back)),
-            (None, Some(back)) => format!("Back to full {}", at(&back)),
+            (Some(out), Some(back)) => format!("Runs out around {}, back {}", about(out), when(back)),
+            (None, Some(back)) if left >= 100.0 => format!("Full until {}", about(back)),
+            (None, Some(back)) => format!("Back to full {}", when(back)),
             _ if window.resets > 0 => "Back to full now".to_owned(),
             _ => "Reset time not given".to_owned(),
         };
@@ -47,14 +48,6 @@ pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64,
         lines.push(plain(format!("You can reset these limits early {times}, in Codex with /usage.")));
     }
     lines
-}
-
-fn at(when: &str) -> String {
-    if when.starts_with(|c: char| c.is_ascii_digit()) { format!("at {when}") } else { when.to_owned() }
-}
-
-fn strip_at(when: &str) -> String {
-    when.strip_prefix("on ").unwrap_or(when).to_owned()
 }
 
 /// The list row of a subscription: its tightest limit.
@@ -254,12 +247,31 @@ mod tests {
         assert_eq!(super::plan_lines(&plan, 40, 19_000, 0, 0.0)[1].1, "─".repeat(40));
         assert_eq!(lines[0].1, format!("5 hours{}9% left", " ".repeat(40 - 7 - 7)));
         assert_eq!((lines[1].0, lines[1].1.chars().count()), (Tone::Bad, 40));
-        assert!(lines[2].1.starts_with("Runs out about"), "{:?}", lines[2]);
+        // The window began at 10_000 s; 91% used 9_000 s later runs out at 19_890 s, 05:31.
+        assert_eq!(lines[2].1, "Runs out around 05:31, back at 07:46");
         assert_eq!((lines[4].1.as_str(), lines[5].0), (format!("Week{}60% left", " ".repeat(40 - 4 - 8)).as_str(), Tone::Dim));
         assert_eq!(lines[6].1, "Reset time not given");
         assert_eq!(super::tone(20.0), Tone::Warn);
         // A reset a week or more away is a date in words, not a log file's.
         let week = crate::plan_usage::Plan { windows: vec![window(10_080, 40.0, 10 * 86_400)], reset_credits: 0 };
         assert_eq!(super::plan_lines(&week, 40, 0, 0, 1.0)[2].1, "Back to full on January 11");
+        // Every form of a day, after "back", "around" and "until".
+        let day = 86_400;
+        let five_hours = |used, resets| crate::plan_usage::Plan { windows: vec![window(300, used, resets)], reset_credits: 0 };
+        let full = |resets| super::plan_lines(&five_hours(0.0, resets), 40, 0, 0, 1.0)[2].1.clone();
+        let back = |resets| super::plan_lines(&five_hours(50.0, resets), 40, 0, 0, 1.0)[2].1.clone();
+        assert_eq!(back(3600), "Back to full at 01:00");
+        assert_eq!(back(day + 9 * 3600), "Back to full tomorrow at 09:00");
+        assert_eq!(back(2 * day + 3600), "Back to full on Saturday");
+        assert_eq!(back(400 * day), "Back to full on February 5, 1971");
+        assert_eq!(full(3600), "Full until 01:00");
+        assert_eq!(full(day + 9 * 3600), "Full until 09:00 tomorrow");
+        assert_eq!(full(2 * day + 3600), "Full until Saturday");
+        assert_eq!(full(10 * day), "Full until January 11");
+        // A week from Thursday 00:00, 40% used by Saturday 00:00: at that pace out on Tuesday.
+        let fast = crate::plan_usage::Plan { windows: vec![window(10_080, 40.0, 7 * day)], reset_credits: 0 };
+        assert_eq!(super::plan_lines(&fast, 40, 2 * day, 0, 1.0)[2].1, "Runs out around Tuesday, back on Thursday");
+        let today = crate::plan_usage::Plan { windows: vec![window(10_080, 90.0, 7 * day)], reset_credits: 0 };
+        assert_eq!(super::plan_lines(&today, 40, 4 * day, 0, 1.0)[2].1, "Runs out around 10:40, back on Thursday");
     }
 }

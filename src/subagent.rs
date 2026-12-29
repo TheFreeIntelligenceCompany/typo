@@ -11,6 +11,7 @@
 //!   directly in-process over [`crate::bus::InProcessBus`] for ultra-fast
 //!   embedded Rust SDK usage and deterministic tests.
 
+pub(crate) mod answer;
 pub(crate) mod ask;
 pub(crate) mod git_inspect;
 mod group;

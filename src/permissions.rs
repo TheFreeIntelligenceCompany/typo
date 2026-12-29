@@ -334,7 +334,7 @@ pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'s
 
 /// Does the call change a settings, rules, MCP or trust file of Typo or of this project?
 /// Compares real paths, so a symlink does not hide one.
-fn writes_own_config(arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> bool {
+pub(crate) fn writes_own_config(arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> bool {
     let project = cwd.join(".pi");
     let own: Vec<PathBuf> = agent_dir
         .into_iter()
@@ -833,7 +833,7 @@ fn is_dangerous_rm(cmd: &str) -> Option<&'static str> {
 
 /// Detect remote script pipe-to-shell, process substitution (`bash <(curl ...)`),
 /// and `eval "$(curl ...)"` execution patterns.
-fn is_pipe_to_shell(cmd: &str) -> bool {
+pub(crate) fn is_pipe_to_shell(cmd: &str) -> bool {
     let lower = cmd.to_ascii_lowercase();
     let mut fetched = false;
     for stage in lower.split('|') {
@@ -888,7 +888,7 @@ pub fn hard_safety_violation(tool_name: &str, arguments: &Value) -> Option<Strin
 }
 
 /// The part of the hard safety floor that is not about credentials.
-fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
+pub(crate) fn destructive_violation(tool_name: &str, arguments: &Value) -> Option<String> {
     if matches!(tool_name, "bash" | "powershell" | "background_shell")
         && let Some(cmd) = arguments["command"].as_str()
     {
@@ -1179,7 +1179,7 @@ pub fn credential_violation(tool_name: &str, arguments: &Value) -> Option<String
     credential_violation_in(tool_name, arguments, &cwd, agent_dir.as_deref())
 }
 
-fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> Option<String> {
+pub(crate) fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> Option<String> {
     let blocked = |what: &str| Some(format!("Blocked by hard safety floor: direct access to {what}"));
     // `unwrap_or_default` callers can hand over an empty path; it names no folder.
     let agent_dir = agent_dir.filter(|d| !d.as_os_str().is_empty());
@@ -1275,7 +1275,7 @@ fn prints_credential(command: &str, powershell: bool) -> bool {
 /// With `quotes` the quoting rules are followed (`"my dir/x"`, `my\ dir`, `'a b'` are one word);
 /// without it every quote character is dropped and quoted text is split like the rest, which
 /// still sees inside `"$(cat x)"`. The checker uses both.
-fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<String>> {
+pub(crate) fn shell_segments(command: &str, powershell: bool, quotes: bool) -> Vec<Vec<String>> {
     let mut segments = vec![Vec::new()];
     let mut word = String::new();
     let mut quote: Option<char> = None;

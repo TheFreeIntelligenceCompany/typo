@@ -516,8 +516,15 @@ pub(crate) struct Status {
 
 impl Status {
     pub(crate) fn of(answer: &Value) -> Self {
-        let text = |names: &[&str]| names.iter().find_map(|name| answer[*name].as_str()).map(clean_name).filter(|text| !text.is_empty());
-        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email"]), plan: text(&["subscriptionType"]), org: text(&["orgId"]) }
+        // Kept in full, as Claude Code said them: an account is compared by these, and they are
+        // shortened only where they are shown.
+        let text = |name: &str| answer[name].as_str().filter(|text| !text.trim().is_empty()).map(str::to_owned);
+        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text("email"), plan: text("subscriptionType"), org: text("orgId") }
+    }
+
+    /// The email as it is shown: without control characters, at most 32 characters.
+    pub(crate) fn email_shown(&self) -> Option<String> {
+        self.email.as_deref().map(clean_name).filter(|email| !email.is_empty())
     }
 
     /// The right side's words after the limits: email and plan when reported.
@@ -525,7 +532,7 @@ impl Status {
         if !self.signed_in {
             return "not signed in".into();
         }
-        [self.email.as_deref(), self.plan.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+        [self.email_shown(), self.plan.as_deref().map(clean_name)].into_iter().flatten().filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" · ")
     }
 }
 
@@ -596,6 +603,15 @@ mod tests {
         assert_eq!(at_limit(&accounts, known(100.0, 100.0), nobody_out), AtLimit::AllUsed(Some(300)));
         assert_eq!(at_limit(&accounts, known(19.0, 50.0), |_: &str| true), AtLimit::Nothing);
         assert_eq!(at_limit(&Accounts::first("personal"), |_: &str| None, nobody_out), AtLimit::Nothing);
+    }
+
+    #[test]
+    fn accounts_are_told_apart_by_their_whole_email() {
+        let long = |end: &str| Status::of(&object! {loggedIn:true,email:format!("{}{end}@example.com", "x".repeat(40)),orgId:"o1"});
+        let known = vec![("a".to_owned(), long("one"))];
+        assert_eq!(same_as(&known, &long("two")), None, "the same first 32 characters are not the same account");
+        assert_eq!(same_as(&known, &long("one")), Some("a"));
+        assert_eq!(long("one").email_shown().unwrap().chars().count(), 32, "shortened only where shown");
     }
 
     #[test]

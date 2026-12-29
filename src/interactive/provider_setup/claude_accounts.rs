@@ -103,7 +103,7 @@ fn add(dir: &Path, all: &Accounts) -> Result<Option<String>, Error> {
         .filter(|folder| all.list.iter().all(|a| a.dir.as_ref() != Some(folder))).collect();
     // Claude Code says which account each folder holds; asked two at a time.
     let statuses = statuses(found.iter().map(|folder| Some(folder.clone())).collect());
-    let mut labels: Vec<String> = found.iter().zip(&statuses).map(|(folder, status)| match status.as_ref().and_then(|s| s.email.clone()) {
+    let mut labels: Vec<String> = found.iter().zip(&statuses).map(|(folder, status)| match status.as_ref().and_then(accounts::Status::email_shown) {
         Some(email) => email,
         None => shown(&home, folder),
     }).collect();

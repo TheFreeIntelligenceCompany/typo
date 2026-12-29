@@ -1596,14 +1596,19 @@ fn claude_choices(has_models: bool, payer: Option<Option<bool>>) -> Vec<&'static
 fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let id = crate::claude_code::PROVIDER;
     let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == id);
-    let choices = claude_choices(has_models, crate::claude_code::payer_choice());
+    let account = overview::opened_account();
+    // What pays is a question of the first account alone: an added folder never has the key.
+    let shown = match &account {
+        Some(id) => id.clone(),
+        None => crate::accounts::claude_in_use(&crate::resources::agent_dir()?).id,
+    };
+    let choices = claude_choices(has_models, crate::claude_code::payer_choice_for(&shown));
     if choices.is_empty() {
         super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
         return Ok(false);
     }
     // What pays, after the account's own entries; first with one account while unanswered.
     let payer: Vec<&'static str> = choices.iter().copied().filter(|c| *c != "Choose a model").collect();
-    let account = overview::opened_account();
     let unanswered = choices.first() == Some(&CHOOSE_PAYER);
     let (then, _) = claude_accounts::menu(agent.settings.fullscreen, account.as_deref(), has_models, &payer, unanswered)?;
     match then {

@@ -530,9 +530,10 @@ impl Host {
         let prompt = request["system"].members().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n");
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
-        let use_key = billing()?;
         // The account this request's turn fixed; one removed since stops it, it is never replaced.
         let account = crate::accounts::claude_account(&crate::resources::agent_dir()?, conn.accounts.pin(PROVIDER))?;
+        // What pays is asked about the first account only: an added folder never has the key.
+        let use_key = if account.dir.is_some() { None } else { billing()? };
         let config = account.dir.clone();
         known_for(&mut self.known, &mut self.earlier, &account.id, &effective_folder(config.as_deref()));
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
@@ -673,6 +674,10 @@ fn billing() -> Result<Option<bool>, Error> {
 /// Claude Code asks this in its own terminal and not when a program starts it: there a key in
 /// the environment always pays. Asked once, before the first message. `false`: do not send.
 pub(crate) fn choose_sign_in() -> Result<bool, Error> {
+    // Only the first account has the terminal's key to choose.
+    if in_use_id() != crate::accounts::FIRST {
+        return Ok(true);
+    }
     ask_payer(false)
 }
 
@@ -704,14 +709,25 @@ pub(crate) fn ask_payer(again: bool) -> Result<bool, Error> {
     Ok(true)
 }
 
-/// When a key in the terminal could pay: the answer saved about it, if any.
+/// When a key in the terminal could pay for the account in use: the answer saved about it, if any.
 pub(crate) fn payer_choice() -> Option<Option<bool>> {
-    key_in_env().map(|_| use_key().ok().flatten())
+    payer_choice_for(&in_use_id())
 }
 
-/// Who pays for Claude Code, as it said itself the last time it ran in this process.
-/// With the answer it ran under: after another answer nobody knows yet.
-static PAYER: Mutex<Option<(Payer, Option<bool>)>> = Mutex::new(None);
+/// The same for account `id`: only the first account has the terminal's key to choose; an added
+/// folder is signed in by its folder alone, so it never offers it.
+pub(crate) fn payer_choice_for(id: &str) -> Option<Option<bool>> {
+    (id == crate::accounts::FIRST).then(key_in_env).flatten().map(|_| use_key().ok().flatten())
+}
+
+/// The answer about the terminal's key that account `id` runs under: an added folder has none.
+fn answer_for(id: &str) -> Option<bool> {
+    if id == crate::accounts::FIRST { use_key().ok().flatten() } else { None }
+}
+
+/// Who pays for Claude Code, per account, as it said itself the last time it ran for that
+/// account in this process. With the answer it ran under: after another answer nobody knows yet.
+static PAYER: Mutex<BTreeMap<String, (Payer, Option<bool>)>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Payer { Subscription, ApiKey, Cloud }
@@ -730,31 +746,49 @@ impl Payer {
         }
     }
 
-    fn note(payer: Option<Self>) {
-        // It may be another sign-in than before in the account in use: its figures only.
-        crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, &in_use_id()));
-        let answer = use_key().ok().flatten();
-        *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer.map(|payer| (payer, answer));
+    /// What account `id` said pays; another sign-in than before forgets that account's figures.
+    fn note(id: &str, payer: Self) {
+        let answer = answer_for(id);
+        let before = PAYER.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), (payer, answer));
+        if before != Some((payer, answer)) {
+            crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+        }
     }
 }
 
-fn payer() -> Option<Payer> {
-    let known = *PAYER.lock().unwrap_or_else(|e| e.into_inner());
-    known.filter(|(_, answer)| use_key().is_ok_and(|now| now == *answer)).map(|(payer, _)| payer)
+impl Payer {
+    /// The account did not say: what pays for it is not known.
+    fn forget(id: &str) {
+        if PAYER.lock().unwrap_or_else(|e| e.into_inner()).remove(id).is_some() {
+            crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+        }
+    }
 }
 
-/// Whether replies cost the user money per token, so that the spending limit covers them.
-pub(crate) fn billed() -> bool {
-    match payer() {
+fn payer_of(id: &str) -> Option<Payer> {
+    let known = PAYER.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+    known.filter(|(_, answer)| answer_for(id) == *answer).map(|(payer, _)| payer)
+}
+
+/// Whether account `id`'s replies cost money per token: what it said last, else what its
+/// environment would do.
+fn billed_for(id: &str, said: Option<Payer>) -> bool {
+    match said.or_else(|| payer_of(id)) {
         Some(payer) => payer != Payer::Subscription,
-        // It has not run yet: a cloud account or a key pays unless the user said otherwise.
-        None => cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false),
+        // It has not run yet: on the first account a cloud account or a key pays unless the user
+        // said otherwise; an added folder has the terminal's key and cloud switches left out.
+        None => id == crate::accounts::FIRST && (cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false)),
     }
 }
 
-/// Who pays, for the footer and for the price column of `/model`.
+/// Whether the account in use's replies cost the user money per token, for the footer and the page.
+pub(crate) fn billed() -> bool {
+    billed_for(&in_use_id(), None)
+}
+
+/// Who pays for the account in use, for the footer and for the price column of `/model`.
 pub(crate) fn paid_by() -> (&'static str, &'static str) {
-    match payer() {
+    match payer_of(&in_use_id()) {
         Some(Payer::Subscription) => ("Claude subscription", "your subscription"),
         Some(Payer::ApiKey) => ("Claude API key", "your API key"),
         Some(Payer::Cloud) => ("Claude cloud account", "your cloud account"),
@@ -917,9 +951,9 @@ fn refresh_account(dir: &Path, cwd: &Path, account: &crate::accounts::Account, i
         installed: installed(),
         in_use: in_use.is_some(),
         ran_before: added || dir.join(CACHE).is_file(),
-        unanswered_key: key_in_env().is_some() && answer.is_none(),
+        unanswered_key: !added && key_in_env().is_some() && answer.is_none(),
         offline: crate::resources::offline(offline),
-        billed: billed(),
+        billed: billed_for(&account.id, None),
         running,
         read_ago: state.read.map(|at| at.elapsed()),
         figures_ago: crate::plan_usage::updated(&crate::plan_usage::key(PROVIDER, &account.id)).map(|at| at.elapsed()),
@@ -988,10 +1022,10 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
                 }
                 if line["type"] == "control_response" && *id == "typo-1" {
                     // Only another account forgets what is known: the same one keeps its figures.
-                    let now = Payer::of(&line["response"]["response"]["account"]);
-                    // What pays is said for the account in use; another account's answer is its own.
-                    if now.is_some() && now != payer() && account.id == in_use_id() {
-                        Payer::note(now);
+                    // What pays is said for the account that ran, and kept for it alone.
+                    if let Some(now) = Payer::of(&line["response"]["response"]["account"]) {
+                        claude.payer = Some(now);
+                        Payer::note(&account.id, now);
                     }
                 }
                 let last = line["type"] == "control_response" && *id == "typo-2";
@@ -1132,7 +1166,8 @@ fn follow(
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
                 if let Some(payer) = Payer::of(&line) {
-                    Payer::note(Some(payer));
+                    claude.payer = Some(payer);
+                    Payer::note(&claude.account_id, payer);
                 }
             }
             _ => claude.serve(&line)?,
@@ -1308,6 +1343,8 @@ struct Claude {
     account: String,
     /// Its account's id.
     account_id: String,
+    /// Who pays, as this process said itself; `None` until it has.
+    payer: Option<Payer>,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -1373,7 +1410,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, account_id, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, account_id, payer: None, prompt, tools,
             listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
@@ -1390,7 +1427,11 @@ impl Claude {
                 Ok(line) => {
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
-                        Payer::note(Payer::of(&line["response"]["response"]["account"]));
+                        self.payer = Payer::of(&line["response"]["response"]["account"]);
+                        match self.payer {
+                            Some(payer) => Payer::note(&self.account_id, payer),
+                            None => Payer::forget(&self.account_id),
+                        }
                         return Ok(());
                     }
                 }
@@ -1478,16 +1519,21 @@ impl Claude {
         self.spent = Some(total.max(before));
     }
 
+    /// Whether this process's replies cost money: what it said itself, else its account's.
+    fn billed(&self) -> bool {
+        billed_for(&self.account_id, self.payer)
+    }
+
     /// What no reply has been given yet, when a key or a cloud account pays.
     fn take_cost(&mut self) -> f64 {
         let cost = std::mem::take(&mut self.unpriced);
-        if billed() { cost } else { 0.0 }
+        if self.billed() { cost } else { 0.0 }
     }
 
     /// What the step before a tool call cost. Claude Code knows the price of every model it runs, and
     /// is asked after each step, so that the spending limit can stop a long turn.
     fn cost_of_step(&mut self, sink: &Events) -> Result<f64, Error> {
-        if !billed() {
+        if !self.billed() {
             return Ok(0.0);
         }
         self.request(object! { subtype: "get_usage", skip_behaviors: true })?;
@@ -1516,7 +1562,7 @@ impl Claude {
         let answer = &line["response"]["response"];
         if line["type"] == "control_response" && !answer["session"].is_null() {
             self.count(&answer["session"]["total_cost_usd"]);
-            if !billed() {
+            if !self.billed() {
                 crate::plan_usage::claude_report(&self.account, answer);
             }
         }
@@ -1761,6 +1807,25 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn who_pays_is_kept_per_account_and_per_process() {
+        let (work, home) = ("a-payer-test-work", "a-payer-test-home");
+        Payer::note(work, Payer::Subscription);
+        Payer::note(home, Payer::ApiKey);
+        assert_eq!(payer_of(work), Some(Payer::Subscription), "one account's answer never becomes another's");
+        assert_eq!(payer_of(home), Some(Payer::ApiKey));
+        assert!(!billed_for(work, None) && billed_for(home, None));
+        // A process counts what it said itself, whatever another process of the account said since.
+        assert!(billed_for(work, Some(Payer::ApiKey)));
+        assert!(!billed_for(home, Some(Payer::Subscription)));
+        Payer::forget(home);
+        assert_eq!(payer_of(home), None);
+        // An added folder that has not run yet: the terminal's key and cloud switches are left out.
+        assert!(!billed_for(home, None));
+        assert_eq!(payer_choice_for(work), None, "an added folder never offers the terminal's key");
+        Payer::forget(work);
     }
 
     #[test]

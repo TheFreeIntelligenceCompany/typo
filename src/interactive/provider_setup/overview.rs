@@ -315,7 +315,7 @@ fn detail(
 ) -> Vec<Line> {
     let width = width.min(46);
     let mut lines = Vec::new();
-    if let Some(plan) = plan(&p.id) {
+    if let Some(plan) = plan(&own_key(p)) {
         lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow));
     }
     let is_claude = p.id == crate::claude_code::PROVIDER;

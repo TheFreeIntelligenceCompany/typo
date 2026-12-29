@@ -834,6 +834,34 @@ mod tests {
     }
 
     #[test]
+    fn the_review_channel_needs_an_explicit_tool_scope_and_the_summary_is_plain() {
+        let mut args = crate::Args::default();
+        let mut cfg = super::super::SubagentConfig::default();
+        cfg.depth = 1;
+        assert!(!cfg.is_workflow_reviewer(&args));
+        args.tool_allowlist = true;
+        args.tools.push(SUBMIT_REVIEW_TOOL.into());
+        assert!(cfg.is_workflow_reviewer(&args));
+        let mut tools = Value::new_array();
+        cfg.apply_child_tools(&args, &mut tools).unwrap();
+        cfg.apply_child_tools(&args, &mut tools).unwrap();
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["function"]["name"], SUBMIT_REVIEW_TOOL);
+        args.exclude_tools.push(SUBMIT_REVIEW_TOOL.into());
+        assert!(!cfg.is_workflow_reviewer(&args));
+
+        let tasks = choice::parse_plan(&object! {tasks: [{title: "Parser", task: "x"}]}).unwrap();
+        let open = vec![(1, "the empty input crashes".to_owned())];
+        let fixed = vec!["task 1 (Parser): a typo".to_owned()];
+        let accepted = review_summary(Outcome::Accepted, 2, &tasks, &[], &fixed);
+        assert!(accepted.contains("accepted after 2 reviews") && accepted.contains("a typo") && accepted.contains("Do not ask them to approve"));
+        let refused = review_summary(Outcome::Exhausted, 4, &tasks, &open, &[]);
+        assert!(refused.contains("NOT accepted after 3 rounds") && refused.contains("task 1 (Parser): the empty input crashes"));
+        let stopped = review_summary(Outcome::Other("the worker could not be continued".into()), 1, &tasks, &open, &[]);
+        assert!(stopped.contains("stopped after 1 review, not accepted") && stopped.contains("empty input"));
+    }
+
+    #[test]
     fn the_plan_channel_requires_a_read_only_child_and_explicit_tool_scope() {
         let mut args = crate::Args::default();
         let mut cfg = super::super::SubagentConfig::default();

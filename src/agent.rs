@@ -8663,7 +8663,7 @@ impl Agent {
         use crate::{freepi::spending, rpc::TurnInput};
         let mut inputs = sink.dequeue(allow_follow)?;
         // Every batch that begins with a user's message, a queued one too, fixes the accounts anew.
-        if inputs.iter().any(|item| matches!(item, TurnInput::User(_))) {
+        if fixes_accounts(&inputs) {
             self.fix_accounts();
         }
         if sink.mode() != "tui" || !self.interactive_prompt_available
@@ -13048,6 +13048,12 @@ sys.stdout.buffer.write(out)
     }
 }
 
+/// Whether a batch of queued input fixes the accounts anew (`accounts::Pins`): it does when it
+/// has a user's message; custom messages of extensions alone keep the turn's.
+fn fixes_accounts(inputs: &[crate::rpc::TurnInput]) -> bool {
+    inputs.iter().any(|item| matches!(item, crate::rpc::TurnInput::User(_)))
+}
+
 #[cfg(test)]
 mod replacement_permission_tests {
     use super::*;
@@ -13062,6 +13068,35 @@ mod replacement_permission_tests {
         };
         let session = session::Session::fresh(None, cwd, None, None).unwrap();
         Agent::load(&args, Some(session)).unwrap()
+    }
+
+    #[test]
+    fn compaction_and_summaries_are_sent_on_the_turns_accounts() {
+        let root = std::env::temp_dir().join(format!("typo-summary-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut agent = load(&root);
+        agent.accounts.set("openai-codex", "cturn", "turn");
+        // The session's connection was resolved before, without the turn's accounts.
+        let selected = Connection::for_upstream_test(json::object! {provider:"openai-codex",id:"made-up-model",api:"openai-codex-responses"}, "off", None);
+        agent.connection = Some(selected.clone());
+        let sink = crate::events::Events::new(false);
+        let messages = json::array![json::object! {role:"user",content:"x"}];
+        let compaction = agent.direct_model(&selected, &messages, &sink, &sink.cancel).unwrap();
+        assert_eq!(compaction.accounts.get("openai-codex"), Some("cturn"));
+        let summary = agent.branch_summary_router(&sink, sink.cancel.clone()).unwrap()(&selected, &messages).unwrap();
+        assert_eq!(summary.accounts.get("openai-codex"), Some("cturn"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_batch_with_a_users_message_fixes_the_accounts_anew() {
+        use crate::rpc::TurnInput;
+        let user = || TurnInput::User(("next".into(), Vec::new()));
+        let custom = || TurnInput::Custom(json::object! {customType:"note"});
+        assert!(fixes_accounts(&[user()]), "a queued message of the user");
+        assert!(fixes_accounts(&[custom(), user()]));
+        assert!(!fixes_accounts(&[custom()]), "an extension's message keeps the turn's");
+        assert!(!fixes_accounts(&[]));
     }
 
     #[test]

@@ -1820,12 +1820,7 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
     }
     match &confirmed {
         Some(account) => {
-            crate::account_records::change(&dir, id, |doc| {
-                if crate::account_records::in_use(doc, id).as_deref() != Some(account.as_str()) {
-                    return Err("The account in use changed since you confirmed. Nothing was removed.".into());
-                }
-                crate::account_records::remove(doc, id, account).map(|_| ())
-            })?;
+            crate::account_records::change(&dir, id, |doc| crate::account_records::remove_confirmed(doc, id, account))?;
             crate::plan_usage::forget(&crate::plan_usage::key(id, account));
         }
         None => {

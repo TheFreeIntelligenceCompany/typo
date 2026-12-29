@@ -65,11 +65,16 @@ fn rows_of_accounts(accounts: &crate::accounts::Accounts) -> bool {
 /// The figures key of a provider's row with one account: that account's, also when it is not
 /// the first (a Codex sign-in has an id of its own).
 fn own_key(p: &SavedProvider) -> String {
-    if !crate::accounts::several(&p.id) {
-        return p.id.clone();
-    }
-    let id = crate::resources::agent_dir().map(|dir| crate::accounts::of_provider(&dir, &p.id).active).unwrap_or_default();
-    if id.is_empty() { p.id.clone() } else { crate::plan_usage::key(&p.id, &id) }
+    let active = match crate::accounts::several(&p.id) {
+        true => crate::resources::agent_dir().map(|dir| crate::accounts::of_provider(&dir, &p.id).active).unwrap_or_default(),
+        false => String::new(),
+    };
+    figures_key(&p.id, &active)
+}
+
+/// The key a provider's row and its detail side both read figures under: the account in use's.
+fn figures_key(provider: &str, active: &str) -> String {
+    if !crate::accounts::several(provider) || active.is_empty() { provider.to_owned() } else { crate::plan_usage::key(provider, active) }
 }
 
 /// auth.json for the page, read again only when its file stamp changed: the page draws often.
@@ -885,6 +890,18 @@ fn masked(typed: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::figures_key;
+    #[test]
+    fn the_row_and_its_detail_read_the_figures_under_the_key_they_are_kept_under() {
+        let codex = crate::plan_usage::CODEX;
+        let id = crate::account_records::derived_id(&json::object! {"type":"oauth",access:"made-up",refresh:"made-up-refresh"});
+        // The key the usage read keeps Codex's figures under is the one both sides read.
+        assert_eq!(figures_key(codex, &id), crate::plan_usage::key(codex, &id));
+        assert_eq!(figures_key(crate::claude_code::PROVIDER, crate::accounts::FIRST), crate::claude_code::PROVIDER);
+        assert_eq!(figures_key(codex, ""), codex, "no account in use");
+        assert_eq!(figures_key("openrouter", "anything"), "openrouter", "one account only");
+    }
+
     const KEY: &str = "sk-or-v1-0123456789abcdef0123456789abcdef0123456789abcdef0123456789ab";
 
     #[test]

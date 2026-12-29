@@ -3167,23 +3167,16 @@ impl Agent {
             return Ok(object! {"cancelled":true});
         }
         let session = self.session.as_ref().ok_or("Missing session")?;
-        let entry = session
-            .transcript
-            .iter()
-            .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
-            .ok_or("Invalid entry ID for forking")?;
         let (target, selected_text) = if clone {
-            (Some(entry_id), None)
-        } else {
-            if entry["type"] != "message" || entry["message"]["role"] != "user" {
+            if !session.transcript.iter().any(|entry| entry["id"] == entry_id) {
                 return Err("Invalid entry ID for forking".into());
             }
-            (
-                entry["parentId"].as_str().filter(|id| !id.is_empty()),
-                Some(crate::session_message::user_text(&entry["message"])),
-            )
+            (Some(Value::from(entry_id)), None)
+        } else {
+            let (parent, text) = crate::session_message::fork_point(&session.transcript, entry_id)?;
+            (parent, Some(text))
         };
-        let branch = session.branch(target, &self.settings.shell.cwd)?;
+        let branch = session.branch_at(target, &self.settings.shell.cwd)?;
         let mut args = self.args.clone();
         args.provider = None;
         args.model = None;

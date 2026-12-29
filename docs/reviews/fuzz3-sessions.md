@@ -27,3 +27,19 @@ Two processes on one session; `/resume`, `/tree`, fork, undo and restore after f
 ## Push
 
 `git push` to `origin` returned 403 (permission denied to the configured credential), so the commits are local only.
+
+## Round 2
+
+Started at `50a8b7eb` on Linux. Used locked debug builds with debug symbols disabled, an isolated home and session directory, and the offline binary with no provider credentials.
+
+### Findings
+
+| Severity | Exact trigger and observed effect | Location before fix | Fixed | Regression test |
+| --- | --- | --- | --- | --- |
+| Medium | In a v3 session, select a user message with string ID `last` and numeric `parentId: 42` in terminal `/fork`. The draft appeared in an empty session. The source stayed intact. | `src/session_message.rs:303`, `src/interactive.rs:3279` | Yes | `fork_keeps_a_numeric_parent_distinct_from_its_text_namesake` |
+
+Before the fix, RPC fork on the same file kept both prior messages. The terminal reported success but wrote no fork file. The library regression inherited zero messages instead of one with numeric `42` and string `"42"` on separate branches. It passed after sharing the typed parent lookup across terminal, extension and RPC forks. In a Python PTY with pyte, the rebuilt terminal displayed the original question and answer and saved both with the numeric ID intact.
+
+### Model checks
+
+- A temporary Rust test with xorshift seed `0x40311d92cb34` wrote and loaded 5,000 v3 files containing 222,837 entries. Each insertion copied the reference state of a randomly chosen parent or the previous entry. The state tracked ordered IDs, visible text, the latest summary and the first user title. Inputs included 17,269 compactions, 17,433 replacements, 17,405 omissions, 17,294 labels and 18,673 thinking changes. The model agreed at all 20,000 positions (disk leaf and three navigations per file). All 5,000 in-memory branch copies matched the selected history and title.

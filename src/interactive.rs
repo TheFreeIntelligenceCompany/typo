@@ -3277,7 +3277,7 @@ fn command(
                 }
                 let (target, text) =
                     crate::session_message::fork_point(&session.transcript, messages[index].0)?;
-                let branch = session.branch(target, &agent.settings.shell.cwd)?;
+                let branch = session.branch_at(target, &agent.settings.shell.cwd)?;
                 let mut forked = args.clone();
                 forked.provider = None;
                 forked.model = None;

@@ -294,13 +294,22 @@ pub fn fork_messages(entries: &[Value]) -> Vec<(&str, String)> {
         .collect()
 }
 
-pub fn fork_point<'a>(entries: &'a [Value], id: &str) -> Result<(Option<&'a str>, String), Error> {
+/// Preserve the JSON type of the parent. Imported sessions can have both 42 and "42".
+pub fn fork_point(
+    entries: &[Value],
+    id: impl Into<Value>,
+) -> Result<(Option<Value>, String), Error> {
+    let id = id.into();
     let entry = entries
         .iter()
-        .rfind(|e| e["id"] == id)
+        .rfind(|e| e.has_key("id") && e["id"] == id)
         .filter(|e| e["type"] == "message" && e["message"]["role"] == "user")
         .ok_or("Invalid entry ID for forking")?;
-    Ok((entry["parentId"].as_str(), user_text(&entry["message"])))
+    let parent = &entry["parentId"];
+    let target =
+        (!parent.is_null() && *parent != false && *parent != "" && parent.as_f64() != Some(0.0))
+            .then(|| parent.clone());
+    Ok((target, user_text(&entry["message"])))
 }
 
 pub fn last_assistant_text<'a>(
@@ -569,6 +578,27 @@ pub fn price_usage(usage: &mut Value, cost: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fork_keeps_a_numeric_parent_distinct_from_its_text_namesake() {
+        let entries = [
+            object! {type:"message",id:42,parentId:Value::Null,message:{role:"user",content:"original"}},
+            object! {type:"message",id:"42",parentId:Value::Null,message:{role:"user",content:"other"}},
+            object! {type:"message",id:"last",parentId:42,message:{role:"user",content:"draft"}},
+        ];
+        let (parent, draft) = fork_point(&entries, "last").unwrap();
+        assert_eq!(draft, "draft");
+        let branch = crate::session::Session::branch_from_value(
+            std::path::Path::new("."),
+            &entries,
+            None,
+            parent,
+            None,
+        )
+        .unwrap();
+        assert_eq!(branch.history.len(), 1);
+        assert_eq!(branch.history[0]["content"], "original");
+    }
 
     #[test]
     fn injected_user_messages_keep_text_blocks_in_both_projections() {

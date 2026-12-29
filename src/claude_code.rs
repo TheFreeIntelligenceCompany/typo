@@ -294,6 +294,9 @@ pub(crate) struct Known {
     session: String,
     /// The account whose folder holds the conversation; `accounts::FIRST` in older entries.
     pub(crate) account: String,
+    /// The config folder Claude Code kept it in; empty in older entries, which were the first
+    /// account's.
+    pub(crate) folder: String,
     /// The messages Claude was sent.
     count: usize,
     sent: u64,
@@ -319,6 +322,7 @@ impl Known {
             sessionId: self.session.as_str(), messages: self.count, sent: format!("{:016x}", self.sent),
             reply: self.reply.map(|reply| format!("{reply:016x}")),
             account: self.account.as_str(),
+            folder: self.folder.as_str(),
         }
     }
 
@@ -328,13 +332,16 @@ impl Known {
             session: data["sessionId"].as_str()?.to_owned(), count: data["messages"].as_usize()?,
             sent: number(&data["sent"])?, reply: number(&data["reply"]),
             account: data["account"].as_str().filter(|id| !id.is_empty()).unwrap_or(crate::accounts::FIRST).to_owned(),
+            folder: data["folder"].as_str().unwrap_or_default().to_owned(),
         })
     }
 }
 
 /// The conversation to continue on `account`: only that account's own, never one from another
 /// folder. The one that was in use is kept for when its account is chosen again.
-pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String, Known>, account: &str) {
+/// Only one kept in this very folder is continued: an account id alone is not enough, as the
+/// first account's folder comes from the environment and can differ between runs.
+pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String, Known>, account: &str, folder: &str) {
     if known.as_ref().is_some_and(|known| known.account != account) {
         if let Some(previous) = known.take() {
             earlier.insert(previous.account.clone(), previous);
@@ -343,6 +350,19 @@ pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String
     if known.is_none() {
         *known = earlier.remove(account);
     }
+    let same = |known: &Known| known.folder == folder || known.folder.is_empty() && known.account == crate::accounts::FIRST;
+    if known.as_ref().is_some_and(|known| !same(known)) {
+        *known = None;
+    }
+}
+
+/// The folder Claude Code keeps an account's conversations in: its own, or the environment's
+/// `CLAUDE_CONFIG_DIR`, or `~/.claude`.
+pub(crate) fn effective_folder(config: Option<&Path>) -> String {
+    config.map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from))
+        .or_else(|| crate::path_input::home_dir().map(|home| home.join(".claude")))
+        .map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// The account a Host keeps: a subagent keeps the one it began with, the account of its newest
@@ -520,7 +540,7 @@ impl Host {
         // A pinned account that was removed since gives way to the one in use.
         let account = self.pinned.as_ref().and_then(|id| accounts.list.iter().find(|a| &a.id == id)).unwrap_or(accounts.in_use()).clone();
         let config = account.dir.clone();
-        known_for(&mut self.known, &mut self.earlier, &account.id);
+        known_for(&mut self.known, &mut self.earlier, &account.id, &effective_folder(config.as_deref()));
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -1017,7 +1037,8 @@ fn follow(
     let reached = |host: &mut Host, reply: Option<u64>| {
         if let Some(session) = host.claude.as_ref().and_then(|claude| claude.session.clone()) {
             let account = host.claude.as_ref().map(|claude| claude.account_id.clone()).unwrap_or_else(|| crate::accounts::FIRST.into());
-            host.known = Some(Known { session, account, count: messages.len(), sent: digest_all(messages), reply });
+            let folder = effective_folder(host.claude.as_ref().and_then(|claude| claude.config.as_deref()));
+            host.known = Some(Known { session, account, folder, count: messages.len(), sent: digest_all(messages), reply });
             host.settled = true;
         }
     };
@@ -1707,24 +1728,31 @@ mod tests {
     }
 
     #[test]
-    fn a_conversation_belongs_to_its_account() {
+    fn a_conversation_belongs_to_its_account_and_folder() {
         let first = crate::accounts::FIRST;
-        let on = |account: &str, session: &str| Known { session: session.into(), account: account.into(), count: 1, sent: 0, reply: None };
-        // An entry of an older Typo has no account: it is the first account's.
+        let on = |account: &str, session: &str| Known { session: session.into(), account: account.into(), folder: format!("/f/{account}"), count: 1, sent: 0, reply: None };
+        // An entry of an older Typo has no account or folder: it is the first account's.
         let old = object! {sessionId:"s",messages:1,sent:"0000000000000000"};
-        assert_eq!(Known::from_json(&old).unwrap().account, first);
+        let old = Known::from_json(&old).unwrap();
+        assert_eq!((old.account.as_str(), old.folder.as_str()), (first, ""));
+        let (mut known, mut earlier) = (Some(old), BTreeMap::new());
+        known_for(&mut known, &mut earlier, first, "/home/me/.claude");
+        assert!(known.is_some(), "an older entry continues on the first account");
         assert_eq!(Known::from_json(&on("a2", "w").to_json()).unwrap(), on("a2", "w"));
         // Switching to work: personal's conversation is kept, work has none to resume.
         let (mut known, mut earlier) = (Some(on(first, "p")), BTreeMap::new());
-        known_for(&mut known, &mut earlier, "a2");
+        known_for(&mut known, &mut earlier, "a2", "/f/a2");
         assert_eq!((known.clone(), earlier.len()), (None, 1));
         known = Some(on("a2", "w"));
         // Back to personal: its own conversation, never work's.
-        known_for(&mut known, &mut earlier, first);
+        known_for(&mut known, &mut earlier, first, "/f/first");
         assert_eq!(known.as_ref().map(|k| k.session.as_str()), Some("p"));
         assert_eq!(earlier[&"a2".to_owned()].session, "w");
-        known_for(&mut known, &mut earlier, first);
-        assert_eq!(known.as_ref().map(|k| k.session.as_str()), Some("p"));
+        // The same id in another folder (the environment changed, or an id came back): never resumed.
+        known_for(&mut known, &mut earlier, first, "/elsewhere");
+        assert!(known.is_none());
+        known_for(&mut known, &mut earlier, "a2", "/f/another");
+        assert!(known.is_none());
     }
 
     #[test]
@@ -1732,7 +1760,7 @@ mod tests {
         let said = |role: &str, text: &str| object! {role:role,content:[{"type":"text",text:text}]};
         let messages = [said("user", "one"), said("assistant", "on personal"), said("user", "two"), said("assistant", "on work"), said("user", "three")];
         // Personal's Claude had the first two messages.
-        let personal = Known { session: "p".into(), account: crate::accounts::FIRST.into(), count: 1, sent: digest_all(&messages[..1]), reply: Some(digest(&messages[1])) };
+        let personal = Known { session: "p".into(), account: crate::accounts::FIRST.into(), folder: String::new(), count: 1, sent: digest_all(&messages[..1]), reply: Some(digest(&messages[1])) };
         let start = personal.unseen(&messages).unwrap();
         assert_eq!(start, 2, "resumed: only what came after is new");
         let handed = handed_over(&messages[start..]).iter().map(Value::dump).collect::<String>();
@@ -1808,7 +1836,7 @@ mod tests {
         let call = object! {role:"assistant",content:[{"type":"text",text:"Looking."},{"type":"tool_use",id:"t1",name:"read",input:{path:"a"}}]};
         let result = |text: &str| object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t1",content:[{"type":"text",text:text}],is_error:false}]};
         let mut messages = vec![said("user", "one"), call, result("whole file"), said("assistant", "Done."), said("user", "two")];
-        let known = Known { session: "s".into(), account: crate::accounts::FIRST.into(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
+        let known = Known { session: "s".into(), account: crate::accounts::FIRST.into(), folder: String::new(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
         assert_eq!(known.unseen(&messages), Some(4));
         assert_eq!(Known::from_json(&known.to_json()), Some(known.clone()));
         // A shortened old result is the same conversation; other words are not.
@@ -1820,7 +1848,7 @@ mod tests {
         messages[0] = said("user", "other");
         assert_eq!(known.unseen(&messages), None);
         // A stopped reply was never kept: what follows is new.
-        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into(), account: crate::accounts::FIRST.into() };
+        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into(), account: crate::accounts::FIRST.into(), folder: String::new() };
         assert_eq!(stopped.unseen(&[said("user", "one"), said("user", "again")]), Some(1));
     }
 

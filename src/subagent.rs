@@ -3473,7 +3473,6 @@ impl SubagentManager {
         let mut prev_active = self.active_count.fetch_add(1, Ordering::SeqCst);
         // A member of a group has its turn already; a single agent may just have taken the slot.
         while group_member
-            && self.config.max_concurrent > 0
             && prev_active >= self.config.max_concurrent
             && !cancel.aborted()
             && !self.shutdown_flag.load(Ordering::Acquire)
@@ -5843,44 +5842,6 @@ fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> s
 
 #[cfg(test)]
 mod tests {
-    #[cfg(unix)]
-    #[test]
-    fn a_group_launch_with_zero_concurrency_is_refused_instead_of_waiting_forever() {
-        use super::*;
-
-        let manager = SubagentManager::new(
-            SubagentConfig { max_concurrent: 0, ..Default::default() },
-            std::env::current_dir().unwrap(),
-            "sess-zero-group-limit".into(),
-            None,
-        ).unwrap();
-        let cancel = Cancellation::default();
-        let child_manager = manager.clone();
-        let child_cancel = cancel.clone();
-        let (sent, received) = std::sync::mpsc::channel();
-        let worker = std::thread::spawn(move || {
-            let result = child_manager.execute_one(
-                &object! {task: "work"},
-                &[],
-                &test_provider(),
-                &child_cancel,
-                LaunchKind::Member(0),
-                |_| {},
-            ).map_err(|error| error.to_string());
-            let _ = sent.send(result);
-        });
-        let response = received.recv_timeout(Duration::from_secs(10));
-        if response.is_err() {
-            cancel.abort();
-        }
-        worker.join().unwrap();
-        let error = response.expect("a zero-cap launch should refuse promptly").unwrap_err();
-        assert!(error.contains("Maximum concurrent subagents (0)"), "{error}");
-        assert_eq!(manager.active_count.load(Ordering::SeqCst), 0);
-        assert_eq!(manager.total_spawned.load(Ordering::SeqCst), 0);
-        manager.shutdown();
-    }
-
     #[test]
     fn a_message_taken_in_while_stopping_is_not_read() {
         let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-read".into(), None).unwrap();

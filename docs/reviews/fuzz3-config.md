@@ -67,4 +67,4 @@ The regression test inspected the actual built prompt with a harmless sentinel; 
 - The full integration suite was not run. `cargo fmt --all -- --check` could not check the workspace cleanly because vendored modules referenced by the formatter are absent and vendored sources already differ from rustfmt output; no formatting changes from that command were retained.
 
 
-Lead review: refusing every link would have broken `CLAUDE.md` linked to `AGENTS.md`. In a project that is not trusted, a link may now lead to another instruction file or stay in its folder.
+Lead review: refusing every link would have broken `CLAUDE.md` linked to `AGENTS.md`. In a project that is not trusted, a link may now lead to a Markdown file or stay in its folder.

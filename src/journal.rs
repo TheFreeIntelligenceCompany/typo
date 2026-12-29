@@ -114,7 +114,7 @@ impl JournalConfig {
             return Self::default();
         };
         let path = dir.join("settings.json");
-        let Ok(text) = fs::read_to_string(path) else {
+        let Ok(text) = resources::read_regular(&path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()) else {
             return Self::default();
         };
         let Ok(parsed) = json::parse(&text) else {

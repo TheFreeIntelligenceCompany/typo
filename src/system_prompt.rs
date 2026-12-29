@@ -64,13 +64,17 @@ fn context_path(dir: &Path) -> Option<PathBuf> {
     .find(|p| p.is_file())
 }
 
-/// A link from a project folder may lead to another instruction file (`CLAUDE.md` to
-/// `AGENTS.md`) or stay in its folder. Any other target, such as a key in the home folder,
+/// A link from a project folder may lead to another Markdown file (`CLAUDE.md` to `AGENTS.md`,
+/// or to shared rules) or stay in its folder. Any other target, such as a key in the home folder,
 /// would be sent to the provider without the user having approved the project.
 fn leads_out(path: &Path, dir: &Path) -> bool {
     let Ok(target) = path.canonicalize() else { return true };
-    let named = target.file_name().and_then(|n| n.to_str()).is_some_and(|n| CONTEXT_FILES.contains(&n));
-    !named && !dir.canonicalize().is_ok_and(|dir| target.starts_with(dir))
+    let markdown = target.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    let out = !markdown && !dir.canonicalize().is_ok_and(|dir| target.starts_with(dir));
+    if out {
+        eprintln!("Warning: {} was not read: it links to a file outside this project that is not Markdown", path.display());
+    }
+    out
 }
 
 /// In a nested linked worktree, the checked-out instruction file shadows its main-tree copy.

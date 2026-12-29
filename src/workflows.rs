@@ -465,9 +465,9 @@ impl WorkflowSpec {
         // Compute transitive upstream dependencies per step and ensure every {{steps.<id>}}
         // reference points to an actual upstream dependency.
         let by_id: BTreeMap<&str, &WorkflowStep> = self.steps.iter().map(|s| (s.id.as_str(), s)).collect();
-        let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for step in &self.steps {
-            if referenced_step_ids(&step.prompt).is_empty() {
+            let references = referenced_step_ids(&step.prompt);
+            if references.is_empty() {
                 continue;
             }
             let mut seen = BTreeSet::new();
@@ -481,12 +481,8 @@ impl WorkflowSpec {
                     }
                 }
             }
-            ancestors.insert(step.id.as_str(), seen);
-        }
-        for step in &self.steps {
-            let Some(allowed) = ancestors.get(step.id.as_str()) else { continue };
-            for referenced in referenced_step_ids(&step.prompt) {
-                if !allowed.contains(referenced.as_str()) {
+            for referenced in references {
+                if !seen.contains(referenced.as_str()) {
                     return Err(format!(
                         "Step \"{}\" references {{{{steps.{referenced}}}}}, which is not an upstream dependency (add \"{referenced}\" to dependsOn)",
                         step.id
@@ -1762,7 +1758,7 @@ mod tests {
     fn a_long_chain_of_steps_is_checked_in_a_moment() {
         let spec = chain(3000);
         let start = std::time::Instant::now();
-        let _ = WorkflowSpec::from_json(&spec);
+        WorkflowSpec::from_json(&spec).unwrap();
         let took = start.elapsed();
         eprintln!("chain 3000 took {took:?}");
         assert!(took < std::time::Duration::from_secs(5), "3000 chained steps took {took:?} to check");

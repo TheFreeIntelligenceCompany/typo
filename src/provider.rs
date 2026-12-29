@@ -34,8 +34,8 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
     truncate_error_body(body)
 }
 
-/// A provider may repeat the key it was sent. Taken out of the finished message, where JSON
-/// escapes are already read.
+/// A provider may repeat the key it was sent. Taken out of what it answered, which is also kept
+/// for diagnosis, and of the finished message, where JSON escapes are already read.
 fn without_key(error: Error, key: &str) -> Error {
     let text = error.to_string();
     if key.is_empty() || !text.contains(key) { error } else { text.replace(key, "[key hidden]").into() }
@@ -1481,7 +1481,10 @@ fn complete_inner(
                         saw_http_error = true;
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
-                        let body = String::from_utf8_lossy(&body);
+                        let mut body = String::from_utf8_lossy(&body);
+                        if !key.is_empty() && body.contains(&*key) {
+                            body = body.replace(&*key, "[key hidden]").into();
+                        }
                         if let Some(paid) = &paid {
                             may_be_paid = headers["x-should-retry"] == "false";
                             if status == 409 {
@@ -1543,6 +1546,7 @@ fn complete_inner(
                     headerless,
                     options.sdk_hooks,
                 )
+                .map_err(|error| without_key(error, &key))
             };
             response = if let Some(hooks) = fetch_hooks {
                 match hooks.fetch_stream(

@@ -608,7 +608,7 @@ fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &
     // An object id can be a file's or a folder's: only commits, ranges of them, paths that are
     // here, and `HEAD:src/lib.rs`, a file judged by its name.
     let commit = |rev: &str| rev.is_empty() || git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")]).is_some();
-    let (mut listed, mut files) = (Vec::new(), 0);
+    let (mut revs, mut paths, mut files) = (Vec::new(), Vec::new(), 0);
     for operand in operands {
         if operand.contains(':') {
             if git(&["cat-file", "-t", operand]).is_none_or(|kind| kind != b"blob\n") {
@@ -618,18 +618,23 @@ fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &
             continue;
         }
         match std::fs::symlink_metadata(root.join(operand)) {
-            Ok(meta) => files += usize::from(!meta.is_dir()),
-            Err(_) if operand.replace("...", "..").split("..").all(commit) => {}
+            Ok(meta) => {
+                files += usize::from(!meta.is_dir());
+                paths.push(*operand);
+            }
+            Err(_) if operand.replace("...", "..").split("..").all(commit) => revs.push(*operand),
+            // A deleted file: a plain name that is no object.
+            Err(_) if !operand.contains("..") && !operand.contains(['^', '~', '@', '*', '?', '[']) && git(&["rev-parse", "--verify", "--quiet", "--end-of-options", operand]).is_none() => {
+                paths.push(*operand);
+            }
             Err(_) => return hidden,
         }
-        listed.push(*operand);
     }
     if sub == "log" {
         // Listing every commit's files could take minutes: named files only.
-        let folder = listed.iter().any(|o| root.join(o).is_dir());
-        return if files > 0 && !folder { None } else { hidden };
+        return if files > 0 && files == paths.len() { None } else { hidden };
     }
-    if listed.is_empty() && files > 0 || parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) {
+    if revs.is_empty() && paths.is_empty() && files > 0 || parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) {
         return None;
     }
     let mut args = vec!["--literal-pathspecs", sub, "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"];
@@ -638,7 +643,9 @@ fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &
     } else if parsed.has(&["--cached", "--staged"]) {
         args.push("--cached");
     }
-    args.extend(listed);
+    args.extend(revs);
+    args.push("--");
+    args.extend(paths);
     let Some(names) = git(&args) else { return hidden };
     names.split(|b| *b == 0).any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted)).then_some(hidden).flatten()
 }

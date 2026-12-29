@@ -71,3 +71,6 @@ Repeated the uncovered workflow and agent cases with no provider credentials or 
 - The seeded review/plan payloads and review double-submit, missing-submit, wrong-task-number, unknown-task and send-back tests produced no further finding. A direct planner capture test also confirmed a second successful `submit_plan` is rejected; missing planner submission is covered by `planner_result_validation_only_applies_to_captured_planners`.
 - The 100,000-step case tested validation only; executing that many steps was not attempted because it would require model-backed agents.
 - No authenticated provider was available, so the complete planner/worker/reviewer loop and cancellation while a provider is actively responding were not run. No tmux/PTY session exercised the interactive `/workflow` UI. Cross-platform lock behavior was not tested here.
+
+
+Lead review: the zero `maxSubagents` fix was left out. Settings already turn `0` into the default of 100, so the wait could not happen.

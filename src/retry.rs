@@ -12,7 +12,7 @@ static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Tries when told to slow down while agents share one account's limit.
 const CROWD_RETRIES: u32 = 8;
-static SLOW_DOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rate.?limit|too many requests|429").unwrap());
+static SLOW_DOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rate.?limit|too many requests|(?:^|[^0-9])429(?:[^0-9]|$)").unwrap());
 
 /// Whether trying again can help with this error.
 pub(crate) fn retryable(error: &str) -> bool {

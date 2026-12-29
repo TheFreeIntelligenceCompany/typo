@@ -782,7 +782,7 @@ fn drive(
         let grow = grown_by(grown.map(|start| start.elapsed()), still);
         let same = last.as_ref().is_some_and(|(seen, minute, at)| *seen == live && *minute == now / 60 && *at == size);
         if dirty || grow < 1.0 || !same {
-            dirty = false;
+            let moved = std::mem::take(&mut dirty);
             let (width, h) = size;
             height = h;
             let mut all = self::items(saved, &live, now, offset, grow);
@@ -801,6 +801,10 @@ fn drive(
                 if let Some(i) = exact.or_else(|| id.and_then(|id| items.iter().position(|it| it.id == id || index_of(&it.id).is_some_and(|n| Some(n) == index_of(&id))))) {
                     index = i;
                 }
+            }
+            // Rows that came or went by themselves do not move the choice to another account.
+            if !moved && let Some(i) = items.iter().position(|it| Some(&it.id) == chosen.as_ref()) {
+                index = i;
             }
             index = index.min(items.len().saturating_sub(1));
             chosen = items.get(index).map(|i| i.id.clone());

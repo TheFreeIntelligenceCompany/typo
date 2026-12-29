@@ -514,6 +514,8 @@ impl Response {
             return Err("Request was aborted".into());
         }
         let reason = self.stop()?;
+        // A tool block that never ended was not sent whole.
+        self.cut_off_call |= self.open.values().any(|i| matches!(self.blocks[*i], Block::Tool { .. }));
         let message = object! {role:"assistant",content:self.blocks.iter().map(Block::value).collect::<Vec<_>>()};
         let reply =
             crate::session_message::decode(&message)?.ok_or("Missing Bedrock assistant message")?;

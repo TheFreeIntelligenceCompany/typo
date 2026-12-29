@@ -330,8 +330,9 @@ pub(crate) fn add(doc: &mut Value, provider: &str, sign_in: &Value, use_it: bool
         return Ok(Added::Updated(id));
     }
     let id = new_id(doc, provider, sign_in);
-    let count = accounts(doc, provider).list.len();
-    let entry = entry_for(sign_in, &default_name(sign_in, count + 1));
+    let list = accounts(doc, provider).list;
+    let name = crate::accounts::distinct_name(default_name(sign_in, list.len() + 1), |name| list.iter().any(|account| account.name == name));
+    let entry = entry_for(sign_in, &name);
     if in_use(doc, provider).is_none() && !doc[provider].is_object() {
         doc[provider] = sign_in.clone();
         let mut entry = entry;

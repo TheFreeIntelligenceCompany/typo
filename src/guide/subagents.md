@@ -6,7 +6,7 @@ Subagents run a focused task in their own context, in parallel. They are on by d
 - `wait_subagent` waits for, inspects or aborts them; without a name it returns as soon as some background agents finish, or you type a message, with the results the model does not have yet; `action: "wait_all"` waits for every one
 - `send_message` and `list_peers` let agents talk to each other; `--peer-bus` connects separate Typo sessions in the same folder
 
-Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). Setting `maxSubagents` to `0` disables launches, including workflow steps and the built-in `build`; they fail promptly instead of waiting for a slot. Only single agents, including `tasks` started with `background: true`, can start agents of their own; members of a group or of `build` cannot. All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
+Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running at once and 1000 in total (`maxSubagents` and `maxSubagentsTotal` in `settings.json`). Only single agents, including `tasks` started with `background: true`, can start agents of their own; members of a group or of `build` cannot. All Typo sessions on this computer share one line per provider: when the provider says to slow down, requests wait for their turn. Several API keys for one provider share the work.
 
 ## Rights
 

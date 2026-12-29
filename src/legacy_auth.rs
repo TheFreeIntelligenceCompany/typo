@@ -4,7 +4,7 @@ use json::{JsonValue as Value, object};
 use std::{fs, path::Path};
 
 fn read(path: &Path) -> Result<Value, Error> {
-    let text = fs::read_to_string(path)?;
+    let text = String::from_utf8(resources::read_regular(path)?)?;
     Ok(json::parse(text.strip_prefix('\u{feff}').unwrap_or(&text))?)
 }
 

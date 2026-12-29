@@ -216,9 +216,25 @@ enum Picked {
     New,
 }
 
-/// The list of folders, shown at once by their short paths; an email takes a path's place as
-/// Claude Code says it. Esc works throughout. Enter on a folder waits, still answering keys,
-/// only for what the check for an account that is already here needs.
+const ADD_TITLE: &str = "Add another Claude account";
+
+/// The list's labels now: a folder's email once Claude Code said it, else its short path;
+/// then the row to sign in to a new one.
+fn labels_now(home: &Path, found: &[PathBuf], answers: &[Option<Option<accounts::Status>>]) -> Vec<String> {
+    found.iter().enumerate().map(|(i, folder)| match answers[i].as_ref().and_then(|a| a.as_ref()).and_then(accounts::Status::email_shown) {
+        Some(email) => email,
+        None => shown(home, folder),
+    }).chain([NEW.to_owned()]).collect()
+}
+
+fn title_now(answers: &[Option<Option<accounts::Status>>]) -> String {
+    if answers.iter().any(Option::is_none) { format!("{ADD_TITLE}\nAsking Claude Code which account each folder holds…") } else { ADD_TITLE.to_owned() }
+}
+
+/// The list of folders, shown at once by their short paths, in the same menu as every other:
+/// typing filters it. An email takes a path's place as Claude Code says it, and the selection
+/// stays on its entry. Esc works throughout. After Enter on a folder, only what the check for an
+/// account that is already here needs is waited for, and Esc still goes back.
 fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked, Vec<(String, accounts::Status)>)>, Error> {
     let total = found.len();
     // Saved accounts whose answer is not known yet are asked after the folders shown.
@@ -236,57 +252,44 @@ fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked
     }
     let asking = Asking::start(ask);
     let mut answers: Vec<Option<Option<accounts::Status>>> = vec![None; total + saved_ids.len()];
+    let picked = {
+        let _esc = crate::modal::esc_says("back");
+        let mut refresh = || {
+            let mut changed = false;
+            while let Ok((at, status)) = asking.answers.try_recv() {
+                answers[at] = Some(status);
+                changed = true;
+            }
+            changed.then(|| (title_now(&answers[..total]), labels_now(home, found, &answers)))
+        };
+        let first = (title_now(&vec![None; total]), labels_now(home, found, &vec![None; total]));
+        crate::session_picker::select_live(&first.0, &first.1, &mut refresh)?
+    };
+    let Some(at) = picked else { return Ok(None) };
+    if at == total {
+        return Ok(Some((Picked::New, known_saved)));
+    }
+    // Enter on a folder: its answer, and the saved accounts' when it names an email.
     let mut term = Terminal::open(Mode::Selector)?;
     let _esc = crate::modal::esc_says("back");
-    let (mut cursor, mut waiting) = (0usize, None::<usize>);
     loop {
-        while let Ok((at, status)) = asking.answers.try_recv() {
-            answers[at] = Some(status);
+        while let Ok((i, status)) = asking.answers.try_recv() {
+            answers[i] = Some(status);
         }
-        if let Some(at) = waiting {
-            let saved_known = answers[total..].iter().all(Option::is_some);
-            match &answers[at] {
-                // Without an email nothing can be the same account: no need to wait for the rest.
-                Some(None) => return Ok(Some((Picked::Folder(at, None), known_saved))),
-                Some(Some(status)) if status.email.is_none() || saved_known => {
-                    known_saved.extend(saved_ids.iter().zip(&answers[total..]).filter_map(|(id, answer)| Some((id.clone(), answer.clone()??))));
-                    return Ok(Some((Picked::Folder(at, Some(status.clone())), known_saved)));
-                }
-                _ => {}
-            }
-        }
-        let labels: Vec<String> = found.iter().enumerate().map(|(i, folder)| match answers[i].as_ref().and_then(|a| a.as_ref()).and_then(accounts::Status::email_shown) {
-            Some(email) => email,
-            None => shown(home, folder),
-        }).chain([NEW.to_owned()]).collect();
-        let layout = crate::modal::Layout::of(&term);
-        let mut modal = crate::modal::Modal { title: "Add another Claude account".to_owned(), hint: term.selection_hint("choose", true), ..crate::modal::Modal::default() };
-        if waiting.is_some() {
-            modal.rows.push(crate::canvas::muted("Checking whether it is already here…"));
-            modal.rows.push(String::new());
-        } else if answers[..total].iter().any(Option::is_none) {
-            modal.rows.push(crate::canvas::muted("Asking Claude Code which account each folder holds…"));
-            modal.rows.push(String::new());
-        }
-        let height = layout.rows.saturating_sub(modal.rows.len()).max(1);
-        modal.min_rows = layout.rows;
-        cursor = cursor.min(labels.len() - 1);
-        let start = cursor.saturating_sub(height - 1);
-        for (row, label) in labels.iter().enumerate().skip(start).take(height) {
-            modal.rows.push(crate::modal::choice(label, row == cursor, layout.width));
-        }
-        modal.draw(&mut term)?;
-        match term.wait_key(std::time::Duration::from_millis(100))? {
-            Some(Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete) => return Ok(None),
-            Some(Key::Up) if waiting.is_none() => cursor = (cursor + labels.len() - 1) % labels.len(),
-            Some(Key::Down) if waiting.is_none() => cursor = (cursor + 1) % labels.len(),
-            Some(Key::Enter) if waiting.is_none() => {
-                if cursor == total {
-                    return Ok(Some((Picked::New, known_saved)));
-                }
-                waiting = Some(cursor);
+        match &answers[at] {
+            // Without an email nothing can be the same account: no need to wait for the rest.
+            Some(None) => return Ok(Some((Picked::Folder(at, None), known_saved))),
+            Some(Some(status)) if status.email.is_none() || answers[total..].iter().all(Option::is_some) => {
+                known_saved.extend(saved_ids.iter().zip(&answers[total..]).filter_map(|(id, answer)| Some((id.clone(), answer.clone()??))));
+                return Ok(Some((Picked::Folder(at, Some(status.clone())), known_saved)));
             }
             _ => {}
+        }
+        let mut modal = crate::modal::Modal { title: ADD_TITLE.to_owned(), hint: format!("{} back", term.key_label(Key::Cancel, "Esc")), ..crate::modal::Modal::default() };
+        modal.rows.push(crate::canvas::muted("Checking whether it is already here…"));
+        modal.draw(&mut term)?;
+        if matches!(term.wait_key(std::time::Duration::from_millis(100))?, Some(Key::Cancel | Key::Interrupt | Key::Eof)) {
+            return Ok(None);
         }
     }
 }
@@ -393,6 +396,23 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
 #[cfg(test)]
 mod order_tests {
     use super::*;
+
+    #[test]
+    fn typing_in_the_add_list_finds_the_row_typed() {
+        let home = Path::new("/home/me");
+        let found = vec![home.join(".claude-work"), home.join(".claude-old")];
+        let mut answers = vec![None, None];
+        let labels = labels_now(home, &found, &answers);
+        assert_eq!(labels, ["~/.claude-work", "~/.claude-old", NEW]);
+        // As the menu filters: "Sign in to a new" leaves the row to sign in, not the first folder.
+        assert_eq!(crate::session_picker::finds(&labels, "Sign in to a new"), [2]);
+        // An email arrives: same rows in the same order, the new words found by the filter.
+        answers[1] = Some(Some(accounts::Status { signed_in: true, email: Some("me@work.example".into()), plan: None, org: None }));
+        let labels = labels_now(home, &found, &answers);
+        assert_eq!(labels.len(), 3);
+        assert_eq!(crate::session_picker::finds(&labels, "work.example"), [1]);
+        assert!(title_now(&[None]).contains("Asking") && title_now(&[Some(None)]) == ADD_TITLE);
+    }
 
     #[test]
     fn folders_are_asked_in_the_background_and_stop_when_the_list_closes() {

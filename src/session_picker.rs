@@ -2302,6 +2302,18 @@ fn opens_key_field(label: &str) -> bool {
         .any(|row| label.starts_with(row))
 }
 
+/// What a live list is told now and then: a new title and labels, or `None` for no change.
+/// The labels keep their order and number; only their words change.
+pub(crate) type Refresh<'a> = &'a mut dyn FnMut() -> Option<(String, Vec<String>)>;
+
+/// The provider picker for a list whose labels fill in while it is open, such as emails that
+/// arrive one by one. Typing filters it as in every menu; the selection stays on its entry and
+/// the filter applies again to the new words. Esc with a search clears it first.
+pub(crate) fn select_live(title: &str, labels: &[String], refresh: Refresh<'_>) -> Result<Option<usize>, Error> {
+    Ok(select_preference_live(crate::terminal::Mode::Selector, title, labels, &[], &mut String::new(), None, false, Some(refresh))?
+        .map(|(index, _)| index))
+}
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -2311,9 +2323,25 @@ fn select_preference(
     current: Option<usize>,
     new: bool,
 ) -> Result<Option<(usize, bool)>, Error> {
+    select_preference_live(mode, title, labels, scoped, query, current, new, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_preference_live(
+    mode: crate::terminal::Mode,
+    title: &str,
+    labels: &[String],
+    scoped: &[bool],
+    query: &mut String,
+    current: Option<usize>,
+    new: bool,
+    mut refresh: Option<Refresh<'_>>,
+) -> Result<Option<(usize, bool)>, Error> {
     let thinking = mode == crate::terminal::Mode::ThinkingSelector;
     let mut term = Terminal::open(mode)?;
-    let search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
+    let mut title = title.to_owned();
+    let mut labels: Vec<String> = labels.to_vec();
+    let mut search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
     let has_scope = scoped.iter().any(|&included| included);
     let mut only_scoped = has_scope;
     let mut highlight_current = true;
@@ -2439,7 +2467,21 @@ fn select_preference(
             modal.rows.push(crate::canvas::muted(&format!("{empty}. Ctrl+U clears the search.")));
         }
         modal.draw(&mut term)?;
-        let key = term.key()?;
+        let key = match refresh.as_mut() {
+            None => term.key()?,
+            Some(refresh) => match term.wait_key(std::time::Duration::from_millis(100))? {
+                Some(key) => key,
+                None => {
+                    if let Some((now_title, now)) = refresh().filter(|(_, now)| now.len() == labels.len()) {
+                        title = now_title;
+                        search = now.iter().map(|s| s.to_lowercase()).collect();
+                        labels = now;
+                        retain_selection = rows.get(cursor).map(|r| r.0);
+                    }
+                    continue;
+                }
+            },
+        };
         if !matches!(key, Key::Resize) {
             key_note.clear();
         }
@@ -2448,7 +2490,11 @@ fn select_preference(
                 only_scoped = !only_scoped;
                 highlight_current = true;
             }
-
+            // A live list clears its search first; Esc again goes back.
+            Key::Cancel if refresh.is_some() && !query.is_empty() => {
+                retain_selection = rows.get(cursor).map(|r| r.0);
+                query.clear();
+            }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             key @ (Key::Enter | Key::Sort) => {
                 if let Some(&(i, _)) = rows.get(cursor) {

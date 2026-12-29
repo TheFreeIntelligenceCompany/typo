@@ -55,6 +55,7 @@ Repeated the uncovered workflow and agent cases with no provider credentials or 
 | Built CLI `workflow status` over malformed/damaged run files | 320 cases, seed `0x3f20a5c1`, plus 900 cases, seed `0x5ca1b1e2`; no signaled process |
 | Built CLI `workflow show` with hostile names | 120 names, seed `0x3f20a5c1`; no signaled process |
 | Run lock held by one process while a second attempts the same resume lock | One child/parent race; second was refused and lock was available after child exit |
+| Repeated successful planner submission event | `a_planner_cannot_submit_two_successful_plans` passed |
 | Project workflow symlink save and untrusted project scan | Real temporary filesystem; save refused without changing link target, untrusted workflow stayed hidden |
 | Group result size with 100 agents and 16 KiB outputs | Existing `a_large_group_does_not_flood_the_conversation` test passed in the full library suite |
 | Locked library suite | 2,348 passed, 15 ignored, 0 failed |
@@ -67,6 +68,6 @@ Repeated the uncovered workflow and agent cases with no provider credentials or 
 
 ### Dropped and not run
 
-- The seeded review/plan payloads and existing double-submit, missing-submit, wrong-task-number, unknown-task and send-back tests produced no further finding.
+- The seeded review/plan payloads and review double-submit, missing-submit, wrong-task-number, unknown-task and send-back tests produced no further finding. A direct planner capture test also confirmed a second successful `submit_plan` is rejected; missing planner submission is covered by `planner_result_validation_only_applies_to_captured_planners`.
 - The 100,000-step case tested validation only; executing that many steps was not attempted because it would require model-backed agents.
 - No authenticated provider was available, so the complete planner/worker/reviewer loop and cancellation while a provider is actively responding were not run. No tmux/PTY session exercised the interactive `/workflow` UI. Cross-platform lock behavior was not tested here.

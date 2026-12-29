@@ -12,6 +12,7 @@
 //!   embedded Rust SDK usage and deterministic tests.
 
 pub(crate) mod answer;
+use crate::permissions::PromptChoice;
 pub(crate) mod ask;
 pub(crate) mod git_inspect;
 mod group;
@@ -659,6 +660,8 @@ pub struct SubagentRecord {
     pub(crate) in_line: bool,
     /// Approximate streamed characters (thinking + text + tool args) for live token telemetry.
     pub(crate) stream_chars: usize,
+    /// Permission questions the coordinator answered for this agent, newest last.
+    pub(crate) answered: Vec<answer::Answered>,
 }
 
 impl SubagentRecord {
@@ -945,6 +948,11 @@ pub struct SubagentManager {
     held: Mutex<Vec<MessageEnvelope>>,
     /// The parent's current provider and tools, which a continued child may not exceed.
     parent_scope: Mutex<Option<(String, Vec<String>)>>,
+    /// The parent session's own model, which answers its agents' routine questions.
+    /// `None` (no connection, a client that answers approvals itself) sends every question up.
+    coordinator: Mutex<Option<answer::Coordinator>>,
+    /// The user's own recent messages, given to the coordinator.
+    user_said: Mutex<Vec<String>>,
     max_depth_limit: std::sync::atomic::AtomicU32,
     cwd: PathBuf,
     rule_anchor: std::sync::OnceLock<PathBuf>,
@@ -1031,6 +1039,8 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            coordinator: Mutex::default(),
+            user_said: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1135,6 +1145,8 @@ impl SubagentManager {
             working: Default::default(),
             held: Mutex::default(),
             parent_scope: Mutex::default(),
+            coordinator: Mutex::default(),
+            user_said: Mutex::default(),
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
@@ -1463,6 +1475,7 @@ impl SubagentManager {
                 sent: None,
                 in_line: false,
                 stream_chars: 0,
+                answered: Vec::new(),
                 id: id.to_owned(),
                 handle: d["handle"].as_str().unwrap_or(id).to_owned(),
                 role: d["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -1756,6 +1769,85 @@ impl SubagentManager {
     /// Search tools a read-only child gets although a parent with a shell does not list them.
     pub(crate) fn set_search_tools(&self, names: &[&'static str]) {
         *self.search_tools.lock().unwrap() = names.to_vec();
+    }
+
+    /// The parent session's model for answering its agents' questions, or `None` to send
+    /// every question to the user (or deny it where nobody can be asked).
+    pub(crate) fn set_coordinator(&self, coordinator: Option<answer::Coordinator>) {
+        *self.coordinator.lock().unwrap() = coordinator;
+    }
+
+    /// The user's own recent messages in this session, for the coordinator.
+    pub(crate) fn set_user_said(&self, said: Vec<String>) {
+        *self.user_said.lock().unwrap() = said;
+    }
+
+    /// One permission question from an agent, from either kind of child. Hard rules
+    /// first; then, for a routine call, the parent session's model; then the user.
+    /// The coordinator's answer is AllowOnce or Deny with a reason, never a session grant.
+    #[allow(clippy::too_many_arguments)]
+    fn answer_child<F: Fn(Value)>(
+        &self,
+        spec: &ChildLaunchSpec,
+        tool: &str,
+        args: &Value,
+        reason: &str,
+        mode_only: bool,
+        stopped: &dyn Fn() -> bool,
+        on_update: &F,
+    ) -> (PromptChoice, Option<String>) {
+        let tool = &*crate::interactive::strip_ansi_and_controls(tool, false);
+        if !spec.policy.can_ask || stopped() {
+            return (PromptChoice::Deny, None);
+        }
+        let coordinator = self.coordinator.lock().unwrap().clone();
+        let why = match answer::must_ask_user(tool, args, &spec.cwd, mode_only) {
+            Some(why) => why,
+            None => match &coordinator {
+                None => String::new(),
+                Some(coordinator) => {
+                    self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("checking with Typo: {tool}")), on_update);
+                    let prompt = answer::prompt(&self.user_said.lock().unwrap(), &spec.task, &spec.cwd, tool, args);
+                    let verdict = answer::ask_coordinator(coordinator, &prompt, stopped);
+                    match (answer::choice(&verdict), verdict) {
+                        (Some(choice), answer::Verdict::Allow(why) | answer::Verdict::Deny(why)) => {
+                            let entry = answer::Answered {
+                                tool: tool.to_owned(),
+                                summary: answer::summary(tool, args),
+                                allowed: choice != PromptChoice::Deny,
+                                reason: why.clone(),
+                            };
+                            self.update_record_and_emit(&spec.id, None, |r| {
+                                answer::remember(&mut r.answered, entry.clone());
+                                r.active_tool = Some(tool.to_owned());
+                            }, on_update);
+                            return (choice, (choice == PromptChoice::Deny).then_some(why));
+                        }
+                        (_, answer::Verdict::AskUser(why) | answer::Verdict::Allow(why) | answer::Verdict::Deny(why)) => why,
+                    }
+                }
+            },
+        };
+        if stopped() {
+            return (PromptChoice::Deny, None);
+        }
+        self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("waiting for your approval: {tool}")), on_update);
+        let shown = match (reason.trim(), why.trim()) {
+            (r, "") => r.to_owned(),
+            ("", w) => w.to_owned(),
+            (r, w) => format!("{r}\n{w}"),
+        };
+        let choice = crate::permissions::prompt_child_approval(
+            &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
+            &spec.cwd,
+            tool,
+            args,
+            &shown,
+            stopped,
+        )
+        .unwrap_or(PromptChoice::Deny);
+        self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
+        (choice, None)
     }
 
     pub(crate) fn set_parent_scope(&self, provider: String, tools: Vec<String>) {
@@ -2116,6 +2208,7 @@ impl SubagentManager {
             sent: None,
             in_line: false,
             stream_chars: 0,
+            answered: Vec::new(),
             id: id.clone(),
             handle: item["handle"].as_str().unwrap_or(&id).to_owned(),
             role: item["role"].as_str().unwrap_or("Subagent").to_owned(),
@@ -3476,6 +3569,7 @@ impl SubagentManager {
             sent: None,
             in_line: false,
             stream_chars: 0,
+            answered: Vec::new(),
             id: id.clone(),
             handle: handle.clone(),
             role: role.clone(),
@@ -4222,27 +4316,15 @@ impl SubagentManager {
             if !spec.policy.can_ask || cancel.aborted() {
                 return false;
             }
-            self.update_record_and_emit(
-                &spec.id,
-                None,
-                |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
-                on_update,
-            );
             asking.store(true, Ordering::Relaxed);
-            let choice = crate::permissions::prompt_child_approval(
-                &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
-                &spec.cwd,
-                tool,
-                args,
-                "",
-                &|| cancel.aborted(),
-            );
+            // An outside harness says only that it wants approval, not why: never a
+            // routine mode question, so the hard rules send it to the user.
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, &|| cancel.aborted(), on_update);
             asking.store(false, Ordering::Relaxed);
-            self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(tool.to_owned()), on_update);
-            if matches!(choice, Ok(crate::permissions::PromptChoice::AllowSession)) {
+            if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
-            choice.is_ok_and(|c| c != crate::permissions::PromptChoice::Deny)
+            choice != crate::permissions::PromptChoice::Deny
         };
         let ctx = crate::harness::HarnessLaunchContext {
             harness_id: harness_spec.id.clone(),
@@ -4731,39 +4813,28 @@ impl SubagentManager {
                 }
                 Some("permission_request") => {
                     let tool = event["toolName"].as_str().unwrap_or("tool");
-                    let who = spec.shown_name();
-                    self.update_record_and_emit(
-                        &spec.id,
-                        None,
-                        |r| r.active_tool = Some(format!("waiting for your approval: {tool}")),
-                        on_update,
-                    );
                     asking.store(true, Ordering::Relaxed);
-                    let choice = if spec.policy.can_ask && !cancel.aborted() {
-                        crate::permissions::prompt_child_approval(
-                            &crate::interactive::strip_ansi_and_controls(&who, false),
-                            &spec.cwd,
-                            tool,
-                            &event["args"],
-                            event["reason"].as_str().unwrap_or(""),
-                            &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
-                        )
-                        .unwrap_or(crate::permissions::PromptChoice::Deny)
-                    } else {
-                        crate::permissions::PromptChoice::Deny
-                    };
-                    asking.store(false, Ordering::Relaxed);
-                    self.update_record_and_emit(
-                        &spec.id,
-                        None,
-                        |r| r.active_tool = Some(tool.to_owned()),
+                    // Only a child that says the permission mode alone asked may be answered
+                    // by the coordinator; a missing field means the user is asked.
+                    let (choice, refusal) = self.answer_child(
+                        spec,
+                        tool,
+                        &event["args"],
+                        event["reason"].as_str().unwrap_or(""),
+                        event["modeOnly"] == true,
+                        &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),
                         on_update,
                     );
+                    asking.store(false, Ordering::Relaxed);
                     let reply = object! {
                         "type": "permission_response",
                         id: event["id"].clone(),
                         choice: ask::choice_word(choice),
                     };
+                    let mut reply = reply;
+                    if let Some(why) = refusal {
+                        reply["reason"] = why.into();
+                    }
                     if let Ok(mut guard) = child_stdin.lock()
                         && let Some(stdin) = guard.as_mut()
                     {

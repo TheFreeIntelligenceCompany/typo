@@ -320,6 +320,13 @@ pub struct Agent {
     pub(crate) freehand: crate::freehand::FreehandState,
 }
 
+/// What a child agent reads when its parent's coordinator refused a call.
+pub(crate) fn refused_by_coordinator(tool_name: &str, why: &str) -> String {
+    format!(
+        "Typo, answering for the user, refused this `{tool_name}` call, so it did not run: {why} Choose another way that stays within your task, or say in your result what you needed."
+    )
+}
+
 pub(crate) type PermissionPrompter = std::sync::Arc<
     // (tool call id, tool, arguments, why it asks, cancel)
     dyn Fn(&Value, &str, &Value, &str, &provider::Cancellation) -> Result<crate::permissions::PromptChoice, Error>
@@ -7808,6 +7815,8 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
+        // Only a question the permission mode alone raised may be answered by the parent's model.
+        let mode_only = hook.is_none() && room_approval.is_none() && build_step.is_none() && self.permissions.ask.is_empty();
         let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -7852,7 +7861,10 @@ impl Agent {
             .then(|| tools::AskedWrite::new(&self.settings.shell.cwd, arguments))
             .flatten();
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
-            prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel)?
+            crate::subagent::ask::set_mode_only(mode_only);
+            let choice = prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel);
+            crate::subagent::ask::set_mode_only(false);
+            choice?
         } else if self.interactive_prompt_available {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel, &self.reply_cancel)?
         } else {
@@ -7871,6 +7883,11 @@ impl Agent {
         }
         if !matches!(choice, PromptChoice::Deny) && build_step.is_some() {
             self.build_approved = build_step.zip(self.session.as_ref().map(|s| s.leaf_id().clone()));
+        }
+        // The parent session's coordinator refused it, with a reason the agent can act on.
+        let refusal = crate::subagent::ask::take_refusal();
+        if choice == PromptChoice::Deny && let Some(why) = refusal {
+            return Ok(Some(refused_by_coordinator(tool_name, &why)));
         }
         match choice {
             PromptChoice::AllowOnce => Ok(None),

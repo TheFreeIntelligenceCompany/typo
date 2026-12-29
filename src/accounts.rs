@@ -39,7 +39,9 @@ pub(crate) struct Accounts {
 /// A name the user typed: no control characters, no surrounding space, at most 32 characters.
 /// It is shown only, never used as a path.
 pub(crate) fn clean_name(typed: &str) -> String {
-    let plain: String = typed.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    // The terminal's own sanitizer: escape sequences, control characters and the Unicode
+    // direction marks and overrides that could reorder the footer around the name.
+    let plain = crate::interactive::strip_ansi_and_controls(typed, false);
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     words.chars().take(NAME_LIMIT).collect::<String>().trim_end().to_owned()
 }
@@ -674,7 +676,8 @@ mod tests {
 
     #[test]
     fn names_come_clean_and_short() {
-        assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work [31m acct");
+        assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work acct");
+        assert_eq!(clean_name("work\u{202E}lanosrep\u{2066}x\u{200F}"), "worklanosrepx", "no direction controls");
         assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
         assert_eq!(clean_name("\u{7}\t"), "");
     }

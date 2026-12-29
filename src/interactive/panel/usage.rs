@@ -23,7 +23,8 @@ pub(crate) fn tone(left: f64) -> Tone {
 
 /// A subscription's limits as `/provider` shows them: name and what is left, the
 /// hairline, then when it runs out or comes back.
-pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64, offset: i64) -> Vec<Line> {
+/// `grow` is how far the hairlines have grown in, from 0 to 1.
+pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64, offset: i64, grow: f64) -> Vec<Line> {
     let mut lines = Vec::new();
     for window in &plan.windows {
         let left = crate::balance::left(window, now);
@@ -39,7 +40,7 @@ pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64,
             _ if window.resets > 0 => "Back to full now".to_owned(),
             _ => "Reset time not given".to_owned(),
         };
-        lines.extend([plain(format!("{name}{}{value}", " ".repeat(pad))), (tone, crate::balance::meter(left, width)), dim(when), plain("")]);
+        lines.extend([plain(format!("{name}{}{value}", " ".repeat(pad))), (tone, crate::balance::meter(left * grow, width)), dim(when), plain("")]);
     }
     if plan.reset_credits > 0 {
         let times = if plan.reset_credits == 1 { "once".to_owned() } else { format!("{} times", plan.reset_credits) };
@@ -216,7 +217,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         },
         _ if id.starts_with("plan:") => {
             let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(*name) == id.strip_prefix("plan:")) else { return Vec::new() };
-            plan_lines(&plan, 46, crate::session::millis() / 1000, crate::session::local_utc_offset_ms().unwrap_or(0))
+            plan_lines(&plan, 46, crate::session::millis() / 1000, crate::session::local_utc_offset_ms().unwrap_or(0), 1.0)
         }
         _ => {
             let models = models(ctx);
@@ -249,7 +250,8 @@ mod tests {
         let window = |minutes, used, resets| crate::plan_usage::Window { key: (minutes, String::new()), used, resets };
         let plan = crate::plan_usage::Plan { windows: vec![window(300, 91.0, 28_000), window(10_080, 40.0, 0)], reset_credits: 0 };
         assert_eq!(super::plan_row(&plan, 19_000), Some((9.0, "9%".to_owned(), Tone::Bad)));
-        let lines = super::plan_lines(&plan, 40, 19_000, 0);
+        let lines = super::plan_lines(&plan, 40, 19_000, 0, 1.0);
+        assert_eq!(super::plan_lines(&plan, 40, 19_000, 0, 0.0)[1].1, "─".repeat(40));
         assert_eq!(lines[0].1, format!("5 hours{}9% left", " ".repeat(40 - 7 - 7)));
         assert_eq!((lines[1].0, lines[1].1.chars().count()), (Tone::Bad, 40));
         assert!(lines[2].1.starts_with("Runs out about"), "{:?}", lines[2]);

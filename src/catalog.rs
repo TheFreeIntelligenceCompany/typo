@@ -128,6 +128,10 @@ impl ProviderRegistrations {
         }
     }
 
+    /// An extension registered this provider, so it may send requests elsewhere.
+    pub(crate) fn registered(&self, provider: &str) -> bool {
+        self.entries.read().unwrap().has_key(provider)
+    }
     pub fn has_extension_oauth(&self, provider: &str) -> bool {
         self.entries.read().unwrap()[provider]["oauth"].is_object()
     }

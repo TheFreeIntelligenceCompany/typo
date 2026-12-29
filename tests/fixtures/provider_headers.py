@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"\x1b[7m \x1b[0m")
         send("/provider\r")
         expect(b"Gate")
-        send("Gate\r")
+        # / searches, as in /panel; Enter ends the search, then opens the row.
+        send("/Gate\r\r")
         expect(b"Provider options")
         send("address\r")
         expect(b"Name \xc2\xb7 Gate")

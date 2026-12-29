@@ -1362,7 +1362,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         if said.is_empty() && !crate::freepi::tools::has_web_account() {
             said = "Signing in to FreePi with /login adds web search to any model.".to_owned();
         }
-        let picked = match overview::show(&saved, &mut typed, &mut at, &said)? {
+        let picked = match overview::show(&saved, &mut typed, &mut at, &said, &agent.prompt_resources.providers, args.offline)? {
             None => return Ok(false),
             Some(overview::Pick::Provider(index)) => Some(index),
             Some(overview::Pick::Connect) => {
@@ -1435,6 +1435,12 @@ struct SavedProvider {
     stored: bool,
     /// Signed in with an account instead of a key.
     account: bool,
+    /// The model in use, when this provider is the one in use.
+    model: Option<String>,
+    /// Its address is on this computer or a local or private network.
+    local: bool,
+    /// A subscription, as the footer decides it.
+    subscription: bool,
 }
 
 /// Providers the user connected or added, the one in use first.
@@ -1509,6 +1515,9 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
             has_key: auth[id].is_object() || environment.contains(&id) || disk["providers"][id]["apiKey"].as_str().is_some_and(|key| key != "local"),
             stored: !environment.contains(&id),
             account: auth[id]["type"] == "oauth" || crate::freepi::is_freepi_provider(id),
+            model: agent.connection.as_ref().filter(|c| c.provider == id).map(|c| super::printable(&c.model)),
+            local: disk["providers"][id]["baseUrl"].as_str().is_some_and(endpoint::is_private_address),
+            subscription: crate::footer::using_subscription(id, &agent.prompt_resources.providers),
         })
         .collect();
     saved.sort_by_cached_key(|p| (active != Some(p.id.as_str()), p.name.to_lowercase()));

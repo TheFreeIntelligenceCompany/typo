@@ -204,6 +204,11 @@ fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<us
             if !rows.is_empty() {
                 rows.push((String::new(), None));
             }
+            // A group without a name is only set apart.
+            if group.trim().is_empty() {
+                rows.push((item_row(item, i == list.selected, width, title_col, notes), Some(i)));
+                continue;
+            }
             let n = list.items[i..].iter().take_while(|next| next.group == item.group).count();
             let size = if n > 1 { Tone::Dim.paint(&format!("  {n}")) } else { String::new() };
             rows.push((format!("{}{size}", Tone::Head.paint(group)), None));

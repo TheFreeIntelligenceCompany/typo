@@ -91,7 +91,7 @@ with tempfile.TemporaryDirectory() as folder:
         send("/provider\r")
         # "vault" has its key in models.json.
         expect(b"key in models.json")
-        send("Acme\r")
+        send("/Acme\r\r")
         expect(b"Provider options")
         send("\x1b[B\x1b[B\r")
         expect(b"Name \xc2\xb7 Acme")

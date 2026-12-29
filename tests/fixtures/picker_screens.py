@@ -60,7 +60,8 @@ def lists(send):
     send("\x1b", "ask me first")
     # A provider's name leads to the row that connects one.
     send("/provider\r", "Search: press /")
-    send("groq", 'Nothing matches "groq"')
+    # Letters are keys, as in /panel: "c" alone opens the ways to connect.
+    send("/groq", 'Nothing matches "groq"')
     screen = send("\r", "+ Connect a provider")
     assert "No provider matches" not in screen, screen
     send(b"\x15", "External coding agents")

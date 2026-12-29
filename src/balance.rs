@@ -149,19 +149,29 @@ const OFFICIAL: [(&str, &str); 2] = [("openrouter", "https://openrouter.ai/api/v
 pub(crate) fn official(provider: &str, base_url: &str) -> Option<&'static str> {
     let (_, home) = OFFICIAL.iter().find(|(id, _)| *id == provider)?;
     let given = base_url.trim_end_matches('/');
-    let same = given == *home || (provider == "deepseek" && given == "https://api.deepseek.com/v1");
+    // OpenRouter's Anthropic-format models use `/api`, DeepSeek's chat also `/v1`.
+    let same = given == *home
+        || (provider == "deepseek" && given == "https://api.deepseek.com/v1")
+        || (provider == "openrouter" && given == "https://openrouter.ai/api");
     same.then_some(*home)
 }
 
-/// What OpenRouter says about an account and its key.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct OpenRouter {
-    /// From `/credits`; none when it was refused.
-    pub balance: Option<f64>,
-    /// The key's own limit and what is left of it.
-    pub limit: Option<(f64, f64)>,
-    /// `daily`, `weekly`, `monthly`, or none.
-    pub reset: Option<String>,
+/// The official address of a provider Typo may ask for a balance, only when nothing
+/// changed where its requests go: no extension registers it and `models.json` gives it
+/// no address of its own, and every built-in model of it uses the official address.
+pub(crate) fn configured_official(provider: &str, registered: bool, disk: &json::JsonValue) -> Option<&'static str> {
+    if registered {
+        return None;
+    }
+    let own = &disk["providers"][provider];
+    if own.has_key("baseUrl") || own.has_key("headers") || own["models"].members().any(|m| m.has_key("baseUrl")) {
+        return None;
+    }
+    let bundled = crate::catalog::provider(provider)?;
+    let mut urls = bundled.values().map(|model| model["baseUrl"].as_str().unwrap_or(""));
+    let first = urls.next()?;
+    let home = official(provider, first)?;
+    urls.all(|url| official(provider, url) == Some(home)).then_some(home)
 }
 
 /// `GET /api/v1/credits`: `{"data":{"total_credits":..,"total_usage":..}}`.
@@ -209,6 +219,161 @@ pub(crate) fn limit_text(remaining: f64, limit: f64, reset: Option<&str>) -> Str
         _ => "",
     };
     format!("${remaining:.2} of {whole} left{when}")
+}
+
+// What Typo read about an account, only while `/provider` is open.
+
+/// One figure: being read, not available, or known.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Read<T> {
+    #[default]
+    Reading,
+    Failed,
+    Known(T),
+}
+
+/// What a provider says about the account its main key belongs to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Account {
+    /// The amount and its currency.
+    pub balance: Read<(f64, String)>,
+    /// OpenRouter: the key's own limit, what is left of it, and when it resets.
+    pub limit: Read<Option<(f64, f64, Option<String>)>>,
+}
+
+/// Read again at most this often for one key.
+const EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+struct Known {
+    /// A hash of the key, never the key: figures belong to the key that read them.
+    key: u64,
+    account: Account,
+    asked: Option<std::time::Instant>,
+}
+
+static KNOWN: std::sync::Mutex<std::collections::BTreeMap<String, Known>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+fn known() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, Known>> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn hash(key: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What is known for a provider.
+pub(crate) fn account(provider: &str) -> Option<Account> {
+    known().get(provider).map(|k| k.account.clone())
+}
+
+/// Start over for `provider` when the key is another one. Says whether it is time to read.
+fn due(provider: &str, key: u64, now: std::time::Instant) -> bool {
+    let mut known = known();
+    let entry = known.entry(provider.to_owned()).or_insert(Known { key, account: Account::default(), asked: None });
+    if entry.key != key {
+        *entry = Known { key, account: Account::default(), asked: None };
+    }
+    if entry.asked.is_some_and(|at| now.duration_since(at) < EVERY) {
+        return false;
+    }
+    entry.asked = Some(now);
+    true
+}
+
+/// Keep an answer, only when it is for the key in use now.
+fn store(provider: &str, key: u64, account: Account) -> bool {
+    match known().get_mut(provider) {
+        Some(entry) if entry.key == key => {
+            entry.account = account;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A read that was cut off is asked again next time.
+fn unask(provider: &str, key: u64) {
+    if let Some(entry) = known().get_mut(provider).filter(|e| e.key == key) {
+        entry.asked = None;
+    }
+}
+
+/// Reads running for an open page. Dropping it cancels them.
+#[derive(Default)]
+pub(crate) struct Reader {
+    cancel: crate::provider::Cancellation,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Reader {
+    /// Read `provider`'s account with its main `key` at its official address `home`,
+    /// in the background, when the last read is a minute old. Offline it is not read.
+    pub(crate) fn ask(&mut self, provider: &str, home: &'static str, key: &str, offline: bool) {
+        let fingerprint = hash(key);
+        if offline {
+            due(provider, fingerprint, std::time::Instant::now());
+            store(provider, fingerprint, Account { balance: Read::Failed, limit: Read::Failed });
+            return;
+        }
+        if !due(provider, fingerprint, std::time::Instant::now()) {
+            return;
+        }
+        let (provider, key, cancel) = (provider.to_owned(), key.to_owned(), self.cancel.clone());
+        self.threads.push(std::thread::spawn(move || {
+            let account = fetch(&provider, home, &key, &cancel);
+            if cancel.aborted() {
+                unask(&provider, fingerprint);
+            } else {
+                store(&provider, fingerprint, account);
+            }
+        }));
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.cancel.abort();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// The key goes in a header through curl's `--config -`, never on a command line, and no
+/// error or body is kept: a failure is only "not available".
+fn fetch(provider: &str, home: &str, key: &str, cancel: &crate::provider::Cancellation) -> Account {
+    let headers = [format!("Authorization: Bearer {key}"), "Accept: application/json".to_owned(), format!("User-Agent: {}", crate::connection::user_agent())];
+    let get = |path: &str| -> Option<json::JsonValue> {
+        match crate::catalog::fetch_endpoint(&format!("{home}{path}"), &headers, cancel) {
+            Ok((200, body)) => json::parse(&body).ok(),
+            _ => None,
+        }
+    };
+    match provider {
+        "openrouter" => {
+            let balance = get("/credits").and_then(|body| openrouter_credits(&body)).map_or(Read::Failed, |v| Read::Known((v, "USD".to_owned())));
+            let limit = get("/key").map_or(Read::Failed, |body| Read::Known(openrouter_key(&body)).map(|(limit, reset)| limit.map(|(l, r)| (l, r, reset))));
+            Account { balance, limit }
+        }
+        _ => {
+            let balances = get("/user/balance").map(|body| deepseek(&body)).unwrap_or_default();
+            let pick = balances.iter().find(|(c, _)| c == "USD").or(balances.first()).cloned();
+            Account { balance: pick.map_or(Read::Failed, |(currency, amount)| Read::Known((amount, currency))), limit: Read::Known(None) }
+        }
+    }
+}
+
+impl<T> Read<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Read<U> {
+        match self {
+            Self::Reading => Read::Reading,
+            Self::Failed => Read::Failed,
+            Self::Known(value) => Read::Known(f(value)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -355,5 +520,45 @@ mod tests {
         assert_eq!(money(1.84, "USD"), "$1.84");
         assert_eq!(limit_text(38.2, 50.0, Some("weekly")), "$38.20 of $50 left this week");
         assert_eq!(limit_text(1.0, 2.5, None), "$1.00 of $2.50 left");
+    }
+
+    #[test]
+    fn figures_belong_to_the_key_that_read_them() {
+        let (old, new) = (hash("sk-old"), hash("sk-new"));
+        let at = std::time::Instant::now();
+        assert!(due("test-provider", old, at));
+        // Once a minute per key.
+        assert!(!due("test-provider", old, at + std::time::Duration::from_secs(30)));
+        let figures = Account { balance: Read::Known((24.1, "USD".into())), limit: Read::Known(None) };
+        assert!(store("test-provider", old, figures.clone()));
+        assert_eq!(account("test-provider"), Some(figures.clone()));
+        // Another key: what was known is forgotten and read at once.
+        assert!(due("test-provider", new, at + std::time::Duration::from_secs(31)));
+        assert_eq!(account("test-provider"), Some(Account::default()));
+        // An answer for the old key that comes late is not kept.
+        assert!(!store("test-provider", old, figures));
+        assert_eq!(account("test-provider").unwrap().balance, Read::Reading);
+        // A cancelled read is asked again.
+        unask("test-provider", new);
+        assert!(due("test-provider", new, at + std::time::Duration::from_secs(32)));
+        assert!(due("test-provider", new, at + std::time::Duration::from_secs(93)));
+    }
+
+    #[test]
+    fn only_the_built_in_address_is_official() {
+        let none = json::object! {};
+        assert_eq!(configured_official("openrouter", false, &none), Some("https://openrouter.ai/api/v1"));
+        assert_eq!(configured_official("deepseek", false, &none), Some("https://api.deepseek.com"));
+        // An extension registered it, or models.json moved it, even to the same address.
+        assert_eq!(configured_official("openrouter", true, &none), None);
+        for own in [
+            json::object! {providers:{openrouter:{baseUrl:"https://openrouter.ai/api/v1"}}},
+            json::object! {providers:{openrouter:{baseUrl:"https://proxy.example.com/v1"}}},
+            json::object! {providers:{openrouter:{models:[{id:"x",baseUrl:"https://proxy.example.com/v1"}]}}},
+            json::object! {providers:{openrouter:{headers:{"X-Proxy":"1"}}}},
+        ] {
+            assert_eq!(configured_official("openrouter", false, &own), None, "{own}");
+        }
+        assert_eq!(configured_official("openai", false, &none), None);
     }
 }

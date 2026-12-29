@@ -23,7 +23,7 @@ mod usage;
 pub(crate) mod view;
 
 pub(crate) use source::{Cost, Source};
-pub(crate) use usage::{plan_lines as usage_lines, plan_row as usage_row};
+pub(crate) use usage::{plan_lines as usage_lines, plan_row as usage_row, tone as usage_tone};
 pub(crate) use open::{idle, kept, live, open_first, parse, asked, take_asked, tell_kept};
 
 use crate::Error;
@@ -432,35 +432,32 @@ impl Panel {
                 continue;
             }
             if let Key::Mouse(mouse) = key {
-                let list = hits.iter().any(|h| h.x.contains(&mouse.x) && matches!(h.target, Target::Row(_) | Target::Agent(tasks::Click::Entry(_))));
-                match (mouse.wheel(), click(&hits, mouse)) {
-                    // The wheel moves the pane under the pointer.
-                    (Some(step), _) if list && mouse.y + 2 < size.1 && self.over_list(&hits, mouse) => {
-                        let step = if step < 0 { Key::Up } else { Key::Down };
+                match pointer(&hits, mouse, size.1, self.full) {
+                    Pointer::Move(step) => {
                         let edge = if step == Key::Up { self.at_top(&items) } else { self.at_end(&items, &snap) };
                         if edge {
                             continue;
                         }
                         key = step;
                     }
-                    (Some(_), _) => {}
-                    (None, Some(Target::Section(section))) => {
+                    Pointer::Scroll => {}
+                    Pointer::At(Target::Section(section)) => {
                         self.open(section, "");
                         continue;
                     }
-                    (None, Some(Target::Row(i))) => {
+                    Pointer::At(Target::Row(i)) => {
                         if i != self.index {
                             self.select(&items, i);
                             continue;
                         }
                         key = Key::Enter;
                     }
-                    (None, Some(Target::Agent(target))) => {
+                    Pointer::At(Target::Agent(target)) => {
                         self.agents.click(&snap, target);
                         continue;
                     }
-                    (None, Some(Target::Key(clicked))) => key = clicked,
-                    (None, None) => continue,
+                    Pointer::At(Target::Key(clicked)) => key = clicked,
+                    Pointer::Nothing => continue,
                 }
             }
             if let Some(outcome) = self.key(term, &src, &git, &items, &snap, key, waiting, max_scroll, space)? {
@@ -582,13 +579,6 @@ impl Panel {
         self.notice = None;
     }
 
-    fn over_list(&self, hits: &[Hit], mouse: crate::terminal::Mouse) -> bool {
-        // Stacked panes share columns, so the row counts too.
-        let rows = hits.iter().filter(|h| matches!(h.target, Target::Row(_) | Target::Agent(tasks::Click::Entry(_))) && h.x.contains(&mouse.x));
-        let (low, high) = rows.fold((usize::MAX, 0), |(a, b), h| (a.min(h.y), b.max(h.y)));
-        !self.full && (low..=high).contains(&mouse.y)
-    }
-
     fn at_top(&self, _items: &[Item]) -> bool {
         if self.section == Section::Agents { self.agents.selected == 0 } else { self.index == 0 }
     }
@@ -621,14 +611,11 @@ impl Panel {
                 Key::Up | Key::Down | Key::PageUp | Key::PageDown if self.section == Section::Agents => {
                     self.agents.key(snap, key, space);
                 }
-                Key::Up => self.select(items, self.index.checked_sub(1).unwrap_or(items.len().saturating_sub(1))),
-                Key::Down => self.select(items, if self.index + 1 >= items.len() { 0 } else { self.index + 1 }),
-                Key::Mouse(_) => {}
-                Key::Cancel | Key::Interrupt | Key::Eof => {
-                    self.filtering = false;
-                    self.filter.clear();
-                }
-                key => type_into(&mut self.filter, term, key)?,
+                key => match search_key(&mut self.filter, term, key, items.len(), self.index)? {
+                    Searched::Select(i) => self.select(items, i),
+                    Searched::Cancel => self.filtering = false,
+                    Searched::Enter | Searched::Typed => {}
+                },
             }
             return Ok(None);
         }
@@ -677,7 +664,17 @@ impl Panel {
         }
         let page = space.1.saturating_sub(3).max(1);
         let at = self.scroll.min(max_scroll);
-        let last = items.len().saturating_sub(1);
+        match step(key, items.len(), self.index, self.full, at, max_scroll, page) {
+            Some(Step::Select(i)) => {
+                self.select(items, i);
+                return Ok(None);
+            }
+            Some(Step::Scroll(to)) => {
+                self.scroll = to;
+                return Ok(None);
+            }
+            None => {}
+        }
         match key {
             Key::Cancel | Key::Interrupt | Key::Text('q' | 'Q') => {
                 self.notice = None;
@@ -690,21 +687,6 @@ impl Panel {
                     return Ok(Some(Outcome::Close));
                 }
             }
-            Key::Up | Key::Text('k') if self.full => self.scroll = at.saturating_sub(1),
-            Key::Down | Key::Text('j') if self.full => self.scroll = (at + 1).min(max_scroll),
-            Key::Up | Key::Text('k') => self.select(items, if self.index == 0 { last } else { self.index - 1 }),
-            Key::Down | Key::Text('j') => self.select(items, if self.index >= last { 0 } else { self.index + 1 }),
-            Key::PageUp => self.scroll = at.saturating_sub(page),
-            Key::PageDown => self.scroll = (at + page).min(max_scroll),
-            Key::Home if self.full => self.scroll = 0,
-            Key::End if self.full => self.scroll = max_scroll,
-            Key::Home => self.select(items, 0),
-            Key::End => self.select(items, last),
-            Key::Mouse(mouse) => match mouse.wheel() {
-                Some(-1) => self.scroll = at.saturating_sub(3),
-                Some(_) => self.scroll = (at + 3).min(max_scroll),
-                None => {}
-            },
             Key::Paste => {
                 // Pasted text is never a row of commands.
                 term.paste()?;
@@ -897,9 +879,101 @@ impl Panel {
 }
 
 /// Whether every word of the search is somewhere in these texts.
-fn matches(search: &str, texts: &[&str]) -> bool {
+pub(crate) fn matches(search: &str, texts: &[&str]) -> bool {
     let text = texts.join("\n").to_lowercase();
     search.to_lowercase().split_whitespace().all(|word| text.contains(word))
+}
+
+fn is_row(hit: &Hit) -> bool {
+    matches!(hit.target, Target::Row(_) | Target::Agent(tasks::Click::Entry(_)))
+}
+
+/// Whether the pointer is over the list. Stacked panes share columns, so the row counts too.
+fn over_list(hits: &[Hit], mouse: crate::terminal::Mouse, full: bool) -> bool {
+    let rows = hits.iter().filter(|h| is_row(h) && h.x.contains(&mouse.x));
+    let (low, high) = rows.fold((usize::MAX, 0), |(a, b), h| (a.min(h.y), b.max(h.y)));
+    !full && (low..=high).contains(&mouse.y)
+}
+
+/// What the mouse did, the same in `/panel` and `/provider`.
+pub(crate) enum Pointer {
+    /// The wheel over the list moves the selection.
+    Move(Key),
+    /// The wheel elsewhere scrolls the detail: the key stays the mouse event.
+    Scroll,
+    At(Target),
+    Nothing,
+}
+
+pub(crate) fn pointer(hits: &[Hit], mouse: crate::terminal::Mouse, height: usize, full: bool) -> Pointer {
+    if let Some(step) = mouse.wheel() {
+        let list = hits.iter().any(|h| h.x.contains(&mouse.x) && is_row(h));
+        return if list && mouse.y + 2 < height && over_list(hits, mouse, full) {
+            Pointer::Move(if step < 0 { Key::Up } else { Key::Down })
+        } else {
+            Pointer::Scroll
+        };
+    }
+    click(hits, mouse).map_or(Pointer::Nothing, Pointer::At)
+}
+
+/// What a key does to a list and its detail.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    Select(usize),
+    Scroll(usize),
+}
+
+/// Moving and scrolling, the same in `/panel` and `/provider`. `at` is the detail's
+/// scroll, `max` how far it goes, `page` a page of it. The list wraps around.
+pub(crate) fn step(key: Key, len: usize, index: usize, full: bool, at: usize, max: usize, page: usize) -> Option<Step> {
+    let last = len.saturating_sub(1);
+    Some(match key {
+        Key::Up | Key::Text('k') if full => Step::Scroll(at.saturating_sub(1)),
+        Key::Down | Key::Text('j') if full => Step::Scroll((at + 1).min(max)),
+        Key::Up | Key::Text('k') => Step::Select(if index == 0 { last } else { index - 1 }),
+        Key::Down | Key::Text('j') => Step::Select(if index >= last { 0 } else { index + 1 }),
+        Key::PageUp => Step::Scroll(at.saturating_sub(page)),
+        Key::PageDown => Step::Scroll((at + page).min(max)),
+        Key::Home if full => Step::Scroll(0),
+        Key::End if full => Step::Scroll(max),
+        Key::Home => Step::Select(0),
+        Key::End => Step::Select(last),
+        Key::Mouse(mouse) => match mouse.wheel()? {
+            -1 => Step::Scroll(at.saturating_sub(3)),
+            _ => Step::Scroll((at + 3).min(max)),
+        },
+        _ => return None,
+    })
+}
+
+/// A key while the search has the keyboard.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Searched {
+    /// Enter: what it does is the caller's.
+    Enter,
+    /// Esc: the search is cleared.
+    Cancel,
+    /// The list moves while you type, as in every other list.
+    Select(usize),
+    Typed,
+}
+
+pub(crate) fn search_key(text: &mut String, term: &mut Terminal, key: Key, len: usize, index: usize) -> Result<Searched, Error> {
+    Ok(match key {
+        Key::Enter => Searched::Enter,
+        Key::Up => Searched::Select(index.checked_sub(1).unwrap_or(len.saturating_sub(1))),
+        Key::Down => Searched::Select(if index + 1 >= len { 0 } else { index + 1 }),
+        Key::Cancel | Key::Interrupt | Key::Eof => {
+            text.clear();
+            Searched::Cancel
+        }
+        Key::Mouse(_) => Searched::Typed,
+        key => {
+            type_into(text, term, key)?;
+            Searched::Typed
+        }
+    })
 }
 
 /// Where a left click landed.
@@ -924,4 +998,23 @@ pub(crate) fn type_into(text: &mut String, term: &mut Terminal, key: Key) -> Res
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod shared_keys {
+    use super::{Key, Step, step};
+
+    #[test]
+    fn lists_move_and_details_scroll_alike_everywhere() {
+        // A list wraps around; the detail scrolls within its end.
+        assert_eq!(step(Key::Up, 3, 0, false, 0, 0, 5), Some(Step::Select(2)));
+        assert_eq!(step(Key::Text('j'), 3, 2, false, 0, 0, 5), Some(Step::Select(0)));
+        assert_eq!(step(Key::End, 3, 0, false, 0, 0, 5), Some(Step::Select(2)));
+        assert_eq!(step(Key::PageDown, 3, 0, false, 4, 6, 5), Some(Step::Scroll(6)));
+        assert_eq!(step(Key::Down, 3, 0, true, 4, 6, 5), Some(Step::Scroll(5)));
+        assert_eq!(step(Key::Home, 3, 1, true, 4, 6, 5), Some(Step::Scroll(0)));
+        // Letters other than j and k are the caller's keys.
+        assert_eq!(step(Key::Text('c'), 3, 0, false, 0, 0, 5), None);
+        assert_eq!(step(Key::Enter, 0, 0, false, 0, 0, 5), None);
+    }
 }

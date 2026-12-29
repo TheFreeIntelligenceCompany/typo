@@ -5012,7 +5012,7 @@ fn slash_help_text() -> String {
     row(&mut out, "/privacy-policy", "Privacy Policy");
     // Last, because a full screen opens at the end of this.
     section(&mut out, "Quick Start & Appearance");
-    row(&mut out, "/provider", "Your providers: models, keys, add or remove");
+    row(&mut out, "/provider", "What you connected and what is left; models, keys");
     row(&mut out, "/login", "Connect a provider");
     row(&mut out, "/logout", "Sign out: remove a provider's key or sign-in");
     row(&mut out, "/model", "Choose or add a model");

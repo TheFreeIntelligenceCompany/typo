@@ -378,6 +378,9 @@ pub(crate) fn extra_keys(stored: &Value) -> Vec<String> {
         || stored["freepiByo"] == true
         || stored.has_key("freepiIssuer")
         || stored["env"].has_key("LLAMA_BASE_URL")
+        // Without extra keys there is nothing to compare the main one with: a `!command`
+        // key is not run for nothing, as when `/provider` lists the providers.
+        || !stored["moreKeys"].members().any(|spec| spec.as_str().is_some_and(|spec| !spec.is_empty()))
     {
         return Vec::new();
     }
@@ -1725,6 +1728,21 @@ mod tests {
         let llama = object! {type: "api_key", env: {LLAMA_BASE_URL: "localhost:8080"}, moreKeys: ["made-up"]};
         assert!(extra_keys(&llama).is_empty());
         assert!(extra_keys(&Value::Null).is_empty());
+    }
+
+    #[test]
+    fn a_command_key_is_not_run_when_there_are_no_extra_keys() {
+        let ran = std::env::temp_dir().join(format!("typo-extra-keys-{}", std::process::id()));
+        let _ = std::fs::remove_file(&ran);
+        let command = format!("!touch '{}' && echo made-up", ran.display());
+        for more in [Value::Null, json::array![], json::array![""]] {
+            let mut record = object! {type: "api_key", key: command.as_str()};
+            if !more.is_null() {
+                record["moreKeys"] = more;
+            }
+            assert!(extra_keys(&record).is_empty());
+        }
+        assert!(!ran.exists(), "the key's command ran");
     }
 
     #[test]

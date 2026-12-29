@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **`/provider` is now an overview of what you have left.** Opened without an argument, it lists everything connected — subscriptions, pay-as-you-go keys, local servers and Claude Code — in the layout of `/panel`, each row with how much is left: a subscription's tightest limit as a hairline with when it is back, OpenRouter and DeepSeek balances read only from their own official addresses, and Claude Code's limits read without sending a message. One quiet sentence beside the title says what matters most, once the reads have settled. Enter opens a provider as before, `C` connects another, `/` searches, `T` opens OpenRouter's top-up, and with a key in the terminal Claude's menu lets you choose what pays for Claude Code. Nothing is read offline.
 - **A workflow's reviewer can send work back.** It returns each problem to the worker that built that part, up to three times. Worker and reviewer keep their conversations, and the reviewer checks again after every fix. The session accepts the result and tells you in a sentence or two what was built, or what is still open.
 
 ## 0.1.55

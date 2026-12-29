@@ -39,7 +39,7 @@ Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
   /login free-pi              Sign in or connect an existing guest session
   /login codex|chatgpt        Start browser sign-in. Tab copies the full link.
-  /provider                   Your providers: models, keys, add or remove
+  /provider                   What you connected and what is left; models, keys
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
                               (more keys for one provider: /provider)

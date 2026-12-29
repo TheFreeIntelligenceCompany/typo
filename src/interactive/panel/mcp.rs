@@ -34,7 +34,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
                 () => (Tone::Warn, "●"),
             };
             let tools = if s.connected { format!(" · {} {}", s.tools.len(), if s.tools.len() == 1 { "tool" } else { "tools" }) } else { String::new() };
-            Item { id: s.name.clone(), group: "MCP servers".into(), mark: (tone, mark), title: s.name.clone(), note: (tone, format!("{}{tools}", s.state)), actions }
+            Item { id: s.name.clone(), group: "MCP servers".into(), mark: (tone, mark), title: s.name.clone(), note: (tone, format!("{}{tools}", s.state)), actions, meter: None }
         })
         .collect();
     items.extend(ctx.src.mcp_errors.iter().enumerate().map(|(i, e)| Item {

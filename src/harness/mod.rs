@@ -412,7 +412,8 @@ impl HarnessRegistry {
         problems.extend(Self::merge_file(&mut specs, agent_dir, "user", true));
 
         let settings_file = agent_dir.join("settings.json");
-        if let Ok(raw) = std::fs::read_to_string(&settings_file)
+        if let Ok(bytes) = crate::resources::read_regular(&settings_file)
+            && let Ok(raw) = String::from_utf8(bytes)
             && let Ok(doc) = json::parse(&raw)
             && doc["harnesses"].is_object()
         {
@@ -801,6 +802,22 @@ mod tests {
         }
         let registry = HarnessRegistry::load(&dir, &dir, true);
         assert!(registry.problems().is_empty() && registry.get("claude").unwrap().enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_settings_file_over_the_size_limit_is_not_read_for_harnesses() {
+        // `settings.json` linked to /dev/zero or a huge file used to be read whole at start-up
+        // (the process was killed for memory); the other readers refuse over 64 MiB.
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("typo-harness-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut file = std::fs::File::create(dir.join("settings.json")).unwrap();
+        file.write_all(br#"{"harnesses":{"big-one":{"command":"/bin/echo","protocol":"acp"}}}"#).unwrap();
+        file.write_all(&vec![b' '; 65 * 1024 * 1024]).unwrap();
+        drop(file);
+        let registry = HarnessRegistry::load(&dir, &dir, false);
+        assert!(registry.get("big-one").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

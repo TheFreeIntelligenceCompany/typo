@@ -87,10 +87,13 @@ pub(crate) struct Setting {
 const SETTINGS_TIME: std::time::Duration = std::time::Duration::from_secs(2);
 const SETTINGS_BYTES: u64 = 1 << 20;
 
+/// Settings once read, or why they could not be.
+type Read = Result<std::rc::Rc<Vec<Setting>>, String>;
+
 thread_local! {
     /// The settings read for the question being judged, by git folder: git runs once per
     /// question, and nothing is kept for the next one.
-    static QUESTION: std::cell::RefCell<Option<std::collections::HashMap<PathBuf, Result<std::rc::Rc<Vec<Setting>>, String>>>> =
+    static QUESTION: std::cell::RefCell<Option<std::collections::HashMap<PathBuf, Read>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -125,7 +128,7 @@ pub(crate) fn git_command() -> std::process::Command {
 /// called after [`find`] accepted the repository: a planted one is never asked. Listing
 /// settings runs no hook, fsmonitor or alias, and no pager when the output is not a
 /// terminal (`--no-pager` as well).
-pub(crate) fn settings(repo: &Repo, root: &Path) -> Result<std::rc::Rc<Vec<Setting>>, String> {
+pub(crate) fn settings(repo: &Repo, root: &Path) -> Read {
     let memo = QUESTION.with(|q| q.borrow().as_ref().and_then(|m| m.get(&repo.git_dir).cloned()));
     if let Some(found) = memo {
         return found;
@@ -179,7 +182,7 @@ fn read_settings(root: &Path) -> Result<Vec<Setting>, String> {
     let (true, Some(bytes)) = (status.success() || status.code() == Some(1), bytes) else { return Err(unreadable()) };
     let text = String::from_utf8(bytes).map_err(|_| unreadable())?;
     let mut fields: Vec<&str> = text.split('\0').collect();
-    if fields.pop() != Some("") || fields.len() % 2 != 0 {
+    if fields.pop() != Some("") || !fields.len().is_multiple_of(2) {
         return Err(unreadable());
     }
     Ok(fields

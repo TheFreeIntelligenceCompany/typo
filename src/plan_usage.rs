@@ -182,25 +182,9 @@ impl Window {
     pub(crate) fn percent(&self) -> f64 {
         if self.resets > 0 && self.resets <= now() { 0.0 } else { self.used.clamp(0.0, 100.0) }
     }
-
-    pub(crate) fn resets_text(&self) -> String {
-        match until(self.resets, now()) {
-            Some(left) => {
-                let offset = crate::session::local_utc_offset_ms().unwrap_or(0);
-                let (year, month, day, hour, minute, _) = crate::clock::civil(self.resets.saturating_mul(1000).saturating_add_signed(offset));
-                format!("Resets {year:04}-{month:02}-{day:02} {hour:02}:{minute:02} (in {left})")
-            }
-            _ if self.resets > 0 => "Has reset".to_owned(),
-            _ => "Reset time not given".to_owned(),
-        }
-    }
 }
 
 /// `5h 88% left, resets in 3h · week 87% left, resets in 6d`
-pub(crate) fn short(plan: &Plan) -> String {
-    line(plan, true)
-}
-
 fn line(plan: &Plan, resets: bool) -> String {
     plan.windows.iter().filter(|window| window.key.1.is_empty()).map(|window| {
         let name = match window.key.0 {
@@ -240,7 +224,7 @@ mod tests {
         // The fields of Codex's own client.
         let plan = codex_plan(&json::object! {rate_limit:{secondary_window:{used_percent:40,limit_window_seconds:604800,reset_at:now()+86400*3-60},
             primary_window:{used_percent:7,limit_window_seconds:18000,reset_at:now()+1740}},rate_limit_reset_credits:{available_count:2}});
-        assert_eq!((short(&plan).as_str(), plan.reset_credits), ("5h 93% left, resets in 29m · week 60% left, resets in 3d", 2));
+        assert_eq!((line(&plan, true).as_str(), plan.reset_credits), ("5h 93% left, resets in 29m · week 60% left, resets in 3d", 2));
         assert_eq!(codex_plan(&json::object! {}), Plan::default());
     }
 }

@@ -34,11 +34,16 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
     truncate_error_body(body)
 }
 
-/// A provider may repeat the key it was sent. Taken out of what it answered, which is also kept
-/// for diagnosis, and of the finished message, where JSON escapes are already read.
+/// Whether an answer repeats the key it was sent. A short one is a placeholder for a local
+/// server (`ollama`), an ordinary word in an error.
+fn repeats_key(text: &str, key: &str) -> bool {
+    key.len() >= 16 && text.contains(key)
+}
+
+/// The key taken out of a finished message, where JSON escapes are already read.
 fn without_key(error: Error, key: &str) -> Error {
     let text = error.to_string();
-    if key.is_empty() || !text.contains(key) { error } else { text.replace(key, "[key hidden]").into() }
+    if repeats_key(&text, key) { text.replace(key, "[key hidden]").into() } else { error }
 }
 
 pub(crate) fn error_value_present(value: &Value) -> bool {
@@ -105,6 +110,8 @@ mod error_body_tests {
             let error = without_key(native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", body), key);
             assert!(!error.to_string().contains(key) && error.to_string().contains("[key hidden]"), "{error}");
         }
+        let error = without_key("ollama is not running".into(), "ollama");
+        assert_eq!(error.to_string(), "ollama is not running");
     }
 }
 
@@ -1482,7 +1489,8 @@ fn complete_inner(
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let mut body = String::from_utf8_lossy(&body);
-                        if !key.is_empty() && body.contains(&*key) {
+                        if repeats_key(&body, &key) {
+                            // It is also kept for diagnosis.
                             body = body.replace(&*key, "[key hidden]").into();
                         }
                         if let Some(paid) = &paid {

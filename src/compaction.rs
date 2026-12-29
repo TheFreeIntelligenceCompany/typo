@@ -1103,13 +1103,20 @@ pub fn checkpoint(
 
 /// Whether a reply's tool calls actually ran.
 ///
-/// A reply that stopped at the output limit keeps its tool-call blocks, and those calls are
-/// deliberately never executed (see `truncated_reply` in `src/agent.rs`); once the bound is
-/// spent the stop reason becomes an error carrying `TRUNCATED_CALL`. Either way the paths in
-/// those blocks describe nothing that happened, so listing them as read or modified tells the
-/// model a file changed when it did not (#127).
+/// A reply keeps its tool-call blocks whether or not the calls were dispatched, and three stop
+/// reasons mean they were not: the agent skips dispatch entirely for `error` and `aborted`
+/// (`if reply["tool_calls"].is_empty() || matches!(stop.as_str(), "error" | "aborted")` in
+/// `src/agent.rs`), and a call cut off at the output limit is deliberately refused, which is
+/// also how the spent truncated-call bound reports itself. Paths in those blocks describe
+/// nothing that happened, so listing them tells the model a file changed when it did not
+/// (#127). `provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls`
+/// in `tests/events.rs` is the recorded case: a streamed `write` survives a provider
+/// disconnect in the transcript while the file is never created.
 fn calls_ran(message: &Value) -> bool {
-    message["stopReason"] != "length" && message["errorMessage"] != crate::agent::TRUNCATED_CALL
+    !matches!(
+        message["stopReason"].as_str(),
+        Some("length" | "error" | "aborted")
+    )
 }
 
 /// Match Pi's context-limit errors, excluding throttling messages with similar wording.
@@ -1195,20 +1202,19 @@ mod tests {
     }
 
     #[test]
-    fn calls_ran_is_false_only_for_replies_whose_tool_calls_were_never_executed() {
-        // A reply that stopped at the output limit keeps its tool-call blocks and the call is
-        // never run; once the bound is spent the stop reason becomes an error carrying
-        // TRUNCATED_CALL. Paths in either describe nothing that happened (#127).
+    fn calls_ran_is_false_for_every_reply_whose_tool_calls_were_never_dispatched() {
+        // Only a completed reply dispatches its calls. The agent skips dispatch for `error` and
+        // `aborted`, and refuses a call cut off at the output limit, so none of those three
+        // describe a file that changed (#127).
         assert!(calls_ran(&object! {role:"assistant",stopReason:"stop"}));
-        assert!(calls_ran(&object! {role:"assistant",stopReason:"aborted"}));
+        assert!(calls_ran(&object! {role:"assistant",stopReason:"toolUse"}));
+        assert!(!calls_ran(&object! {role:"assistant",stopReason:"length"}));
+        assert!(!calls_ran(&object! {role:"assistant",stopReason:"aborted"}));
+        // A transport failure records the reply and exits before dispatch, which is what
+        // `provider_stream_error_preserves_transcript_and_resumes_without_failed_tool_calls`
+        // pins: the `write` stays in the transcript and the file is never created. The wording
+        // of the error does not matter, so this does not depend on any message text.
         assert!(!calls_ran(
-            &object! {role:"assistant",stopReason:"length"}
-        ));
-        assert!(!calls_ran(
-            &object! {role:"assistant",stopReason:"error",errorMessage:crate::agent::TRUNCATED_CALL}
-        ));
-        // An unrelated error still ran its calls, so its paths are real.
-        assert!(calls_ran(
             &object! {role:"assistant",stopReason:"error",errorMessage:"network unreachable"}
         ));
     }

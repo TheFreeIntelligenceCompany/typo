@@ -1805,15 +1805,31 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         _ => forgets.to_owned(),
     };
     let in_use = if provider.active { " You are using it now, so you will need to choose another model." } else { "" };
+    // Codex: the account confirmed, by its id; another one in its place by then is not removed.
+    let codex = id == crate::plan_usage::CODEX;
+    let confirmed = codex.then(|| crate::account_records::read(&dir, id).ok().and_then(|doc| crate::account_records::in_use(&doc, id))).flatten();
     if !crate::session_picker::confirm(&format!(
         "Remove {name}? Typo forgets its {forgets}.{in_use} You can connect it again at any time."
     ))? {
         return Ok(false);
     }
-    resources::update_auth_json(&dir, |doc| {
-        doc.remove(id);
-        Ok(true)
-    })?;
+    match &confirmed {
+        Some(account) => {
+            crate::account_records::change(&dir, id, |doc| {
+                if crate::account_records::in_use(doc, id).as_deref() != Some(account.as_str()) {
+                    return Err("The account in use changed since you confirmed. Nothing was removed.".into());
+                }
+                crate::account_records::remove(doc, id, account).map(|_| ())
+            })?;
+            crate::plan_usage::forget(&crate::plan_usage::key(id, account));
+        }
+        None => {
+            resources::update_auth_json(&dir, |doc| {
+                doc.remove(id);
+                Ok(true)
+            })?;
+        }
+    }
     // Written only when something changes, so the file keeps its comments and layout.
     resources::update_json_if(
         &dir,

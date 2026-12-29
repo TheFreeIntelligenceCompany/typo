@@ -564,6 +564,15 @@ mod tests {
     }
 
     #[test]
+    fn removing_the_only_account_by_its_id_leaves_the_file_as_pi_would() {
+        let mut doc = object! {"openai-codex":sign_in("w", "u1", "one"),openai:{"type":"api_key",key:"k"}};
+        let id = in_use(&doc, P).unwrap();
+        assert!(remove(&mut doc, P, "cnotthisone00").is_err(), "only the confirmed id");
+        assert_eq!(remove(&mut doc, P, &id).unwrap(), None);
+        assert_eq!(doc, object! {openai:{"type":"api_key",key:"k"}});
+    }
+
+    #[test]
     fn unknown_identities_are_never_the_same_account() {
         let opaque = |refresh: &str| object! {"type":"oauth",access:"made-up-opaque",refresh:refresh,expires:1};
         let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};

@@ -703,7 +703,8 @@ pub(crate) fn ask_payer(again: bool) -> Result<bool, Error> {
             settings[USE_KEY] = key.into();
             Ok(())
         })?;
-        crate::plan_usage::forget(PROVIDER);
+        // What pays changed for the account in use: its figures only.
+        crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, &in_use_id()));
         read_limits_soon();
     }
     Ok(true)
@@ -736,8 +737,8 @@ impl Payer {
     }
 
     fn note(payer: Option<Self>) {
-        // It may be another account than before.
-        crate::plan_usage::forget(PROVIDER);
+        // It may be another sign-in than before in the account in use: its figures only.
+        crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, &in_use_id()));
         let answer = use_key().ok().flatten();
         *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer.map(|payer| (payer, answer));
     }
@@ -1209,9 +1210,16 @@ pub(crate) fn auth_command(config: Option<&Path>, what: &str) -> Result<Command,
 }
 
 /// The sign-in of an account changed: ask again at once, and read its limits soon.
+/// The sign-in of account `id` changed or it was removed: what is known of that account alone
+/// is forgotten, its figures, its read timers and a read still running. A switch forgets nothing.
 pub(crate) fn forget_status(id: &str) {
     STATUSES.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
-    read_limits_soon();
+    if let Some(state) = limits().remove(id)
+        && let Some((stop, _)) = &state.running
+    {
+        stop.abort();
+    }
+    crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
 }
 
 /// Asks the installed `claude` whether the account in `config` is signed in (`claude auth

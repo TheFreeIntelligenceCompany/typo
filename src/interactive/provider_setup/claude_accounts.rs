@@ -190,7 +190,6 @@ fn remove(dir: &Path, all: &Accounts, id: &str) -> Result<Option<String>, Error>
     }
     // Only the account confirmed, by its id, from what the file holds now.
     change(dir, |now| now.remove(id).map(|_| ()).ok_or_else(gone))?;
-    crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
     claude_code::forget_status(id);
     Ok(Some(format!("Removed {name} from Typo. Its folder is still at {shown}.")))
 }

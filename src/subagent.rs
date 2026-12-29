@@ -1778,8 +1778,7 @@ impl SubagentManager {
         *self.search_tools.lock().unwrap() = names.to_vec();
     }
 
-    /// The user chose another provider while a turn runs. Agents continued from now on
-    /// follow it, as they will once the turn is over and the scope is set again.
+    /// Whether the session lets a workflow reviewer send work back.
     pub(crate) fn set_review_allowed(&self, allowed: bool) {
         self.review_blocked.store(!allowed, Ordering::Relaxed);
     }
@@ -1788,6 +1787,8 @@ impl SubagentManager {
         !self.review_blocked.load(Ordering::Relaxed)
     }
 
+    /// The user chose another provider while a turn runs. Agents continued from now on
+    /// follow it, as they will once the turn is over and the scope is set again.
     pub(crate) fn note_provider_switch(&self, provider: &str) {
         *self.newest_provider.lock().unwrap() = Some(provider.to_owned());
     }

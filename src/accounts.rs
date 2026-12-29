@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 pub(crate) const FIRST: &str = "first";
 const FILE: &str = "accounts.json";
 const NAME_LIMIT: usize = 32;
+/// An email given as the name, as one taken from a sign-in is, is kept whole up to this.
+const EMAIL_NAME_LIMIT: usize = 64;
 /// Where accounts Typo adds keep their Claude Code config, under the agent folder.
 pub(crate) const CLAUDE_FOLDERS: &str = "claude-accounts";
 
@@ -36,14 +38,16 @@ pub(crate) struct Accounts {
     pub active: String,
 }
 
-/// A name the user typed: no control characters, no surrounding space, at most 32 characters.
+/// A name the user typed: no control characters, no surrounding space, at most 32 characters,
+/// or 64 for an email (one word with an `@`), as names taken from a sign-in are.
 /// It is shown only, never used as a path.
 pub(crate) fn clean_name(typed: &str) -> String {
     // The terminal's own sanitizer: escape sequences, control characters and the Unicode
     // direction marks and overrides that could reorder the footer around the name.
     let plain = crate::interactive::strip_ansi_and_controls(typed, false);
     let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    words.chars().take(NAME_LIMIT).collect::<String>().trim_end().to_owned()
+    let email = !words.contains(' ') && words.contains('@');
+    words.chars().take(if email { EMAIL_NAME_LIMIT } else { NAME_LIMIT }).collect::<String>().trim_end().to_owned()
 }
 
 /// What a row on `/provider` and the footer say: the provider alone with one account, the
@@ -690,7 +694,9 @@ mod tests {
         let known = vec![("a".to_owned(), long("one"))];
         assert_eq!(same_as(&known, &long("two")), None, "the same first 32 characters are not the same account");
         assert_eq!(same_as(&known, &long("one")), Some("a"));
-        assert_eq!(long("one").email_shown().unwrap().chars().count(), 32, "shortened only where shown");
+        assert_eq!(long("one").email_shown().unwrap().chars().count(), 55, "an email is kept whole up to 64 characters");
+        let longer = Status::of(&object! {loggedIn:true,email:format!("{}@example.com", "x".repeat(80)),orgId:"o1"});
+        assert_eq!(longer.email_shown().unwrap().chars().count(), 64, "and shortened only where shown");
     }
 
     #[test]
@@ -707,6 +713,9 @@ mod tests {
         assert_eq!(clean_name("  work\u{1b}[31m\n acct  "), "work acct");
         assert_eq!(clean_name("work\u{202E}lanosrep\u{2066}x\u{200F}"), "worklanosrepx", "no direction controls");
         assert_eq!(clean_name(&"x".repeat(80)).chars().count(), 32);
+        let email = format!("{}@example.com", "a".repeat(40));
+        assert_eq!(clean_name(&email), email, "an email of 52 characters is kept whole");
+        assert_eq!(clean_name(&format!("{}@example.com", "a".repeat(80))).chars().count(), 64);
         assert_eq!(clean_name("\u{7}\t"), "");
     }
 

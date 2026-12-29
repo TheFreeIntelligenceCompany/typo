@@ -2491,10 +2491,6 @@ fn select_preference_live(
                 highlight_current = true;
             }
             // A live list clears its search first; Esc again goes back.
-            Key::Cancel if refresh.is_some() && !query.is_empty() => {
-                retain_selection = rows.get(cursor).map(|r| r.0);
-                query.clear();
-            }
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             key @ (Key::Enter | Key::Sort) => {
                 if let Some(&(i, _)) = rows.get(cursor) {

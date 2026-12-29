@@ -56,6 +56,20 @@ fn accounts_of(p: &SavedProvider) -> Option<crate::accounts::Accounts> {
     Some(crate::accounts::load(&dir, &p.id, crate::accounts::FIRST_NAME)).filter(|accounts| accounts.list.len() > 1)
 }
 
+/// auth.json for the page, read again only when its file stamp changed: the page draws often.
+fn auth_now(dir: &std::path::Path) -> Option<std::sync::Arc<json::JsonValue>> {
+    type Stamp = Option<(std::time::SystemTime, u64)>;
+    static READ: std::sync::Mutex<Option<(Stamp, std::sync::Arc<json::JsonValue>)>> = std::sync::Mutex::new(None);
+    let stamp: Stamp = std::fs::metadata(dir.join("auth.json")).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+    let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, auth)) = read.as_ref().filter(|(known, _)| *known == stamp && stamp.is_some()) {
+        return Some(auth.clone());
+    }
+    let auth = std::sync::Arc::new(crate::resources::usable_auth_config(dir).ok()?);
+    *read = Some((stamp, auth.clone()));
+    Some(auth)
+}
+
 /// What is known of an account's sign-in: Claude Code's answer, or what a Codex sign-in's token
 /// names. Codex needs no program: a record without a token is not signed in.
 pub(super) fn sign_in_of(provider: &str, id: &str) -> Option<crate::accounts::Status> {
@@ -63,7 +77,7 @@ pub(super) fn sign_in_of(provider: &str, id: &str) -> Option<crate::accounts::St
         return crate::claude_code::status_of(id);
     }
     let dir = crate::resources::agent_dir().ok()?;
-    let auth = crate::resources::usable_auth_config(&dir).ok()?;
+    let auth = auth_now(&dir)?;
     let active = crate::accounts::in_use_id(&dir, provider);
     match crate::account_records::record(&auth, provider, id, &active)["access"].as_str() {
         Some(token) => Some(crate::codex_responses::who(token)),

@@ -531,8 +531,13 @@ mod tests {
         must_ask_user("bash", &object! { command: command }, cwd, true)
     }
 
+    /// The links of [`project`] exist only on Unix.
+    fn needs_links(text: &str) -> bool {
+        cfg!(not(unix)) && (text.contains("-link") || text.contains("dangling"))
+    }
+
     fn asks(cwd: &Path, commands: &[&str]) {
-        for command in commands {
+        for command in commands.iter().filter(|c| !needs_links(c)) {
             assert!(bash(cwd, command).is_some(), "{command:?} must go to the user");
         }
     }
@@ -546,7 +551,9 @@ mod tests {
     #[test]
     fn routine_commands_may_be_answered_by_the_coordinator() {
         let cwd = project("routine");
-        let here = format!("cd {} && cargo test --locked", cwd.display());
+        // A Windows path has backslashes, which always go to the user.
+        let home = if cfg!(unix) { cwd.display().to_string() } else { ".".into() };
+        let here = format!("cd {home} && cargo test --locked");
         answers(&cwd, &[
             "cargo test --locked",
             "cargo build --locked && cargo test --locked --lib",
@@ -708,6 +715,9 @@ mod tests {
             ".env.local", ".github/workflows/x.yml", ".cargo/config.toml", ".husky/pre-commit", ".npmrc", ".envrc",
             ".gitattributes", ".vscode/settings.json", "src/.hidden", "src/\u{202e}lib.rs",
         ] {
+            if needs_links(path) {
+                continue;
+            }
             assert!(ask("write", object! { path: path, content: "x" }).is_some(), "write {path}");
             assert!(ask("edit", object! { path: path, edits: [{ oldText: "a", newText: "b" }] }).is_some(), "edit {path}");
             assert!(ask("read", object! { path: path }).is_some(), "read {path}");
@@ -906,9 +916,12 @@ mod tests {
         answers(&cwd, &["git status"]);
         // An include that resolves inside the work tree, existing or not.
         for value in ["../inside.inc", "~user/x", "%(prefix)/x", ":(optional)x"] {
-            git(&cwd, &["config", "include.path", value]);
+            // Written by hand: some versions of git refuse to run at all with such a path.
+            let file = cwd.join(".git/config");
+            let before = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, format!("{before}[include]\n\tpath = \"{value}\"\n")).unwrap();
             asks(&cwd, &["git status"]);
-            git(&cwd, &["config", "--unset-all", "include.path"]);
+            std::fs::write(&file, before).unwrap();
         }
         std::fs::write(cwd.join("src/x.inc"), "[core]\n\tabbrev = 9\n").unwrap();
         git(&cwd, &["config", "includeIf.onbranch:main.path", "../src/x.inc"]);
@@ -951,7 +964,7 @@ mod tests {
                 git(&cwd, &["config", key, value]);
                 asks(&cwd, &["git status", "git add src/lib.rs"]);
             }
-            for value in ["git-lfs clean -- %f", "/opt/homebrew/bin/gpg"] {
+            for value in ["git-lfs clean -- %f", if cfg!(unix) { "/opt/homebrew/bin/gpg" } else { "gpg" }] {
                 git(&cwd, &["config", key, value]);
                 answers(&cwd, &["git status", "git add src/lib.rs"]);
             }
@@ -999,7 +1012,11 @@ mod tests {
         answers(&cwd, &["git commit -m x", "git switch -c topic"]);
         let hook = cwd.join(".git/hooks/pre-commit");
         std::fs::write(&hook, "#!/bin/sh\nnpm test\n").unwrap();
+        // Without an executable mark git runs it on Windows only.
+        #[cfg(unix)]
         answers(&cwd, &["git commit -m x"]);
+        #[cfg(not(unix))]
+        asks(&cwd, &["git commit -m x"]);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1044,7 +1061,8 @@ mod tests {
     #[test]
     fn steps_that_change_files_must_be_alone() {
         let cwd = project("chain");
-        let here = format!("cd {} && cp src/lib.rs src/two.rs", cwd.display());
+        let home = if cfg!(unix) { cwd.display().to_string() } else { ".".into() };
+        let here = format!("cd {home} && cp src/lib.rs src/two.rs");
         answers(&cwd, &[here.as_str(), "cp src/lib.rs src/two.rs", "mkdir -p a/b", "touch src/x.rs"]);
         asks(&cwd, &[
             "mv out l && cp src/lib.rs l/out",

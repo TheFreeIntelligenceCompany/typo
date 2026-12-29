@@ -227,6 +227,11 @@ pub(crate) fn claude_in_use(agent_dir: &Path) -> Account {
 /// The name of the first account until the user renames it.
 pub(crate) const FIRST_NAME: &str = "main";
 
+/// The id of `provider`'s account in use; the first when none were added.
+pub(crate) fn in_use_id(agent_dir: &Path, provider: &str) -> String {
+    load(agent_dir, provider, FIRST_NAME).active
+}
+
 /// The saved Claude accounts.
 pub(crate) fn claude(agent_dir: &Path) -> Accounts {
     load(agent_dir, crate::claude_code::PROVIDER, FIRST_NAME)

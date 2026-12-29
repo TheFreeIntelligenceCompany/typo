@@ -298,6 +298,9 @@ pub(crate) fn credential_with_validity(
     // rotation and a concurrent in-place Pi write cannot be read halfway.
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
     let mut credential = resources::auth_config(dir)?.remove(provider);
+    // The account the record in use belongs to now: a switch while the refresh runs moves the
+    // record, and the refreshed sign-in goes back to it wherever it is.
+    let account = crate::accounts::in_use_id(dir, provider);
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials
@@ -329,15 +332,14 @@ pub(crate) fn credential_with_validity(
             "auth.json",
             || resources::auth_config(dir),
             |doc| {
-                // Preserve a new login or logout which completed during the provider callback.
-                if doc[provider] != credential {
-                    return Ok(false);
-                }
-                doc[provider] = next;
-                Ok(true)
+                // Preserve a new login or logout which completed during the provider callback,
+                // and every other account's sign-in: only the record it came from is written.
+                let active = crate::accounts::in_use_id(dir, provider);
+                Ok(crate::account_records::write_back(doc, provider, &account, &active, &credential, &next))
             },
         )?;
-        credential = latest[provider].clone();
+        let active = crate::accounts::in_use_id(dir, provider);
+        credential = crate::account_records::record(&latest, provider, &account, &active).clone();
         if validity.required && expires_soon(&credential, validity.trigger()) {
             return Err(format!(
                 "OAuth refresh returned a token that expires too soon for {provider}"

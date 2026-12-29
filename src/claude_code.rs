@@ -598,22 +598,39 @@ fn billing() -> Result<Option<bool>, Error> {
 /// Claude Code asks this in its own terminal and not when a program starts it: there a key in
 /// the environment always pays. Asked once, before the first message. `false`: do not send.
 pub(crate) fn choose_sign_in() -> Result<bool, Error> {
+    ask_payer(false)
+}
+
+/// The question of [`choose_sign_in`]; `again` asks also when it was answered, to change it.
+/// A new answer forgets what the other payer's limits were.
+pub(crate) fn ask_payer(again: bool) -> Result<bool, Error> {
     let Some(name) = key_in_env() else { return Ok(true) };
-    if use_key()?.is_some() {
+    let saved = use_key()?;
+    if saved.is_some() && !again {
         return Ok(true);
     }
     let options = ["My Claude Code sign-in", "The API key"];
     let answer = crate::session_picker::ask_over_chat(
         "What should pay for Claude Code?",
         Some(&format!("This terminal has an API key ({name}). Claude Code can use it, billed per use, or the account you signed in to with `claude auth login`.")),
-        &options, 0,
+        &options, usize::from(saved == Some(true)),
     )?;
     let Some(answer) = answer else { return Ok(false) };
-    crate::resources::update_global_settings(|settings| {
-        settings[USE_KEY] = (answer == options[1]).into();
-        Ok(())
-    })?;
+    let key = answer == options[1];
+    if saved != Some(key) {
+        crate::resources::update_global_settings(|settings| {
+            settings[USE_KEY] = key.into();
+            Ok(())
+        })?;
+        crate::plan_usage::forget(PROVIDER);
+        read_limits_soon();
+    }
     Ok(true)
+}
+
+/// When a key in the terminal could pay: the answer saved about it, if any.
+pub(crate) fn payer_choice() -> Option<Option<bool>> {
+    key_in_env().map(|_| use_key().ok().flatten())
 }
 
 /// Who pays for Claude Code, as it said itself the last time it ran in this process.
@@ -676,6 +693,10 @@ const LIMITS_EVERY: Duration = Duration::from_secs(60);
 const LIMITS_TIMEOUT: Duration = Duration::from_secs(10);
 /// The expensive part of deciding is done at most this often.
 const LIMITS_CHECK: Duration = Duration::from_secs(5);
+/// Claude Code sometimes says it has limits and gives none: asked again this soon, this often.
+/// The page looks every 5 seconds, so the next read starts 10 to 15 seconds later.
+const LIMITS_RETRY: Duration = Duration::from_secs(10);
+const LIMITS_RETRIES: u8 = 2;
 
 /// What decides whether Claude Code may be started only to read its limits.
 #[derive(Clone, Copy, Debug, Default)]
@@ -693,13 +714,26 @@ pub(crate) struct LimitsCheck {
     /// Since the last read on its own, and since a conversation last gave figures.
     pub read_ago: Option<Duration>,
     pub figures_ago: Option<Duration>,
+    /// How long to wait after the last read: a minute, or less to ask again.
+    pub wait: Option<Duration>,
 }
 
 /// Typo starts `claude` only when it is installed and the user has chosen it in Typo.
 pub(crate) fn may_read_limits(check: &LimitsCheck) -> bool {
-    let old = |ago: Option<Duration>| ago.is_none_or(|ago| ago >= LIMITS_EVERY);
+    let old = |ago: Option<Duration>, wait: Duration| ago.is_none_or(|ago| ago >= wait);
     check.installed && (check.in_use || check.ran_before) && !check.unanswered_key && !check.offline && !check.billed
-        && !check.running && old(check.read_ago) && old(check.figures_ago)
+        && !check.running && old(check.read_ago, check.wait.unwrap_or(LIMITS_EVERY)) && old(check.figures_ago, LIMITS_EVERY)
+}
+
+/// After a read: how long until the next, and how many times it was asked again. `empty`:
+/// Claude Code said it has limits and gave none.
+pub(crate) fn after_read(empty: bool, retries: u8) -> (Duration, u8) {
+    if empty && retries < LIMITS_RETRIES { (LIMITS_RETRY, retries + 1) } else { (LIMITS_EVERY, 0) }
+}
+
+/// Whether a `get_usage` answer has limits but did not give them.
+fn limits_withheld(answer: &Value) -> bool {
+    answer["rate_limits_available"] == true && answer["rate_limits"].is_null()
 }
 
 /// The words for Claude Code's row when no figures are known.
@@ -717,9 +751,23 @@ struct Limits {
     checked: Option<Instant>,
     read: Option<Instant>,
     running: Option<(crate::provider::Cancellation, std::thread::JoinHandle<()>)>,
+    /// Until the next read, and how often it was asked again for limits it withheld.
+    wait: Option<Duration>,
+    retries: u8,
 }
 
-static LIMITS: Mutex<Limits> = Mutex::new(Limits { checked: None, read: None, running: None });
+static LIMITS: Mutex<Limits> = Mutex::new(Limits { checked: None, read: None, running: None, wait: None, retries: 0 });
+
+/// Claude Code withheld its limits, and Typo is about to ask again.
+pub(crate) fn limits_withheld_now() -> bool {
+    limits().retries > 0
+}
+
+/// Read again as soon as the page asks, as after a new answer about what pays.
+pub(crate) fn read_limits_soon() {
+    let mut state = limits();
+    (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+}
 
 fn limits() -> std::sync::MutexGuard<'static, Limits> {
     LIMITS.lock().unwrap_or_else(|e| e.into_inner())
@@ -756,6 +804,7 @@ pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
         running,
         read_ago: state.read.map(|at| at.elapsed()),
         figures_ago: crate::plan_usage::updated(PROVIDER).map(|at| at.elapsed()),
+        wait: state.wait,
     };
     if !may_read_limits(&check) {
         return;
@@ -804,10 +853,14 @@ fn limit_arguments(model: &str) -> Vec<String> {
 fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation) {
     let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None) else { return };
     let deadline = Instant::now() + LIMITS_TIMEOUT;
+    let mut withheld = false;
     while Instant::now() < deadline && !stop.aborted() {
         match claude.lines.recv_timeout(Duration::from_millis(50)) {
             Ok(line) => {
                 let id = &line["response"]["request_id"];
+                if line["type"] == "control_response" && *id == "typo-2" {
+                    withheld = limits_withheld(&line["response"]["response"]);
+                }
                 if line["type"] == "rate_limit_event" {
                     crate::plan_usage::claude_event(&line["rate_limit_info"]);
                 }
@@ -829,6 +882,9 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
     }
     // Dropping it closes its input, then stops its process group and reaps it.
     drop(claude);
+    let mut state = limits();
+    let (wait, retries) = after_read(withheld && !stop.aborted(), state.retries);
+    (state.wait, state.retries) = (Some(wait), retries);
 }
 
 /// Stream one reply: up to its tool calls, or to the end of the turn.
@@ -1282,6 +1338,23 @@ mod tests {
         assert!(may_read_limits(&LimitsCheck { read_ago: ago(60), ..chosen }));
         assert!(!may_read_limits(&LimitsCheck { figures_ago: ago(30), ..chosen }));
         assert!(may_read_limits(&LimitsCheck { figures_ago: ago(61), ..chosen }));
+    }
+
+    #[test]
+    fn withheld_limits_are_asked_for_again_twice_then_after_a_minute() {
+        assert_eq!(after_read(true, 0), (LIMITS_RETRY, 1));
+        assert_eq!(after_read(true, 1), (LIMITS_RETRY, 2));
+        assert_eq!(after_read(true, 2), (LIMITS_EVERY, 0));
+        assert_eq!(after_read(false, 1), (LIMITS_EVERY, 0));
+        assert!((10..=15).contains(&LIMITS_RETRY.as_secs()));
+        // As Claude Code answered on 2026-12-29: limits exist, none given.
+        assert!(limits_withheld(&object! {rate_limits_available: true, rate_limits: Value::Null}));
+        assert!(!limits_withheld(&object! {rate_limits_available: true, rate_limits: {seven_day: {utilization: 88}}}));
+        assert!(!limits_withheld(&object! {rate_limits_available: false, rate_limits: Value::Null}));
+        // The shorter wait is what decides the next read.
+        let chosen = LimitsCheck { installed: true, in_use: true, read_ago: Some(Duration::from_secs(13)), ..LimitsCheck::default() };
+        assert!(!may_read_limits(&chosen));
+        assert!(may_read_limits(&LimitsCheck { wait: Some(LIMITS_RETRY), ..chosen }));
     }
 
     #[test]

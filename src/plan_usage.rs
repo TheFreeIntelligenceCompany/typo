@@ -154,6 +154,11 @@ pub(crate) fn refresh_codex(registry: &crate::catalog::ProviderRegistrations, of
     *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some((stop, thread));
 }
 
+/// Whether Codex is being asked now.
+pub(crate) fn reading_codex() -> bool {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+}
+
 /// Held while the chat is open. A request still running then ends with it.
 pub(crate) struct Open;
 

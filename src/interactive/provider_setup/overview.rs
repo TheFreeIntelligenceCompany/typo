@@ -70,13 +70,17 @@ struct ClaudeNow {
     billed: bool,
     status: String,
     subscription: bool,
+    /// It answered without its limits, and Typo asks again soon.
+    withheld: bool,
+    /// A key is in the terminal and nobody has said yet whether it or the sign-in pays.
+    unanswered: bool,
 }
 
-/// Why Claude shows no limits when a key or a cloud account may pay. `unknown`: Claude Code
-/// has not said yet what pays, and a key in the terminal would.
-fn claude_billed_words(unknown: bool) -> &'static str {
-    if unknown {
-        "A key in this terminal may pay for Claude Code. Typo asks what should pay before your first Claude message, and reads no limits until then."
+/// Why Claude shows no limits when a key or a cloud account may pay. `unanswered`: a key is
+/// in the terminal and nobody has chosen yet whether it pays.
+fn claude_billed_words(unanswered: bool) -> &'static str {
+    if unanswered {
+        "A key in this terminal may pay for Claude Code. Choose what pays to see its limits. Press Enter to choose."
     } else {
         "A key or a cloud account pays for Claude Code, so there are no limits to show."
     }
@@ -90,6 +94,30 @@ struct Live {
     plans: Vec<(&'static str, Plan)>,
     /// The keys are still being looked up.
     resolving: bool,
+    /// Every read that was running has ended, or it has been long enough: the sentence shows.
+    settled: bool,
+}
+
+/// The sentence waits this long at most for the reads that are running, so that it does not
+/// say "Plenty left." just before a figure that says otherwise.
+const SETTLE: Duration = Duration::from_secs(3);
+
+/// Whether the sentence may show: nothing is being read any more, or the wait is over.
+fn show_sentence(running: bool, since_open: Duration) -> bool {
+    !running || since_open >= SETTLE
+}
+
+/// The status in words on the right, unless the row's title says it already. "in use", the
+/// model and "connected" are said elsewhere.
+fn status_line(status: &str, model: Option<&str>, title_note: &str) -> Option<String> {
+    let rest: Vec<&str> = status.split(" · ").filter(|part| !matches!(*part, "in use" | "connected") && Some(*part) != model).collect();
+    let words = rest.join(", ");
+    (!words.is_empty() && words != title_note).then(|| capital(&words))
+}
+
+/// When nothing else is known about a provider, the right side still says something.
+fn fallback(claude: bool) -> &'static str {
+    if claude { "Its limits show here once Claude Code gives them. Enter opens its models." } else { "Enter opens it: its models, keys and options." }
 }
 
 /// The value at the right of a row: a subscription's tightest limit, a balance, or a status.
@@ -202,10 +230,11 @@ fn detail(
     if let Some(plan) = plan(&p.id) {
         lines.extend(crate::interactive::panel::usage_lines(&plan, width, now, offset, grow));
     }
-    if p.id == crate::claude_code::PROVIDER {
+    let is_claude = p.id == crate::claude_code::PROVIDER;
+    if is_claude {
         match claude {
-            Some(c) if c.billed && c.subscription => lines.extend([dim(claude_billed_words(true)), plain("")]),
-            Some(c) if c.billed => lines.extend([dim(claude_billed_words(false)), plain("")]),
+            Some(c) if c.billed => lines.extend([dim(claude_billed_words(c.unanswered)), plain("")]),
+            Some(c) if c.withheld => lines.extend([dim("Claude did not give its limits just now. Typo asks again in a moment."), plain("")]),
             Some(c) if c.reading => lines.extend([dim("Reading its limits…"), plain("")]),
             _ => {}
         }
@@ -220,16 +249,23 @@ fn detail(
     if let Some(model) = &p.model {
         lines.push(plain(format!("In use now, with {model}.")));
     }
-    // What the status says beyond "in use · model" and "connected", which are said already;
-    // when the row shows the status itself, it is in the title too.
-    let model = p.model.as_deref();
-    let rest: Vec<&str> = p.status.split(" · ").filter(|part| !matches!(*part, "in use" | "connected") && Some(*part) != model).collect();
-    let in_title = p.model.is_none() && plan(&p.id).is_none() && account.is_none();
-    if !rest.is_empty() && !in_title {
-        lines.push(dim(capital(&rest.join(", "))));
+    // Claude's words as they are now, not as they were when the page opened.
+    let status = match claude {
+        Some(c) if is_claude => c.status.as_str(),
+        _ => p.status.as_str(),
+    };
+    let ((_, title_note), _) = note(p, account, claude, resolving, now);
+    if let Some(line) = status_line(status, p.model.as_deref(), &title_note) {
+        lines.push(dim(line));
     }
     if crate::freepi::is_freepi_provider(&p.id) {
         lines.push(dim("FreePi adds web search to any model."));
+    }
+    while lines.last().is_some_and(|(_, text)| text.is_empty()) {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        lines.push(dim(fallback(is_claude)));
     }
     lines
 }
@@ -389,6 +425,9 @@ pub(super) fn show(
     let ids = balance_ids(saved);
     let claude_model = saved.iter().find(|p| p.id == crate::claude_code::PROVIDER).and_then(|p| p.model.clone());
     let ran_before = crate::claude_code::ran_before();
+    let opened = Instant::now();
+    // Once the sentence shows, it stays: a read a minute later does not hide it again.
+    let mut settled = false;
     // Who pays reads settings: asked again only now and then.
     let mut claude_now: Option<ClaudeNow> = None;
     // Files are looked at once a second; what came from the background, on every tick.
@@ -421,18 +460,27 @@ pub(super) fn show(
         let claude = claude.as_ref().map(|cwd| {
             crate::claude_code::refresh_limits(cwd, claude_model.as_deref(), offline);
             let reading = crate::claude_code::reading_limits();
-            if second || claude_now.as_ref().is_none_or(|known| known.reading != reading) {
+            if second || claude_now.as_ref().is_none_or(|known| known.reading != reading || known.withheld != crate::claude_code::limits_withheld_now()) {
                 let (paid, _) = crate::claude_code::paid_by();
                 claude_now = Some(ClaudeNow {
                     reading,
                     billed: crate::claude_code::billed(),
                     status: crate::claude_code::status_words(ran_before || crate::claude_code::ran_before(), claude_model.is_some(), paid),
                     subscription: crate::claude_code::is_subscription(paid),
+                    withheld: crate::claude_code::limits_withheld_now(),
+                    unanswered: crate::claude_code::payer_choice() == Some(None),
                 });
             }
             claude_now.clone().unwrap_or_default()
         });
-        Live { accounts, claude, plans: crate::plan_usage::all(), resolving: !offline && !ids.is_empty() && reads.is_none() }
+        let resolving = !offline && !ids.is_empty() && reads.is_none();
+        let running = resolving
+            || LOOKING.load(std::sync::atomic::Ordering::Acquire)
+            || reader.busy()
+            || crate::plan_usage::reading_codex()
+            || claude.as_ref().is_some_and(|c| c.reading);
+        settled = settled || show_sentence(running, opened.elapsed());
+        Live { accounts, claude, plans: crate::plan_usage::all(), resolving, settled }
     });
     // A read of Claude's limits stops with the page; it is reaped in the background.
     crate::claude_code::stop_limits();
@@ -558,7 +606,7 @@ fn drive(
             body.keys.push(("/ search".into(), 4));
             body.keys.push((if filtering || !typed.is_empty() { "Esc show all" } else { "Esc close" }.into(), 0));
             let search = view::Search { text: &shown, typing: filtering, found: items.len() };
-            let sentence = said(saved, &live.accounts, now, offset);
+            let sentence = if live.settled { said(saved, &live.accounts, now, offset) } else { None };
             let rows;
             (rows, hits) = view::titled("Providers", sentence.as_deref(), body, notice.as_ref(), &search, width, height);
             if rows != drawn {
@@ -729,8 +777,52 @@ mod tests {
 
     #[test]
     fn claude_without_limits_says_why_in_words_that_fit_its_group() {
-        assert!(super::claude_billed_words(true).contains("asks what should pay"));
+        assert!(super::claude_billed_words(true).ends_with("Press Enter to choose."));
         assert!(super::claude_billed_words(false).contains("no limits to show"));
+    }
+
+    #[test]
+    fn the_sentence_waits_for_running_reads_for_three_seconds_at_most() {
+        use std::time::Duration;
+        assert!(!super::show_sentence(true, Duration::from_millis(2900)));
+        assert!(super::show_sentence(true, Duration::from_secs(3)));
+        assert!(super::show_sentence(false, Duration::ZERO));
+    }
+
+    #[test]
+    fn the_status_is_said_once_and_as_it_is_now() {
+        // What the title shows is not said again on the right.
+        assert_eq!(super::status_line("Claude subscription", None, "Claude subscription"), None);
+        assert_eq!(super::status_line("Claude subscription", None, "62% left"), Some("Claude subscription.".to_owned()));
+        assert_eq!(super::status_line("in use · gpt-5", Some("gpt-5"), "connected"), None);
+        assert_eq!(super::status_line("key not checked", None, "key not checked"), None);
+        assert_eq!(super::status_line("in use · x · key not checked", Some("x"), "$4.00"), Some("Key not checked.".to_owned()));
+    }
+
+    fn text(lines: &[super::Line]) -> String {
+        lines.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn the_right_side_is_never_empty() {
+        let plain = super::SavedProvider { id: "acme-test".into(), name: "Acme".into(), status: "connected".into(), ..Default::default() };
+        let lines = super::detail(&plain, None, None, false, false, 0, 0, 40, 1.0);
+        assert_eq!(text(&lines), super::fallback(false));
+
+        // Claude, with the words it has now and not those it had when the page opened.
+        let claude = super::SavedProvider { id: crate::claude_code::PROVIDER.into(), name: "Claude".into(), status: "Claude Code sign-in".into(), ..Default::default() };
+        let now = super::ClaudeNow { status: "Claude subscription".into(), subscription: true, ..Default::default() };
+        let shown = text(&super::detail(&claude, None, Some(&now), false, false, 0, 0, 40, 1.0));
+        assert!(!shown.contains("sign-in") && !shown.contains("Claude subscription"), "{shown}");
+        assert_eq!(shown, super::fallback(true));
+
+        let withheld = super::ClaudeNow { withheld: true, reading: true, ..now.clone() };
+        let shown = text(&super::detail(&claude, None, Some(&withheld), false, false, 0, 0, 40, 1.0));
+        assert!(shown.starts_with("Claude did not give its limits just now. Typo asks again in a moment."), "{shown}");
+
+        let unanswered = super::ClaudeNow { billed: true, unanswered: true, ..now };
+        let shown = text(&super::detail(&claude, None, Some(&unanswered), false, false, 0, 0, 40, 1.0));
+        assert!(shown.contains("Press Enter to choose."), "{shown}");
     }
 
     #[test]

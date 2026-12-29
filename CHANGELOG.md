@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/provider` is now an overview of what you have left.** Opened without an argument, it lists everything connected — subscriptions, pay-as-you-go keys, local servers and Claude Code — in the layout of `/panel`, each row with how much is left: a subscription's tightest limit as a hairline with when it is back, OpenRouter and DeepSeek balances read only from their own official addresses, and Claude Code's limits read without sending a message. One quiet sentence beside the title says what matters most, once the reads have settled. Enter opens a provider as before, `C` connects another, `/` searches, `T` opens OpenRouter's top-up, and with a key in the terminal Claude's menu lets you choose what pays for Claude Code. Nothing is read offline.
+
 ## 0.1.55
 
 - **Zero-curl TIMP setup & full in-TUI wallet commands.** `/timp setup` (and `typo timp setup`) now automatically installs the local `timp` verifier + SHA-256-verified NVIDIA `nvattest 2.1.0` when missing, creates your Base wallet, and displays the funding QR code with suggested amounts — without interrupting regular non-TIMP Typo users on startup.

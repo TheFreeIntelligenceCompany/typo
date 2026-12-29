@@ -1425,6 +1425,7 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
     }
 }
 
+#[cfg_attr(test, derive(Default))]
 struct SavedProvider {
     id: String,
     name: String,
@@ -1556,25 +1557,44 @@ fn claude_row(agent: &Agent) -> Option<SavedProvider> {
     })
 }
 
-/// What Claude's menu offers: Typo stores no key, address or sign-in for it.
-fn claude_choices(has_models: bool) -> Vec<&'static str> {
-    if has_models { vec!["Choose a model"] } else { Vec::new() }
+const CHOOSE_PAYER: &str = "Choose what pays for Claude Code";
+const CHANGE_PAYER: &str = "Change what pays";
+
+/// What Claude's menu offers: Typo stores no key, address or sign-in for it. `payer` is the
+/// answer about a key in the terminal, when there is one: unanswered, choosing comes first.
+fn claude_choices(has_models: bool, payer: Option<Option<bool>>) -> Vec<&'static str> {
+    match (has_models, payer) {
+        (false, _) => Vec::new(),
+        (true, Some(None)) => vec![CHOOSE_PAYER, "Choose a model"],
+        (true, Some(Some(_))) => vec!["Choose a model", CHANGE_PAYER],
+        (true, None) => vec!["Choose a model"],
+    }
 }
 
 /// Claude Code signs itself in. Choosing a model is all there is to do here.
 fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let id = crate::claude_code::PROVIDER;
     let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == id);
-    let choices = claude_choices(has_models);
+    let choices = claude_choices(has_models, crate::claude_code::payer_choice());
     if choices.is_empty() {
         super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
         return Ok(false);
     }
     let (_, by) = crate::claude_code::paid_by();
-    let title = format!("Claude\nClaude Code signs itself in and {by} pays; Typo stores nothing for it.\nTo use another account, run `claude auth login` in a terminal.");
+    let pays = if choices.first() == Some(&CHOOSE_PAYER) {
+        "the key in this terminal or your Claude sign-in pays, as you choose".to_owned()
+    } else {
+        format!("{by} pays")
+    };
+    let title = format!("Claude\nClaude Code signs itself in and {pays}; Typo stores nothing for it.\nTo use another account, run `claude auth login` in a terminal.");
     let labels: Vec<String> = choices.iter().map(|c| (*c).to_owned()).collect();
     let _esc = crate::modal::esc_says("back");
-    let Some(_) = select_provider(&title, &labels, "")? else { return Ok(false) };
+    let Some(picked) = select_provider(&title, &labels, "")? else { return Ok(false) };
+    if matches!(choices.get(picked), Some(&(CHOOSE_PAYER | CHANGE_PAYER))) {
+        // Back on the page, on Claude's row; a new answer reads its limits at once.
+        crate::claude_code::ask_payer(true)?;
+        return Ok(false);
+    }
     let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
     let before = model(agent);
     super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
@@ -1814,10 +1834,17 @@ mod provider_selection_regressions {
 
     #[test]
     fn claude_offers_only_what_typo_can_do_for_it() {
-        assert_eq!(claude_choices(true), ["Choose a model"]);
-        assert!(claude_choices(false).is_empty());
-        for missing in ["Remove", "address", "key", "Sign out"] {
-            assert!(!claude_choices(true).iter().any(|c| c.contains(missing)), "{missing}");
+        assert_eq!(claude_choices(true, None), ["Choose a model"]);
+        assert!(claude_choices(false, None).is_empty());
+        assert!(claude_choices(false, Some(None)).is_empty());
+        // A key in the terminal and no answer yet: choosing what pays comes first.
+        assert_eq!(claude_choices(true, Some(None)), [CHOOSE_PAYER, "Choose a model"]);
+        assert_eq!(claude_choices(true, Some(Some(true))), ["Choose a model", CHANGE_PAYER]);
+        assert_eq!(claude_choices(true, Some(Some(false))), ["Choose a model", CHANGE_PAYER]);
+        for payer in [None, Some(None), Some(Some(true))] {
+            for missing in ["Remove", "address", "key", "Sign out"] {
+                assert!(!claude_choices(true, payer).iter().any(|c| c.contains(missing)), "{missing}");
+            }
         }
     }
 

@@ -365,6 +365,13 @@ impl Reader {
     }
 }
 
+impl Reader {
+    /// Whether a read is still running.
+    pub(crate) fn busy(&self) -> bool {
+        self.threads.iter().any(|thread| !thread.is_finished())
+    }
+}
+
 impl Drop for Reader {
     fn drop(&mut self) {
         self.cancel.abort();

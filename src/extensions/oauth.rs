@@ -276,6 +276,17 @@ pub(crate) fn token_for(
     .ok_or_else(|| "OAuth provider returned an empty API key".into())
 }
 
+const CANCELLED: &str = "Request cancelled";
+
+/// Runs a token exchange: not at all when `cancel` already stopped the request, else to its end,
+/// with a cancellation of its own that nothing aborts, so that a rotated token is never lost.
+fn refresh_once_sent<T>(cancel: &Cancellation, exchange: impl FnOnce(&Cancellation) -> T) -> Result<T, Error> {
+    if cancel.aborted() {
+        return Err(CANCELLED.into());
+    }
+    Ok(exchange(&Cancellation::default()))
+}
+
 pub(crate) fn credential_with_validity(
     provider: &str,
     registrations: &ProviderRegistrations,
@@ -332,7 +343,10 @@ pub(crate) fn credential_with_validity(
     // handed to the provider's toAuth unchanged. Only refreshed credentials
     // (which this process received from a provider) are validated.
     if expires_soon(&credential, validity.trigger()) {
-        let refreshed = if let Some(gateway) = gateway {
+        // Once the exchange is sent, the old refresh token may be spent: Typo's own exchanges
+        // run to their time limit (curl `--max-time`) whatever the request does meanwhile, and
+        // a new token is saved before a cancellation counts. An extension's runs as it did.
+        let refreshed = refresh_once_sent(cancel, |cancel| if let Some(gateway) = gateway {
             crate::radius_oauth::refresh(gateway, &credential, cancel)
         } else if openrouter {
             Ok(credential.clone())
@@ -350,7 +364,7 @@ pub(crate) fn credential_with_validity(
             crate::codex_oauth::refresh(&credential, cancel)
         } else {
             operation("oauth_refresh", &credential)
-        };
+        })?;
         let next = refreshed.map_err(|error| sign_in_again(error, provider))?;
         let latest = resources::update_json_if_locked(
             &lock,
@@ -368,6 +382,9 @@ pub(crate) fn credential_with_validity(
             Some(id) => crate::account_records::record(&latest, provider, id).clone(),
             None => latest[provider].clone(),
         };
+        if cancel.aborted() {
+            return Err(CANCELLED.into());
+        }
         if validity.required && expires_soon(&credential, validity.trigger()) {
             return Err(format!(
                 "OAuth refresh returned a token that expires too soon for {provider}"
@@ -430,6 +447,26 @@ fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
 
 #[cfg(test)]
 mod refresh_hint_tests {
+    use crate::provider::Cancellation;
+
+    #[test]
+    fn a_sent_refresh_runs_to_its_end_whatever_the_request_does() {
+        // Stopped before: nothing is sent, so nothing can be spent.
+        let stopped = Cancellation::default();
+        stopped.abort();
+        let mut ran = false;
+        assert!(super::refresh_once_sent(&stopped, |_| ran = true).is_err());
+        assert!(!ran);
+        // Stopped while it runs: the exchange keeps going and its answer comes back to be saved.
+        let request = Cancellation::default();
+        let answer = super::refresh_once_sent(&request, |own| {
+            request.abort();
+            (own.aborted(), "rotated")
+        }).unwrap();
+        assert_eq!(answer, (false, "rotated"));
+        assert!(request.aborted(), "and the request still counts as cancelled after the save");
+    }
+
     #[test]
     fn a_refused_refresh_names_the_command_to_run() {
         let said = |error: &str| super::sign_in_again(error.into(), "openai-codex").to_string();

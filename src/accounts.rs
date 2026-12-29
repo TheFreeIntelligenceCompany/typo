@@ -216,6 +216,29 @@ pub(crate) fn claude_config_dir(agent_dir: &Path) -> Option<PathBuf> {
     load(agent_dir, crate::claude_code::PROVIDER, "").in_use().dir.clone()
 }
 
+/// What `claude auth status` says about an account: Claude Code's own answer, never a credential.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Status {
+    pub signed_in: bool,
+    pub email: Option<String>,
+    pub plan: Option<String>,
+}
+
+impl Status {
+    pub(crate) fn of(answer: &Value) -> Self {
+        let text = |names: &[&str]| names.iter().find_map(|name| answer[*name].as_str()).map(clean_name).filter(|text| !text.is_empty());
+        Self { signed_in: answer["loggedIn"].as_bool() == Some(true), email: text(&["email", "emailAddress"]), plan: text(&["subscriptionType", "plan"]) }
+    }
+
+    /// The right side's words after the limits: email and plan when reported.
+    pub(crate) fn words(&self) -> String {
+        if !self.signed_in {
+            return "not signed in".into();
+        }
+        [self.email.as_deref(), self.plan.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,6 +248,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn status_is_claude_codes_answer() {
+        // As Claude Code 2.1.336 answered for an empty folder.
+        let none = json::parse(r#"{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}"#).unwrap();
+        assert_eq!(Status::of(&none).words(), "not signed in");
+        let some = object! {loggedIn:true,email:"me@example.com\u{1b}",subscriptionType:"max"};
+        assert_eq!(Status::of(&some).words(), "me@example.com · max");
+        assert_eq!(Status::of(&object! {loggedIn:true}).words(), "");
     }
 
     #[test]

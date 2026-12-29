@@ -1020,6 +1020,44 @@ fn as_message(reply: &Value) -> Value {
     object! { role: "assistant", content: content }
 }
 
+/// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
+/// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
+pub(crate) fn account_status(config: Option<&Path>) -> Result<crate::accounts::Status, Error> {
+    if crate::process_env::offline_enabled() {
+        return Err("offline".into());
+    }
+    let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
+    let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
+    let mut command = Command::new(program);
+    command.args(&spec.args).args(["auth", "status", "--json"])
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    for name in REMOVED_ENV {
+        command.env_remove(name);
+    }
+    if let Some(dir) = config {
+        command.env("CLAUDE_CONFIG_DIR", dir);
+    }
+    process::scrub_typo_secrets(&mut command);
+    process::configure_isolated_process_group(&mut command);
+    let mut child = command.spawn()?;
+    let mut out = String::new();
+    if let Some(mut stdout) = child.stdout.take() {
+        let reader = std::thread::spawn(move || { let mut text = String::new(); let _ = stdout.read_to_string(&mut text); text });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while child.try_wait()?.is_none() {
+            if std::time::Instant::now() > until {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("Claude Code did not answer".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        out = reader.join().unwrap_or_default();
+    }
+    let _ = child.wait();
+    Ok(crate::accounts::Status::of(&json::parse(&out).map_err(|_| "Claude Code's answer was not understood")?))
+}
+
 /// One running `claude`. Dropping it ends the program and everything it started.
 struct Claude {
     child: Child,
@@ -1492,6 +1530,20 @@ mod tests {
             assert!(!REMOVED_ENV.contains(&kept), "{kept}");
         }
         assert!(REMOVED_ENV.contains(&"CLAUDECODE"));
+    }
+
+    #[test]
+    fn an_empty_account_folder_is_not_signed_in() {
+        // The real `claude` when installed; it reads only its own folder.
+        if on_path("claude", std::env::var_os("PATH").as_deref()).is_none() || crate::process_env::offline_enabled() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-claude-account-{}", std::process::id()));
+        let made = crate::accounts::new_claude_folder(&dir, "a2").unwrap();
+        let status = account_status(Some(&made)).unwrap();
+        assert!(!status.signed_in);
+        assert_eq!(status.words(), "not signed in");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

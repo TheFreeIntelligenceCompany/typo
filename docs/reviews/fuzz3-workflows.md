@@ -9,6 +9,7 @@ Branch `cloudy-cloud/68d29c15`. One short turn; no model, no keys.
 | `workflows::parse_call` with random mixes of action, name, steps, inputs, resumeRunId, runId, limit, scope (look-alike and zero-width `build`, blank, huge, wrong types, cycles, duplicate and unknown ids, self-dependency) | 200,000 (57,189 accepted); no panic |
 | `parse_review` with odd `problems` and `task` values (false, 0, "", {}, 1.5, 2.0, "1", u64::MAX, wrong case verdicts) | 11 by hand; all as documented |
 | `WorkflowSpec::from_json` on a chain of 3,000 steps | 1 |
+| Mutated run files (field values swapped for wrong types and statuses), loaded, reported and resumed | 20,000 (15,779 parsed, 14,695 resumed); no panic |
 | Resume of a run id that does not exist | 1 |
 
 Read, not run: `observe_plan` / `observe_review` (a second successful submission becomes an error, a failed one is ignored), `prepare_run` resume rules, `execute_workflow` wave loop.

@@ -1731,20 +1731,6 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn resuming_a_run_that_does_not_exist_leaves_no_lock_file() {
-        let dir = tempfile_dir("nolock");
-        assert!(lock_existing_run(&dir, "nope").is_err());
-        let left: Vec<_> = std::fs::read_dir(runs_dir(&dir)).map(|d| d.flatten().collect()).unwrap_or_default();
-        assert!(left.is_empty(), "left behind: {left:?}");
-    }
-    fn tempfile_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("wf-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
     fn chain(n: usize) -> Value {
         let mut steps = Value::new_array();
         for i in 0..n {

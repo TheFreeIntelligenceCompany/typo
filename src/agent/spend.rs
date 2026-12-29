@@ -9,14 +9,18 @@ impl Agent {
     /// Everything this session has spent, as the footer counts it: saved entries plus what
     /// agents have spent that no entry holds yet.
     pub(crate) fn session_spent(&self) -> f64 {
-        let saved: f64 = self.session.as_ref().map_or(0.0, |session| {
-            crate::usage::Report::from_entries(&session.transcript, |_, _| 0.0)
-                .models
-                .iter()
-                .map(|model| model.cost)
-                .sum()
-        });
-        saved + self.agents_uncounted()
+        let id = self.session.as_ref().and_then(|s| s.header["id"].as_str()).unwrap_or_default();
+        self.saved_spend() + self.agents_uncounted() + self.aside.unsaved_cost(id)
+    }
+
+    fn saved_spend(&self) -> f64 {
+        self.session.as_ref().map_or(0.0, |session| crate::usage::saved_cost(&session.transcript))
+    }
+
+    /// The limit as Aside's background requests check it.
+    pub(super) fn aside_spend_gate(&self) -> Option<crate::aside::SpendGate> {
+        let (_, _, ceiling) = self.spend_state()?;
+        Some(crate::aside::SpendGate { saved: self.saved_spend(), baseline: self.spend_baseline, ceiling })
     }
 
     fn agents_uncounted(&self) -> f64 {

@@ -72,6 +72,8 @@ struct State {
     last_delta_at: Option<Instant>,
     thought_tail: String,
     tool_preparing: bool,
+    /// Reasoning is hidden (`hideThinkingBlock`, or the toggle), so none of it is previewed.
+    hide_thinking: bool,
 }
 impl State {
     fn reset_stream(&mut self) {
@@ -113,6 +115,7 @@ impl Default for State {
             last_delta_at: None,
             thought_tail: String::new(),
             tool_preparing: false,
+            hide_thinking: false,
         }
     }
 }
@@ -185,6 +188,14 @@ fn turn_line(s: &State) -> Option<String> {
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
         let stop = if s.agents { " twice to stop all" } else { " to stop" };
+        // A tool's label carries a file or tool name: clip it, not the time or the stop key.
+        let tool_label = s.message == "Working"
+            && s.active_tools.last().is_some_and(|(_, label)| *label == message_text);
+        let line_width = crate::interactive::terminal_width().saturating_sub(1);
+        let fit = |label: &str, suffix: &str| {
+            let used = 2 + crate::width::visible_width(frame) + crate::width::visible_width(suffix);
+            crate::session_picker::clipped_ellipsis(label, line_width.saturating_sub(used).max(8))
+        };
         // A command that hangs looks the same as a thinking model unless this says so.
         message_text = match s.commands.first().map(|(_, since)| since.elapsed()) {
             Some(running) if running >= SLOW_COMMAND && s.message == "Working" => {
@@ -194,7 +205,8 @@ fn turn_line(s: &State) -> Option<String> {
                     .map(|(_, l)| l.as_str())
                     .filter(|l| *l != "Running command...");
                 if let Some(desc) = active_desc {
-                    format!("{desc} ({}) · {}{stop}", duration(running), s.stop_key)
+                    let suffix = format!(" ({}) · {}{stop}", duration(running), s.stop_key);
+                    format!("{}{suffix}", fit(desc, &suffix))
                 } else {
                     format!("Running a command for {} · {}{stop}", duration(running), s.stop_key)
                 }
@@ -216,10 +228,15 @@ fn turn_line(s: &State) -> Option<String> {
                 } else {
                     message_text.as_str()
                 };
-                if live.is_empty() {
-                    format!("{label} · {} · {}{stop}", duration(elapsed), s.stop_key)
+                let suffix = if live.is_empty() {
+                    format!(" · {} · {}{stop}", duration(elapsed), s.stop_key)
                 } else {
-                    format!("{label} · {} · {live} · {}{stop}", duration(elapsed), s.stop_key)
+                    format!(" · {} · {live} · {}{stop}", duration(elapsed), s.stop_key)
+                };
+                if tool_label {
+                    format!("{}{suffix}", fit(label, &suffix))
+                } else {
+                    format!("{label}{suffix}")
                 }
             }
         };
@@ -558,13 +575,17 @@ pub(crate) fn compacting(on: bool) -> io::Result<()> {
 }
 /// Human-friendly verb for an active tool call shown on the working line and subagent panel.
 pub(crate) fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String {
+    // The model chooses these names, so no escape or control character may reach the terminal.
+    let safe = |s: &str| crate::interactive::strip_ansi_and_controls(s, false);
+    let tool_name = safe(tool_name);
     let path_base = args["path"]
         .as_str()
         .or_else(|| args["file_path"].as_str())
         .and_then(|p| std::path::Path::new(p).file_name())
         .and_then(|n| n.to_str())
+        .map(safe)
         .filter(|s| !s.is_empty());
-    match tool_name {
+    match tool_name.as_str() {
         "read" => match path_base {
             Some(name) => format!("Reading {name}..."),
             None => "Reading file...".into(),
@@ -580,7 +601,7 @@ pub(crate) fn format_tool_activity(tool_name: &str, args: &JsonValue) -> String 
         "bash" | "powershell" => {
             if let Some(desc) = args["description"]
                 .as_str()
-                .map(|s| crate::interactive::strip_ansi_and_controls(s, false))
+                .map(safe)
                 .map(|s| s.trim().to_owned())
                 .filter(|s| !s.is_empty())
             {
@@ -644,6 +665,11 @@ fn duration(time: Duration) -> String {
 /// Whether the model is reasoning right now.
 pub(crate) fn thinking(thinking: bool) {
     INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).thinking = thinking;
+}
+
+/// Whether reasoning is hidden, so the live preview and snippet stay off.
+pub(crate) fn hide_thinking(hide: bool) {
+    INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).hide_thinking = hide;
 }
 
 /// Observe live streaming deltas (`thinking_delta`, `text_delta`,
@@ -754,7 +780,7 @@ pub(crate) fn wait_tip_row(width: usize) -> Option<String> {
         || s.retry.is_some()
         || s.message != "Working"
         || !waiting_for_work
-        || (s.thinking && !s.thought_tail.is_empty())
+        || (s.thinking && !s.hide_thinking && !s.thought_tail.is_empty())
     {
         return None;
     }
@@ -802,8 +828,11 @@ pub(crate) fn live_thinking_rows(width: usize) -> Vec<String> {
         return Vec::new();
     }
     let (lock, _) = &*INDICATOR;
-    let s = lock.lock().unwrap_or_else(|e| e.into_inner());
-    if !s.framed || !eligible(&s) || !s.thinking || s.thought_tail.is_empty() {
+    thought_rows(&lock.lock().unwrap_or_else(|e| e.into_inner()), width)
+}
+
+fn thought_rows(s: &State, width: usize) -> Vec<String> {
+    if !s.framed || !eligible(s) || !s.thinking || s.hide_thinking || s.thought_tail.is_empty() {
         return Vec::new();
     }
     format_live_thinking_rows(&s.thought_tail, width)
@@ -1074,6 +1103,40 @@ mod stream_telemetry_tests {
         let bash_desc = json::object! { command: "pytest -q", description: "Run unit tests" };
         assert_eq!(format_tool_activity("bash", &bash_desc), "Run unit tests...");
         assert_eq!(format_tool_activity("grep", &JsonValue::new_object()), "Searching files...");
+    }
+
+    #[test]
+    fn a_tool_name_or_file_name_cannot_write_to_the_terminal() {
+        let path = "src/a\x1b]52;c;cHduZWQ=\x07b\n.rs";
+        for name in ["read", "edit", "write"] {
+            let label = format_tool_activity(name, &json::object! { path: path });
+            assert!(!label.chars().any(char::is_control), "{label:?}");
+        }
+        let label = format_tool_activity("mcp\x1b[2Jtool", &json::object! {});
+        assert_eq!(label, "Running mcptool...");
+    }
+
+    #[test]
+    fn a_long_file_name_leaves_the_time_and_the_stop_key_on_the_line() {
+        let label = format!("Editing {}.rs...", "a_really_long_component_name_".repeat(20));
+        let s = State {
+            active: true,
+            framed: true,
+            stop_key: "Esc".into(),
+            active_tools: vec![("1".into(), label)],
+            ..State::default()
+        };
+        let line = crate::interactive::strip_ansi_and_controls(&turn_line(&s).unwrap(), false);
+        assert!(line.ends_with("… · 0s · Esc to stop"), "{line:?}");
+    }
+
+    #[test]
+    fn hidden_thinking_is_not_previewed() {
+        let mut s = State { active: true, framed: true, thinking: true, ..State::default() };
+        update_thought_tail(&mut s.thought_tail, "a private line of reasoning\n");
+        assert!(!thought_rows(&s, 80).is_empty());
+        s.hide_thinking = true;
+        assert!(thought_rows(&s, 80).is_empty());
     }
 
     #[test]

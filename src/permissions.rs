@@ -1499,8 +1499,16 @@ fn walks_folders(segments: &[Vec<String>]) -> bool {
 fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::collections::HashSet<String>> {
     let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
     let changes = |w: &str| matches!(name(w).as_str(), "rm" | "chmod" | "chown");
-    let substitutes = |text: &str| text.contains("$(") || text.contains('`');
-    if segments.iter().flatten().any(|w| matches!(name(w).as_str(), "xargs" | "parallel" | "eval"))
+    let substitutes = |text: &str| ["$(", "`", "<(", ">("].iter().any(|t| text.contains(t));
+    // `declare -n D=E` and `printf -v D` set a variable without a `D=` to read.
+    let sets_indirectly = segments.iter().any(|segment| {
+        segment.iter().enumerate().any(|(i, w)| {
+            let flag = |letter: char| segment[i + 1..].iter().any(|f| f.starts_with('-') && f.contains(letter));
+            matches!(w.as_str(), "declare" | "typeset" | "local") && flag('n') || w == "printf" && flag('v')
+        })
+    });
+    if sets_indirectly
+        || segments.iter().flatten().any(|w| matches!(name(w).as_str(), "xargs" | "parallel" | "eval"))
         || ["\r", "HOME=", "AGENT_DIR=", "=-", "=\"-", "='-"].iter().any(|t| command.contains(t))
         || command.contains("\\\n")
         || command.lines().any(|line| {
@@ -1516,12 +1524,12 @@ fn changed_folders(command: &str, segments: &[Vec<String>]) -> Option<std::colle
         return None;
     }
     // The `&` of `2>&1` and `&>` ends a segment, but not the command: `rm -r 2>&1 x`.
-    let redirects = command.contains(">&") || command.contains("&>");
+    let redirects = command.matches(">&").count() + command.matches("&>").count();
     let mut targets = Vec::new();
     for (i, segment) in segments.iter().enumerate() {
         if walks_folders(std::slice::from_ref(segment)) {
             targets.push(segment.clone());
-            targets.extend(segments.get(i + 1).filter(|_| redirects).cloned());
+            targets.extend(segments.iter().skip(i + 1).take(redirects).cloned());
         }
     }
     if targets.iter().flatten().any(|w| substitutes(w) || w.contains('\n')) {
@@ -1666,6 +1674,24 @@ impl<'a> ShellCheck<'a> {
         Some(out)
     }
 
+    /// Does `rest`, a glob under `dir`, match a folder that holds a credential folder? So
+    /// `rm -rf *` removes it from a folder above, though no word names that folder.
+    fn glob_walk_reaches(&self, dir: &Path, rest: &str, options: glob::MatchOptions) -> bool {
+        let parts: Vec<_> = rest.split(SEPARATORS).filter(|p| !p.is_empty() && *p != ".").collect();
+        self.store.dirs.iter().any(|store| {
+            let Some(above) = dir.ancestors().count().checked_sub(1) else { return false };
+            if !store.ancestors().any(|a| a != store && same_path(a, dir)) {
+                return false;
+            }
+            let below: Vec<_> = store.components().skip(above + 1).collect();
+            parts.len() <= below.len()
+                && parts.iter().zip(&below).all(|(part, name)| {
+                    glob::Pattern::new(part)
+                        .is_ok_and(|p| p.matches_with(&name.as_os_str().to_string_lossy(), options))
+                })
+        })
+    }
+
     /// Does an entry of `dir` whose name matches `name_glob` resolve to a credential file?
     /// Entries are read as a stream and never collected, so a huge folder cannot fill memory.
     /// Reading costs one budget unit per [`ENTRIES_PER_LOOKUP`] entries (at least one), and each
@@ -1793,6 +1819,7 @@ impl<'a> ShellCheck<'a> {
                 continue;
             }
             let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word));
+            let removed_or_changed = changed.as_ref().is_some_and(|changed| changed.contains(word));
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
                 if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word)
@@ -1836,6 +1863,10 @@ impl<'a> ShellCheck<'a> {
                         let pattern = format!("{}/{rest}", glob_literal(&folder).trim_end_matches(SEPARATORS));
                         let Ok(compiled) = glob::Pattern::new(&pattern) else { continue };
                         if self.store.files.iter().any(|f| compiled.matches_path_with(f, shell_glob)) {
+                            return Scan::Reaches;
+                        }
+                        // `cd / && rm -rf *`.
+                        if removed_or_changed && self.glob_walk_reaches(&folder, rest, shell_glob) {
                             return Scan::Reaches;
                         }
                         if !rest.contains(SEPARATORS) {
@@ -4430,6 +4461,44 @@ ls -ld /git/server"#;
         // PowerShell is read as before.
         let args = object! { command: "chown -R me /srv\ncat > f <<'EOF'\nls /\nEOF" };
         assert!(credential_violation_in("powershell", &args, &work, Some(&agent)).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_folder_above_the_agent_folder_stays_refused_however_it_is_named() {
+        let (root, agent, work) = credential_sandbox("above");
+        let refused = |command: &str| {
+            credential_violation_in("bash", &object! { command: command }, &work, Some(&agent)).is_some()
+        };
+        let above = root.display();
+        for command in [
+            "cd / && rm -rf *".to_owned(),
+            format!("cd {above}; rm -rf -- *"),
+            format!("cd {above} && chmod -R 777 ./*"),
+        ] {
+            assert!(refused(&command), "{command}");
+        }
+        for command in ["rm -rf *", "cd / && rm -rf srv/*", "rm -rf build/* && ls /"] {
+            assert!(!refused(command), "{command}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_target_outside_the_segment_of_rm_is_still_read() {
+        let (root, agent, work) = credential_sandbox("indirect");
+        for command in [
+            "rm -rf <(true) /",
+            "rm -rf 2>&1 2>&1 /",
+            "chmod -R 777 &>a &>b /",
+            "E=/; declare -n D=E; rm -rf $D",
+            "D=x; printf -vD /; rm -rf $D",
+        ] {
+            let args = object! { command: command };
+            assert!(credential_violation_in("bash", &args, &work, Some(&agent)).is_some(), "{command}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -141,7 +141,7 @@ fn redact(input: &str, code: bool) -> String {
             r"(?i)bearer\s+[A-Za-z0-9._~+/=-]{16,}",
             r"eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}",
             // Common vendor API key prefixes
-            r"\b(?:sk|pk|rk|ak|ghp|gho|ghu|ghs|ghr|github_pat|xoxb|xoxp|xapp|AIza|AKIA|ASIA)[A-Za-z0-9_-]{12,}\b",
+            r"\b(?:(?:sk|pk|rk|ak)[-_]|ghp|gho|ghu|ghs|ghr|github_pat|xoxb|xoxp|xapp|AIza|AKIA|ASIA)[A-Za-z0-9_-]{11,}\b",
             // Generic key=value / token: value assignments
             r"(?i)(?:api[_-]?key|secret|token|password|passwd|auth)\s*[:=]\s*['\x22]?[A-Za-z0-9._~+/=-]{12,}['\x22]?",
             // PEM private key blocks
@@ -160,7 +160,16 @@ fn redact(input: &str, code: bool) -> String {
     let mut out = input.to_owned();
     for (index, re) in patterns.iter().enumerate() {
         let re = if code && index == GENERIC_ASSIGNMENT { quoted } else { re };
-        out = re.replace_all(&out, "[redacted]").into_owned();
+        out = re
+            .replace_all(&out, |found: &regex::Captures<'_>| {
+                let all = &found[0];
+                // `auth = authenticate_user(req)` is a call, not a secret.
+                let call = index == GENERIC_ASSIGNMENT
+                    && !all.contains(['\'', '"'])
+                    && found.get(0).is_some_and(|m| out[m.end()..].starts_with('('));
+                if call { all.to_owned() } else { "[redacted]".to_owned() }
+            })
+            .into_owned();
     }
     out
 }

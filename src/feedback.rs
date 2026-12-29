@@ -15,8 +15,10 @@ use crate::{
     stream::Stream,
 };
 use json::{JsonValue as Value, array, object};
+use regex::Regex;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 #[derive(Clone, Debug)]
 pub struct TriageReport {
@@ -39,7 +41,57 @@ pub struct DraftSkill {
 /// persistence so secrets never leak to models, saved docs, or clipboard.
 pub fn redact_text(input: &str) -> String {
     let after_vault = crate::secret_command::redact(input).unwrap_or_else(|| input.to_owned());
-    crate::freepi::ads::redact_secrets(&after_vault)
+    crate::freepi::ads::redact_secrets(&redact_more(&after_vault))
+}
+
+/// Secret shapes a shareable report must not carry, beyond the ones `redact_secrets` knows.
+/// Kept apart from it: publishing refuses files on that one's word.
+fn redact_more(input: &str) -> String {
+    static RULES: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+        [
+            // Private key blocks, PGP's too; output that was cut has no END line.
+            (r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY(?: BLOCK)?-----", "[redacted]"),
+            (r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----(?:\s*[A-Za-z-]+: [^\n]*)*(?:\s*[A-Za-z0-9+/=]{16,})+", "[redacted]"),
+            // A password in a URL.
+            (r#"([A-Za-z][A-Za-z0-9+.-]*://[^\s/:@'"]*:)[^\s/'"]+@"#, "${1}[redacted]@"),
+            (r#"(?i)(authorization["']?\s*[:=]\s*["']?(?:basic|token|apikey|digest)\s+)[A-Za-z0-9._~+/=-]{6,}"#, "${1}[redacted]"),
+            (r#"(?i)(\b(?:set-)?cookie["']?\s*:\s*["']?)[^\r\n"'=]+=[^\r\n"']+"#, "${1}[redacted]"),
+            (r#"(\bcurl\b[^\n]*?\s(?:-u|--user)[\s=]*["']?[^\s:"']+:)[^\s"']+"#, "${1}[redacted]"),
+            (r"\bglpat-[A-Za-z0-9_-]{16,}|\b(?:npm|hf|gsk|whsec)_[A-Za-z0-9]{16,}\b", "[redacted]"),
+        ]
+        .into_iter()
+        .map(|(pattern, with)| (Regex::new(pattern).expect("valid pattern"), with))
+        .collect()
+    });
+    // `"password": "x"`, `AWS_SECRET_ACCESS_KEY=x`, `--token x`.
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r#"(?i)((?:--(?:password|passwd|token|secret|api-?key|client-secret)(?:=|[ \t]+))"#,
+            r#"|(?:api[_-]?key|secret|token|password|passwd|pwd)[A-Za-z0-9_-]*\\?["']?[ \t]*(?:=>|[:=])[ \t]*)"#,
+            r#"("[^"\s]{6,}"|'[^'\s]{6,}'|[^\s"',;(){}<>\[\]$][^\s"',;(){}<>]{5,})"#,
+        ))
+        .expect("valid pattern")
+    });
+
+    let mut out = input.to_owned();
+    for (pattern, with) in RULES.iter() {
+        out = pattern.replace_all(&out, *with).into_owned();
+    }
+    NAMED
+        .replace_all(&out, |found: &regex::Captures<'_>| {
+            let value = &found[2];
+            // Bare words, paths and calls are code or prose: `password: String`.
+            let secret = value.starts_with(['"', '\''])
+                || (value.contains(|c: char| c.is_ascii_digit() || "@!#%^&*".contains(c))
+                    && !value.starts_with(['/', '.'])
+                    && !found.get(0).is_some_and(|m| out[m.end()..].starts_with('(')));
+            if secret {
+                format!("{}[redacted]", &found[1])
+            } else {
+                found[0].to_owned()
+            }
+        })
+        .into_owned()
 }
 
 /// Build a compact, redacted, token-bounded digest of the current session branch
@@ -176,6 +228,7 @@ pub(crate) fn triage_session(
     agent: &Agent,
     focus: &str,
     cancel: &crate::provider::Cancellation,
+    usage: &mut Vec<Value>,
 ) -> Result<TriageReport, Error> {
     let Some(session) = agent.session.as_ref() else {
         return Err("Current session has no messages to triage yet.".into());
@@ -204,7 +257,7 @@ pub(crate) fn triage_session(
         digest
     );
 
-    let raw = run_one_shot(&conn, system, &user_msg, 3500, cancel)?;
+    let raw = run_one_shot(&conn, system, &user_msg, 3500, cancel, usage)?;
     let parsed = parse_json_object(&raw)?;
     let title = redact_text(
         parsed["title"]
@@ -250,6 +303,7 @@ pub(crate) fn draft_prevention_skill(
     report: &TriageReport,
     skill_name: &str,
     cancel: &crate::provider::Cancellation,
+    usage: &mut Vec<Value>,
 ) -> Result<DraftSkill, Error> {
     let clean_name = sanitize_skill_name(skill_name);
     let conn = active_session_connection(agent)?;
@@ -262,18 +316,31 @@ pub(crate) fn draft_prevention_skill(
         report.suggested_skill_description, report.markdown
     );
 
-    let raw = run_one_shot(&conn, system, &user_msg, 2000, cancel)?;
+    let raw = run_one_shot(&conn, system, &user_msg, 2000, cancel, usage)?;
     let body = strip_fences_and_frontmatter(&redact_text(&raw));
-    let safe_desc = report
-        .suggested_skill_description
-        .replace(['\r', '\n'], " ")
-        .replace('"', "'");
-    let content = format!("---\nname: {clean_name}\ndescription: \"{safe_desc}\"\n---\n\n{body}\n");
+    let safe_desc = crate::interactive::strip_ansi_and_controls(
+        &report.suggested_skill_description.replace(['\r', '\n', '\t'], " "),
+        false,
+    )
+    .replace('"', "'");
+    let content = skill_document(&clean_name, &safe_desc, &body);
     Ok(DraftSkill {
         name: clean_name,
         description: safe_desc,
         content,
     })
+}
+
+fn skill_document(name: &str, desc: &str, body: &str) -> String {
+    // A backslash starts an escape in a double-quoted YAML string.
+    let desc = desc.replace('\\', "\\\\");
+    format!("---\nname: {name}\ndescription: \"{desc}\"\n---\n\n{body}\n")
+}
+
+fn project_skills_root(cwd: &Path) -> Result<PathBuf, Error> {
+    let dot = cwd.join(".pi");
+    reject_symlink(&dot)?;
+    Ok(dot.join("skills"))
 }
 
 /// Resolve the destination path for a prevention skill, refusing untrusted
@@ -291,7 +358,7 @@ pub(crate) fn resolve_skill_path(
         );
     }
     let root = if project_scope {
-        agent.settings.shell.cwd.join(".pi").join("skills")
+        project_skills_root(&agent.settings.shell.cwd)?
     } else {
         crate::resources::agent_dir()?.join("skills")
     };
@@ -418,7 +485,9 @@ fn run_one_shot(
     user_prompt: &str,
     output_limit: u64,
     cancel: &crate::provider::Cancellation,
+    usage: &mut Vec<Value>,
 ) -> Result<String, Error> {
+    let conn = &answer_connection(conn);
     let messages = array![
         object! { role: "system", content: system },
         object! { role: "user", content: user_prompt }
@@ -438,10 +507,25 @@ fn run_one_shot(
     let mut sink = Events::new(false);
     sink.cancel = cancel.clone();
     let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    reply_text(conn, &reply, usage)
+}
+
+/// Thinking is paid from the same output limit and can leave too little of it for the answer.
+fn answer_connection(conn: &Connection) -> Connection {
+    let mut conn = conn.clone();
+    conn.thinking = crate::thinking::clamp(&conn.descriptor, "off");
+    conn
+}
+
+/// The reply's text. Its usage is kept first: a cut off or empty answer was paid for too.
+fn reply_text(conn: &Connection, reply: &Value, usage: &mut Vec<Value>) -> Result<String, Error> {
+    if reply["usage"].is_object() {
+        usage.push(object! {"type": "usage", kind: "feedback", provider: conn.provider.as_str(), model: conn.model.as_str(), usage: reply["usage"].clone()});
+    }
     if reply["stopReason"].as_str() == Some("length") {
         return Err("Model response was truncated at output limit; try narrowing the focus with `/feedback triage <topic>`.".into());
     }
-    let text = extract_text(&reply);
+    let text = extract_text(reply);
     if text.trim().is_empty() {
         return Err("Model returned an empty triage response.".into());
     }
@@ -570,6 +654,71 @@ mod tests {
         assert_eq!(count, 2);
         assert!(!digest.contains("sk-ant-api03-abcdefghijklmnopqrstuvwxyz"));
         assert!(digest.contains("[TOOL ERROR bash] error: cannot find value"));
+    }
+
+    #[test]
+    fn redacts_common_secret_shapes_and_leaves_ordinary_text_alone() {
+        const S: &str = "A7fQ9xKm2Lp4Rt6Vw8Yz1Bc3Dh5Jn0Gs";
+        for shape in [
+            "{\"password\": \"~\"}", "{\"api_key\":\"~\"}", "\"client_secret\": \"~\"", "'secret': '~'",
+            "AWS_SECRET_ACCESS_KEY=~", "SECRET_KEY=~", "TOKEN_VALUE=~",
+            "Authorization: Basic ~", "Cookie: session=~", "postgres://admin:~@db/x",
+            "postgres://admin:p@ss!~@db/x", "tool --password ~", "tool --token=~", "curl -sS -u admin:~ https://x",
+            "password=~@&!x", "glpat-~", "npm_~", "hf_~", "whsec_~", "gsk_~",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: 1\n\n~\n-----END PGP PRIVATE KEY BLOCK-----",
+            "-----BEGIN RSA PRIVATE KEY-----\n~\n~",
+        ] {
+            let clean = redact_text(&shape.replace('~', S));
+            assert!(!clean.contains(S), "{shape}: {clean}");
+        }
+        for text in [
+            "edit src/skills_loader_test.rs before commit",
+            "set pkg_config_path first",
+            "The skill-creation-checklist failed, so skip-verification-hooks",
+            "auth = authenticate_user_session(req)",
+            "password: String, token: Option<String>, max_tokens: 3500",
+            "export TOKEN=$GITHUB_TOKEN and npm_config_cache_directory",
+            "grep -r 'BEGIN PRIVATE KEY' src",
+            "see https://example.com:8080/a@b",
+        ] {
+            assert_eq!(redact_text(text), text);
+        }
+    }
+
+    #[test]
+    fn a_skill_description_with_backslashes_still_loads() {
+        for desc in [r"Check \d regex escapes in C:\Users paths", r"ends with backslash \"] {
+            let (fields, _) = {
+                let path = std::env::temp_dir().join(format!("typo-fb-yaml-{}.md", std::process::id()));
+                fs::write(&path, skill_document("x", desc, "body")).unwrap();
+                let read = crate::resources::read_frontmatter(&path);
+                let _ = fs::remove_file(&path);
+                read.unwrap()
+            };
+            assert_eq!(fields["description"].as_str(), Some(desc));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_project_folder_is_refused() {
+        let dir = std::env::temp_dir().join(format!("typo-fb-link-{}", std::process::id()));
+        fs::create_dir_all(dir.join("outside/skills")).unwrap();
+        fs::create_dir_all(dir.join("repo")).unwrap();
+        std::os::unix::fs::symlink(dir.join("outside"), dir.join("repo/.pi")).unwrap();
+        assert!(project_skills_root(&dir.join("repo")).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_shot_requests_are_counted_and_leave_the_output_to_the_answer() {
+        let model = object! {id: "m", provider: "p", reasoning: true};
+        let conn = Connection::for_upstream_test(model, "high", None);
+        assert_eq!(answer_connection(&conn).thinking, "off");
+        let mut usage = Vec::new();
+        let cut = object! {stopReason: "length", usage: {input: 1, cost: {total: 0.25}}};
+        assert!(reply_text(&conn, &cut, &mut usage).is_err());
+        assert_eq!(crate::usage::saved_cost(&usage), 0.25);
     }
 
     #[test]

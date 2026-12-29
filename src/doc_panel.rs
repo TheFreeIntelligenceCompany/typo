@@ -494,7 +494,7 @@ impl DocPanelManager {
     /// spawn a background companion model thread to reply & update the doc.
     pub(crate) fn submit_comment_async(
         self: &Arc<Self>,
-        aside_cfg: crate::aside::AsideConfig,
+        aside: Option<Arc<crate::aside::AsideManager>>,
         aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     ) -> bool {
         let (doc_title, full_markdown, block_id, block_raw, prior_thread, comment_id, user_text) = {
@@ -552,7 +552,7 @@ impl DocPanelManager {
             .name("typo-doc-comment".into())
             .spawn(move || {
                 let result = run_companion_comment(
-                    &aside_cfg,
+                    aside.as_deref(),
                     aside_ctx.as_ref(),
                     &doc_title,
                     &full_markdown,
@@ -960,7 +960,7 @@ struct CompanionDocReply {
 }
 
 fn run_companion_comment(
-    _aside_cfg: &crate::aside::AsideConfig,
+    aside: Option<&crate::aside::AsideManager>,
     aside_ctx: Option<&crate::aside::AsideRuntimeContext>,
     title: &str,
     full_markdown: &str,
@@ -994,7 +994,9 @@ fn run_companion_comment(
     }
     prompt.push_str(&format!("\nUser's new inline comment:\n{user_comment}\n"));
 
-    let raw = crate::aside::run_one_shot(&conn, system, &prompt, 2048)?;
+    // Sent the way Aside's requests are: inside the spending limit, and counted.
+    let aside = aside.ok_or("Inline comments cannot be answered here.")?;
+    let raw = aside.request(ctx, &conn, system, &prompt, 2048)?;
     Ok(parse_companion_reply(&raw))
 }
 
@@ -1975,5 +1977,43 @@ mod tests {
         assert!(!mgr.is_open());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_comment_sends_nothing_once_the_spending_limit_is_reached() {
+        let subagents = crate::subagent::SubagentManager::new(
+            Default::default(),
+            std::env::temp_dir(),
+            "sess-doc".into(),
+            None,
+        )
+        .unwrap();
+        let conn = crate::connection::Connection::for_upstream_test(
+            json::object! {provider: "local", id: "m", api: "openai-completions",
+                baseUrl: "http://127.0.0.1:9/v1", cost: {input: 1, output: 1}},
+            "off",
+            None,
+        );
+        let ctx = crate::aside::AsideRuntimeContext {
+            cwd: std::env::temp_dir(),
+            providers: Default::default(),
+            fallback_connection: Some(conn),
+            todos: Default::default(),
+            goal: Default::default(),
+            subagents,
+            live_session: None,
+            idle_transcript_tail: String::new(),
+            idle_token_summary: String::new(),
+            main_model_label: String::new(),
+            session_id: "s".into(),
+            spend: Some(crate::aside::SpendGate { saved: 1.0, baseline: 0.0, ceiling: 1.0 }),
+            cancel: Default::default(),
+        };
+        let aside = crate::aside::AsideManager::new(Default::default());
+        let error = run_companion_comment(Some(&aside), Some(&ctx), "t", "# t", "# t", &[], "why")
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(error.contains("spending limit"), "{error}");
     }
 }

@@ -876,6 +876,7 @@ impl Footer {
             who.push_str(&format!(" • agent:{}", clean(agent_name)));
         }
         let who_width = crate::width::visible_width(&who);
+        let alone = who_width.saturating_sub(" • ".chars().count());
         // When both do not fit, which model answers matters more than token counts.
         // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
         let model_id = self.model.as_ref().map(|m| clean(&m.id));
@@ -905,7 +906,7 @@ impl Footer {
             model_width = label_width + who_width;
         }
         // Beside an agent's name, the model's name may be cut to make room.
-        let least = if who.is_empty() { model_width } else { label_width.min(8) + who_width };
+        let mut least = if who.is_empty() { model_width } else { label_width.min(8) + who_width };
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
@@ -926,16 +927,23 @@ impl Footer {
                 // The words for what Typo may do come before any count.
                 shorter.push(("", ""));
             }
-            'fit: for (room, needed) in [(unprompted, model_width), (unprompted, least), (0, model_width), (0, least)] {
+            let mut steps = vec![(unprompted, model_width), (unprompted, least), (0, model_width), (0, least)];
+            if !who.is_empty() {
+                // In a very small window the agent stands alone, without the model's name.
+                steps.extend([(unprompted, alone), (0, alone)]);
+            }
+            'fit: for (room, needed) in steps {
                 if room == 0 && left_width + 2 + needed <= width {
                     break;
                 }
                 // Once the model's name must be cut anyway, counts give way to it.
-                for &(stats, context) in shorter.iter().filter(|(stats, _)| needed == model_width || stats.is_empty()) {
+                let nothing = (needed == alone).then_some(&("", ""));
+                for &(stats, context) in shorter.iter().filter(|(stats, _)| needed == model_width || stats.is_empty()).chain(nothing) {
                     let short = format!("{mode}{stats}{}", theme.paint(tone, context));
                     let short_width = crate::width::visible_width(&short);
                     if room + short_width + 2 + needed <= width {
                         (left, left_width) = (short, short_width);
+                        least = least.min(needed);
                         break 'fit;
                     }
                 }
@@ -1001,8 +1009,10 @@ impl Footer {
                 let thinking_w = crate::width::visible_width(&thinking);
                 let truncated = if available >= thinking_w + who_width + 8 {
                     format!("{}{thinking}{who}", truncate(label, available - thinking_w - who_width, "…"))
-                } else if !who.is_empty() && available > who_width {
+                } else if !who.is_empty() && available >= who_width + label_width.min(8) {
                     format!("{}{who}", truncate(label, available - who_width, "…"))
+                } else if !who.is_empty() && available >= alone {
+                    who.trim_start_matches(" • ").to_owned()
                 } else {
                     truncate(label, available, "…")
                 };
@@ -1738,6 +1748,14 @@ mod tests {
             let line = &plain(&footer, width)[1];
             assert!(line.contains("run freely") && line.contains("deepseek"), "{width}: {line}");
             assert!(line.ends_with("• agent:pirate"), "{width}: {line}");
+        }
+        footer.active_agent = Some("coordinator".into());
+        for (unprompted, mode, says) in [(true, None, "run freely"), (false, Some("Ask me first"), "ask me first")] {
+            (footer.unprompted, footer.permission_mode) = (unprompted, mode);
+            for width in [40, 50, 52] {
+                let line = &plain(&footer, width)[1];
+                assert!(line.starts_with(says) && line.ends_with("agent:coordinator"), "{width}: {line}");
+            }
         }
     }
 

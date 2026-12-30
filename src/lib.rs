@@ -772,6 +772,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
+    // The chat shows this at startup; a script's run says it on stderr.
+    if let Some(message) = &agent.model_fallback_message {
+        eprintln!("Warning: {message}");
+    }
     if json_mode {
         sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
@@ -818,6 +822,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .prompt(prompt, std::mem::take(&mut images), &mut sink)
                     .map(|_| ()),
             )?;
+            // The last reply in the history answers something older: print nothing and fail.
+            if agent.prompt_blocked {
+                return Err("The prompt was not sent to the model.".into());
+            }
         }
         if let Some(said) = agent.spend_stopped() {
             // What the model already wrote is printed; then the reason, and its own exit code.
@@ -971,6 +979,31 @@ fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Re
         .collect()
 }
 
+/// `typo logout` takes nothing: a mistyped or `--help` argument must not sign anyone out.
+fn logout(args: &[String]) -> Result<ExitCode, Error> {
+    if asks_help(args) {
+        println!("Usage: typo logout\n\nSign out of your FreePi account on this computer and end its sessions.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    takes_at_most(args, 0, "typo logout")?;
+    let said = freepi::auth::run_logout(&resources::agent_dir()?)?;
+    println!("{said}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether a command's arguments ask for its help, so it must not act.
+pub(crate) fn asks_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-h" || a == "--help")
+}
+
+/// Refuse a command's extra arguments before it changes anything.
+pub(crate) fn takes_at_most(args: &[String], count: usize, command: &str) -> Result<(), Error> {
+    match args.get(count) {
+        Some(extra) => Err(format!("Unexpected argument \"{extra}\" for `{command}`. Nothing was changed.").into()),
+        None => Ok(()),
+    }
+}
+
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
 pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     let arguments = arguments.into_iter().collect::<Vec<_>>();
@@ -1053,12 +1086,7 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         workflows::run_cli(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "logout") {
         args.next();
-        resources::agent_dir()
-            .and_then(|dir| freepi::auth::run_logout(&dir))
-            .map(|msg| {
-                println!("{msg}");
-                ExitCode::SUCCESS
-            })
+        logout(&args.collect::<Vec<_>>())
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -2185,5 +2213,16 @@ mod truncated_attempt_tests {
         assert!(truncated_attempt_kept_from_the_model(entries("length", "x", false).iter()).is_none());
         // Hidden for another reason, not an output limit: not this path's business.
         assert!(truncated_attempt_kept_from_the_model(entries("error", "x", true).iter()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod logout_tests {
+    #[test]
+    fn a_stray_argument_is_refused_before_anything_is_done() {
+        let extra = ["--bogus".to_owned()];
+        assert!(super::takes_at_most(&extra, 0, "typo logout").unwrap_err().to_string().contains("--bogus"));
+        assert!(super::takes_at_most(&[], 0, "typo logout").is_ok());
+        assert!(super::asks_help(&["--help".to_owned()]));
     }
 }

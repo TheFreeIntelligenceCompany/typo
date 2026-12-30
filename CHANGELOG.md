@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Fixed: `typo logout --help` or a mistyped argument no longer signs you out.** The same goes for `cron`, `trigger`, `timp` and `workflow delete`: asking for help or adding a stray word changes nothing.
+- **Fixed: a prompt blocked by a hook now fails `-p` and `--mode json` (exit 1)** instead of looking successful. Cron and triggers record the run as failed.
+- **Fixed: `typo trigger fire --data … name` works in either order,** and `--data` without a value starts no run.
+- **Fixed: `typo cron add` refuses a model that does not exist** and warns about an unknown `--tools` name, instead of failing on every run.
+- **Fixed: a default model that is not available is no longer replaced silently.** Typo names it and the one used instead; choose another with `/model`.
+- **Fixed: `/settings` says when the permission mode shown is only for this session,** and what new sessions start on.
+- **Fixed: `/theme` says when this folder's `.pi/settings.json` will override your choice** at the next start.
+- **Fixed: closing the terminal at an approval question is no longer recorded as you denying it.**
+- **Fixed: a message you send while another Typo works in the conversation stays in the box,** so you can send it after `/resume` or `/new`.
+- **Fixed: exporting an unsaved conversation to HTML says what to do:** use `/export name.jsonl`.
+- **Fixed: a conversation of only `!` commands is listed by its first command** instead of "(no messages)".
+
 ## 0.1.56
 
 - **The line above the message box says what you are working on.** It shows the conversation's name (`/name`), or else your first message. The name no longer repeats beside the folder at the bottom.

@@ -759,12 +759,26 @@ fn list() -> Result<ExitCode, Error> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `fire`'s name and `--data`, in either order.
+fn fire_arguments(args: &[String]) -> Result<(&String, Option<&str>), Error> {
+    let (mut name, mut data) = (None, None);
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.as_str() {
+            "--data" => data = Some(iter.next().ok_or("--data needs a value")?.as_str()),
+            flag if flag.starts_with("--") => return Err(format!("Unknown option {flag}\n\n{HELP}").into()),
+            _ if name.is_none() => name = Some(arg),
+            _ => return Err(format!("Unexpected argument \"{arg}\". Nothing was run.").into()),
+        }
+    }
+    Ok((name.ok_or("Give a trigger name")?, data))
+}
+
 fn fire(args: &[String]) -> Result<ExitCode, Error> {
-    let name = args.iter().find(|a| !a.starts_with("--") && *a != "-").ok_or("Give a trigger name")?;
-    let data = match args.iter().position(|a| a == "--data").and_then(|i| args.get(i + 1)) {
-        Some(d) if d == "-" => std::io::read_to_string(std::io::stdin())?,
-        Some(d) => d.clone(),
-        None => String::new(),
+    let (name, data) = fire_arguments(args)?;
+    let data = match data {
+        Some("-") => std::io::read_to_string(std::io::stdin())?,
+        data => data.unwrap_or_default().to_owned(),
     };
     let trigger = load()?.into_iter().find(|t| &t.name == name).ok_or_else(|| format!("No trigger `{name}`"))?;
     let request = Request { method: "POST".into(), path: format!("/trigger/{name}"), query: HashMap::new(), headers: HashMap::new(), body: data.into_bytes() };
@@ -801,6 +815,16 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         println!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     };
+    // Asking for help, or a stray argument, must not remove or install anything.
+    if crate::asks_help(rest) {
+        println!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    match command.as_str() {
+        "uninstall" | "status" => crate::takes_at_most(rest, 0, &format!("typo trigger {command}"))?,
+        "rm" | "remove" | "delete" => crate::takes_at_most(rest, 1, &format!("typo trigger {command}"))?,
+        _ => {}
+    }
     match command.as_str() {
         "-h" | "--help" | "help" => {
             println!("{HELP}");
@@ -830,6 +854,15 @@ mod tests {
             headers: HashMap::from([("x-github-event".to_owned(), "push".to_owned())]),
             body: body.as_bytes().to_vec(),
         }
+    }
+
+    #[test]
+    fn fire_takes_data_in_either_order_and_needs_its_value() {
+        let args = |list: &[&str]| list.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let first = args(&["--data", "{}", "t"]);
+        let (name, data) = fire_arguments(&first).unwrap();
+        assert_eq!((name.as_str(), data), ("t", Some("{}")));
+        assert!(fire_arguments(&args(&["t", "--data"])).is_err());
     }
 
     #[test]

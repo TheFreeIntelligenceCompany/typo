@@ -282,7 +282,7 @@ def test_fullscreen_scroll_and_resize(case):
     case.tmux("resize-window", "-t", pane, "-x", "40", "-y", "12")
     time.sleep(0.5)
     lines = lines_of(case.screen(pane))
-    assert "─" * 40 in lines and any("$" in line or "ask me first" in line for line in lines), lines
+    assert "─" * 40 in lines and any("run freely" in line for line in lines), lines
 
 
 class Pty:

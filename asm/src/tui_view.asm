@@ -1382,12 +1382,12 @@ PRIV permission_label
     jnz .name
     call cfg_settings
     test rax, rax
-    jle .ask
+    jle .none
     JSTR rax, "permissionMode"
     mov rbx, rax
     mov r12, rdx
     test rax, rax
-    jz .ask
+    jz .none
 .name:
     mov rdi, rbx
     mov rsi, r12

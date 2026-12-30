@@ -284,3 +284,24 @@ def test_key_is_not_in_the_process_list(case):
             seen += line.startswith(b"curl\0") or b"/curl\0" in line
     same(process.returncode, 0, "exit code")
     assert seen, "curl was not seen running"
+
+
+def test_unenforceable_rules_stop_the_tools(case):
+    """Until the policy module exists, limits it would enforce refuse every tool."""
+    side = turns.sides(case)[0]
+    rules = {"permission": ({"permissionMode": "ask"}, None), "hooks": (
+        {"hooks": {"PreToolUse": [{"matcher": "bash", "hooks": [{"type": "command", "command": "exit 2"}]}]}}, None),
+        "rules": ({}, f"{side.agent}/permissions.json"), "project": ({}, f"{side.work}/.pi/permissions.json")}
+    for name, (settings, path) in rules.items():
+        with open(f"{side.agent}/settings.json", "w") as file:
+            json.dump(settings, file)
+        if path:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as file:
+                file.write('{"deny":["bash"]}')
+        done = side.run("--mode", "json", "write it", input=b"")
+        ends = [json.loads(line) for line in done.out.splitlines() if b'"tool_execution_end"' in line]
+        same([e["isError"] for e in ends], [True], name)
+        assert not os.path.exists(f"{side.work}/made.txt"), name
+        if path:
+            os.remove(path)

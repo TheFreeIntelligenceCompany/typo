@@ -1864,7 +1864,7 @@ PRIV launch
     LSTR rsi, rdx, "Request aborted"
     jmp .error
 .refused:
-    LSTR rsi, rdx, "Tools are disabled: the permission mode asked for is not implemented in the assembly build. Run with --permission-mode unrestricted to allow them."
+    LSTR rsi, rdx, "Tools are disabled: the assembly build cannot enforce a permission mode, permissions.json or hooks yet. Without them, --permission-mode unrestricted allows tools."
     jmp .error
 .unknown:
     mov r13, [r12 + CALL.tc + TOOLCALL.name + STR.ptr]

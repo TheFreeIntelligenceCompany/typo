@@ -950,7 +950,26 @@ PRIV setting_enabled
     call json_bool
     LEAVE
 
-; permission: is a mode other than unrestricted asked for, and can it be enforced?
+; rules_file: is there a permissions.json in a folder?
+; in  rdi, rsi = folder, rdx, rcx = name      out eax = 1 when there is
+PRIV rules_file
+    ENTER
+    mov r8, rcx
+    mov rcx, rdx
+    mov rdx, rsi
+    mov rsi, rdi
+    lea rdi, [arena_perm]
+    call path_join
+    mov rdi, rax
+    mov rsi, rdx
+    call file_kind
+    test eax, eax
+    setnz al
+    movzx eax, al
+    LEAVE
+
+; permission: can what the user asked for to limit the tools be enforced?  A mode other than
+; unrestricted, permissions.json and hooks need the policy module; without it no tool runs.
 PRIV permission
     ENTER
     mov r12, [ag_args]
@@ -967,6 +986,27 @@ PRIV permission
     mov r15, rax
     cmp rax, -E_NOTIMPL
     jne .exists
+    call env_agent_dir
+    test rax, rax
+    js .project
+    mov rdi, rax
+    mov rsi, rdx
+    LSTR rdx, rcx, "permissions.json"
+    call rules_file
+    test eax, eax
+    jnz .refuse
+.project:
+    mov rdi, [ag_cwd + STR.ptr]
+    mov rsi, [ag_cwd + STR.len]
+    LSTR rdx, rcx, ".pi/permissions.json"
+    call rules_file
+    test eax, eax
+    jnz .refuse
+    JGET [ag_settings], "hooks"
+    mov rdi, rax
+    call json_len
+    test rax, rax
+    jnz .refuse
     test r13, r13
     jz .out
     mov rdi, r13

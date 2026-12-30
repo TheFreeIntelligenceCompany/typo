@@ -184,6 +184,10 @@ fn turn_line(s: &State) -> Option<String> {
             Retry::message,
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
+        // Some labels carry their own hint for the unframed line; the time and key follow here.
+        if let Some(label) = message_text.strip_suffix(" · Esc to stop") {
+            message_text = label.to_owned();
+        }
         let stop = if s.agents { " twice to stop all" } else { " to stop" };
         // A command that hangs looks the same as a thinking model unless this says so.
         message_text = match s.commands.first().map(|(_, since)| since.elapsed()) {
@@ -1046,6 +1050,17 @@ mod stream_telemetry_tests {
             format_stream_telemetry(&empty, Duration::from_secs(12)),
             "0 tok yet"
         );
+    }
+
+    #[test]
+    fn a_compaction_line_names_the_stop_key_once() {
+        let mut s = State::default();
+        (s.active, s.framed) = (true, true);
+        s.stop_key = "Esc".into();
+        s.message = COMPACTING.into();
+        let line = turn_line(&s).unwrap();
+        let line = crate::interactive::strip_ansi_and_controls(&line, false);
+        assert_eq!(line.matches("Esc to stop").count(), 1, "{line}");
     }
 
     #[test]

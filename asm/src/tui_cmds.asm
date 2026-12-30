@@ -985,6 +985,24 @@ FUNC tui_load_session
 .done:
     LEAVE
 
+; shell_drop: end a running command without showing its result
+PRIV shell_drop
+    ENTER
+    cmp qword [shell_blk], 0
+    je .done
+    mov edi, [shell_pid]
+    mov esi, 9
+    call proc_kill_group
+    mov edi, [shell_pid]
+    call loop_child_del
+    mov edi, [shell_pid]
+    call proc_wait
+    call shell_close
+    mov qword [shell_blk], 0
+    mov qword [shell_pid], 0
+.done:
+    LEAVE
+
 ; shell_header: in r12 = BLK* of kind BK_SHELL
 PRIV shell_header
     LSTR rax, rdx, "$"
@@ -997,6 +1015,7 @@ PRIV shell_header
 ; shell_read: take what the command wrote. out eax = 1 at the end of the output
 PRIV shell_read
     ENTER
+    mov r12d, 256                   ; a background child may write for ever
     mov rdi, [shell_fd]
     test rdi, rdi
     js .end
@@ -1026,7 +1045,8 @@ PRIV shell_read
     call tui_dirty
     cmp qword [shell_exited], 0
     je .more
-    jmp .again
+    dec r12d
+    jnz .again
 .end:
     mov eax, 1
     LEAVE
@@ -1528,11 +1548,11 @@ PRIV cmd_new
     test rax, rax
     js .failed
     call agent_session_changed
+    call shell_drop                 ; its entry goes away with the transcript
     call tui_blocks_clear
     call tui_usage_reset
     mov qword [cur_answer], 0
     mov qword [cur_think], 0
-    mov qword [shell_blk], 0
     LSTR rsi, rdx, "New session started"
     mov edi, BK_NOTICE
     call add_block

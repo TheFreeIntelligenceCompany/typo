@@ -935,14 +935,20 @@ PRIV jump_to
 
 ; ---- visual lines ----
 
-; layout: split the text into the rows of the screen at width [width].
+; layout: split the text into the rows of the screen at width [width], as wrap_line of
+; display_rows.rs does: a row is broken before the word that does not fit, or at the
+; cluster itself when the word alone is wider than the row.
 PRIV layout
-    ENTER 32
+    ENTER 64
+%define SPACE_AT  L(24)         ; offset of the word that could start the next row
+%define SPACE_W   L(32)         ; cells in the row before it
+%define WAS_SPACE L(40)
     mov qword [lines + BUF.len], 0
     xor ebx, ebx                    ; row start
     xor r12d, r12d                  ; position
     xor r13d, r13d                  ; cells in the row
-    xor r14d, r14d                  ; break opportunity: offset after a space
+    mov qword [SPACE_AT], 0
+    mov qword [WAS_SPACE], 0
 .next:
     cmp r12, [text + BUF.len]
     jae .last
@@ -957,36 +963,50 @@ PRIV layout
     mov rsi, r15
     sub rsi, r12
     call tui_text_width
-    mov [L(16)], rax
-    add rax, r13
+    mov r14, rax                    ; its cells
+    mov rax, [text + BUF.ptr]
+    movzx eax, byte [rax + r12]
+    xor ecx, ecx
+    cmp al, ' '
+    sete cl
+    test ecx, ecx
+    jnz .spaced
+    cmp qword [WAS_SPACE], 0
+    je .spaced
+    mov [SPACE_AT], r12
+    mov [SPACE_W], r13
+.spaced:
+    mov [WAS_SPACE], rcx
+    lea rax, [r13 + r14]
     cmp rax, [width]
     jbe .fits
     cmp r12, rbx
-    je .fits
+    jbe .fits
     ; the row is full
-    mov rax, [text + BUF.ptr]
-    cmp byte [rax + r12], ' '
-    je .here
-    cmp r14, rbx
-    jbe .here
-    mov r12, r14
-.here:
+    mov r8, r12                     ; where it ends
+    mov r9, r13                     ; cells it takes with it
+    cmp [SPACE_AT], rbx
+    jbe .cut
+    mov rax, r13
+    sub rax, [SPACE_W]
+    add rax, r14
+    cmp rax, [width]
+    ja .cut
+    mov r8, [SPACE_AT]
+    mov r9, [SPACE_W]
+.cut:
     mov [L(0)], rbx
-    mov [L(8)], r12
+    mov [L(8)], r8
+    sub r13, r9
+    mov rbx, r8
+    mov qword [SPACE_AT], 0
     lea rdi, [lines]
     lea rsi, [L(0)]
     mov edx, 16
     call buf_append
-    mov rbx, r12
-    xor r13d, r13d
-    jmp .next
 .fits:
-    add r13, [L(16)]
-    mov rax, [text + BUF.ptr]
-    cmp byte [rax + r12], ' '
+    add r13, r14
     mov r12, r15
-    jne .next
-    mov r14, r12
     jmp .next
 .newline:
     mov [L(0)], rbx
@@ -998,6 +1018,8 @@ PRIV layout
     inc r12
     mov rbx, r12
     xor r13d, r13d
+    mov qword [SPACE_AT], 0
+    mov qword [WAS_SPACE], 0
     jmp .next
 .last:
     mov [L(0)], rbx

@@ -133,12 +133,14 @@ def rust_and_asm(case, columns, send):
 
 
 def test_editor_wraps_like_rust(case):
-    text = ("The quick brown fox jumps over the lazy dog and keeps running until the margin, "
+    long = ("The quick brown fox jumps over the lazy dog and keeps running until the margin, "
             "supercalifragilisticexpialidociousantidisestablishmentarianism 漢字漢字漢字漢字漢字漢字漢字漢字漢字 "
             "👨‍👩‍👧 🇺🇸 café  double  spaces   end")
-    for columns in (31, 50):
-        rust, asm = rust_and_asm(case, columns, lambda pane: type_text(case, pane, text, 1))
-        same(editor_rows(asm), editor_rows(rust), f"editor at {columns} columns")
+    spaces = "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj      kkkk llll mmmm nnnn"
+    mixed = "x 漢字かなカナ한글 mixed漢字text and-a-very-long-hyphenated-word-that-goes-on 1234567890"
+    for columns, text in [(31, long), (50, long), (24, spaces), (26, spaces), (27, mixed), (40, mixed)]:
+        rust, asm = rust_and_asm(case, columns, lambda pane: type_text(case, pane, text, 1.2))
+        same(editor_rows(asm), editor_rows(rust), f"editor at {columns} columns: {text[:20]}")
         shutil.rmtree(f"{case.home}/.typo")
 
 
@@ -215,7 +217,12 @@ def test_shell_commands_history_and_abort(case):
     keys(case, pane, "Enter")
     shown = case.wait_screen(pane, "Command exited with code 1")
     assert "\n     ab" in shown and "Welcome to Typo!" in case.screen(pane, "-S", "-"), shown
-    keys(case, pane, "C-d")
+    # a command that leaves a writer behind holding the pipe must not hang the interface
+    type_text(case, pane, "!yes & sleep 0.2")
+    keys(case, pane, "Enter", pause=1.5)
+    type_text(case, pane, "still here", 0.5)
+    same(editor_rows(case.screen(pane)), [" still here"], "responsive")
+    keys(case, pane, "C-c", "C-d")
     case.wait_screen(pane, "EXIT=0")
 
 

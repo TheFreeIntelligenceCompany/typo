@@ -9,6 +9,7 @@
 - **Fixed: before replacing a very large file you can see what will be written.** Press PgDn to reach the end.
 - **Fixed: clearing a name in `/resume` and pressing Enter removes it.**
 - **Fixed: `/resume` shows each conversation's folder in an 80-column terminal.** Press Tab to see all folders.
+- **Fixed: the trust question shows the whole warning about a broken `.pi/settings.json`.**
 
 ## 0.1.56
 

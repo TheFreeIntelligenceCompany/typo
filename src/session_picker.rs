@@ -3680,7 +3680,7 @@ mod trust_tests {
         std::fs::write(dir.join(".pi/settings.json"), "{ not json").unwrap();
         let lines = trust_summary_lines(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(lines, ["! .pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it"]);
+        assert_eq!(lines, ["! .pi/settings.json is not valid JSON; it is not loaded"]);
     }
 
     #[test]

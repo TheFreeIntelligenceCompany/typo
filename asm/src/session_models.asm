@@ -6241,3 +6241,7 @@ FUNC cfg_auth
 %undef .headers
 %undef .bearer
 %undef .kind
+
+; smod_resolve: resolve_value for other modules (MCP headers and environment).
+FUNC smod_resolve
+    jmp resolve_value

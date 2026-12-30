@@ -36,7 +36,7 @@ API scfg_project_trust, scfg_merge, scfg_session_dir_setting, scfg_has_resources
 API scfg_init_auth, scfg_cwd, scfg_project_settings, scfg_global
 
 ; src/session_models.asm
-API smod_list, smod_env_value, smod_expand, smod_reset, smig_startup
+API smod_list, smod_env_value, smod_expand, smod_reset, smig_startup, smod_resolve
 
 ; src/session_store.asm
 API sstore_fresh, sstore_load, sstore_free, sstore_header, sstore_read_header

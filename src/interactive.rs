@@ -1789,7 +1789,7 @@ fn select_model(
         if freepi::active(agent) && crate::freepi::catalog::using_cached_list() {
             emit_notice(fullscreen, "Using the cached FreePi model list. Prices may have changed.");
         }
-        match crate::session_picker::select_model(&picker_items, query, current)? {
+        match crate::session_picker::select_model("Select model", &picker_items, query, current)? {
             Some(crate::session_picker::ModelPick::Selected { index, persist, thinking, thinking_changed }) => {
                 picked_level = Some((thinking, thinking_changed));
                 Some((&models[index], persist))
@@ -4779,7 +4779,7 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                     })
                 });
                 if let Some(crate::session_picker::ModelPick::Selected { index, .. }) =
-                    crate::session_picker::select_model(&picker_items, rest, current)?
+                    crate::session_picker::select_model("Model for side questions (/aside)", &picker_items, rest, current)?
                 {
                     let chosen = &models[index];
                     let p = chosen["provider"].as_str().unwrap_or("").to_owned();

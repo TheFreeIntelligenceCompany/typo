@@ -9602,7 +9602,8 @@ impl Agent {
             // Not `append_turn_input`: a report is not the user replying, so it must
             // not lift a Deny's pause on goal follow-ups. The model reads it; the screen
             // has the event above, and nothing that looks typed by the user.
-            let message = object! {customType: "agent-message", display: false, content: env.format_for_llm()};
+            // `details` is what the resumed conversation draws the row from.
+            let message = object! {customType: "agent-message", display: false, content: env.format_for_llm(), details: rec.to_json()};
             self.append_prompt_message(&message, sink, new_messages)?;
         }
         Ok(count)

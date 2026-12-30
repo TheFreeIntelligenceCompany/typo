@@ -23,6 +23,7 @@ i_summary:  resb BUF_size
 i_doc:      resb BUF_size
 i_line:     resb BUF_size
 i_clean:    resb BUF_size
+i_save:     resb BUF_size
 i_raw:      resb BUF_size
 i_note:     resb BUF_size
 i_timer:    resq 1
@@ -316,6 +317,12 @@ PRIV start_line
     jz .out
     mov r13, rax
     mov r14, rdx
+    ; the line's own text waits in i_clean: keep it
+    mov qword [i_save + BUF.len], 0
+    lea rdi, [i_save]
+    mov rsi, [i_clean + BUF.ptr]
+    mov rdx, [i_clean + BUF.len]
+    call buf_append
     mov rdi, r12
     mov esi, '['
     call buf_byte
@@ -326,6 +333,11 @@ PRIV start_line
     call label
     mov rdi, r12
     LSTR rsi, rdx, "] "
+    call buf_append
+    mov qword [i_clean + BUF.len], 0
+    lea rdi, [i_clean]
+    mov rsi, [i_save + BUF.ptr]
+    mov rdx, [i_save + BUF.len]
     call buf_append
 .out:
     LEAVE

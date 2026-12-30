@@ -639,7 +639,7 @@ impl Skills {
         let Some(command) = prompt.strip_prefix("/skill:") else {
             return Ok(prompt);
         };
-        let (name, args) = command.split_once(' ').unwrap_or((command, ""));
+        let (name, args) = command.split_once(char::is_whitespace).unwrap_or((command, ""));
         let Some(&index) = self.by_name.get(name) else {
             return Ok(prompt);
         };

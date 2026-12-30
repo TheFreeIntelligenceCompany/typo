@@ -4,6 +4,7 @@
 
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters.
+- **Fixed: a question now names the "Allow ..." choice it says you can take back.**
 
 ## 0.1.56
 

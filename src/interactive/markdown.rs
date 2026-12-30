@@ -1537,7 +1537,14 @@ impl<'a> Document<'a> {
                 }
                 self.span("Code", "", &printable(&text));
             }
-            Event::SoftBreak | Event::HardBreak => self.line.push('\n'),
+            Event::SoftBreak | Event::HardBreak => {
+                self.line.push('\n');
+                // What a person sent keeps its indentation; in a list or quote the layout sets it.
+                if self.theme.literal_delimiters && self.lists.is_empty() && self.quotes == 0 {
+                    let next = self.source[range.start..].split_once('\n').map_or("", |(_, next)| next);
+                    self.line.push_str(&" ".repeat(next.len() - next.trim_start_matches(' ').len()));
+                }
+            }
             Event::Rule => {
                 self.flush();
                 self.begin();
@@ -1648,6 +1655,8 @@ mod tests {
             assert!(out.contains(source), "{source:?} -> {out:?}");
         }
         assert!(!visible(&theme.render("**bold**", 80, "assistant", false)).contains('*'));
+        let code = visible(&theme.render("def f(x):\n    if x:\n        return 1", 80, "user", false));
+        assert!(code.contains("     if x:") && code.contains("         return 1"), "{code:?}");
     }
 
     #[test]

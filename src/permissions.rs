@@ -92,7 +92,7 @@ pub(crate) const PERMISSION_ARGS: [(&str, &str); 8] = [
     ("reload", "Reread rules, keep the mode in use"),
     ("save", "Keep the current mode for future runs"),
     ("forget", "<tool> — Ask again for a tool you allowed for this session"),
-    ("unrestricted", "Run freely: all tools run unless a deny rule matches"),
+    ("unrestricted", "Run freely: all tools run unless a deny or ask rule matches"),
     ("ask", "Ask me first: before changes, unless an allow rule matches"),
     ("auto", "Ask when risky: a classifier passes low-risk calls"),
     ("read-only", "Look only: read-only tools and nothing else"),
@@ -105,7 +105,7 @@ pub(crate) fn mode_manual() -> String {
     for (mode, desc) in &PERMISSION_ARGS[4..] {
         text.push_str(&format!("\n  {mode:<13} {desc}"));
     }
-    text.push_str("\nDeny rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except Run freely (unrestricted).");
+    text.push_str("\nDeny rules, ask rules and the credential-file block apply in every mode. Destructive commands are blocked in every mode except Run freely (unrestricted).");
     text.push_str("\n/permissions save keeps the current mode for future runs.");
     text.push_str("\n/permissions reload rereads the rules and keeps the mode in use.");
     text
@@ -139,7 +139,7 @@ impl PermissionMode {
     /// What it means, beside the name wherever a person chooses one.
     pub(crate) fn about(self, classifier_connected: bool) -> &'static str {
         match self {
-            Self::Unrestricted => "never asks",
+            Self::Unrestricted => "asks by rule",
             Self::Auto if !classifier_connected => "asks: no classifier",
             Self::Auto => "asks if in doubt",
             Self::Ask => "asks before changes",
@@ -2279,11 +2279,18 @@ impl PermissionPolicy {
             return PolicyVerdict::Deny { reason };
         }
 
-        // 2b. Unrestricted mode permits everything not explicitly denied.
+        let asked = || {
+            let rule = self.ask.iter().find(|rule| rule.matches_in(tool_name, arguments, &cwd, false))?;
+            let reason = rule.reason.clone().unwrap_or_else(|| {
+                format!("Confirmation required by permissions rule for `{}`", rule.tool)
+            });
+            Some(PolicyVerdict::Ask { reason, cause: AskCause::Rule })
+        };
+        // 2b. Unrestricted mode permits everything that no `deny` or `ask` rule covers.
         if self.mode == PermissionMode::Unrestricted {
-            return PolicyVerdict::Allow {
+            return asked().unwrap_or_else(|| PolicyVerdict::Allow {
                 source: "mode:unrestricted".into(),
-            };
+            });
         }
 
         // 3. Built-in hard safety floor cannot be bypassed by allow rules or classifier.
@@ -2304,13 +2311,8 @@ impl PermissionPolicy {
 
         // 5. Explicit `ask` rules always apply (including on read-only tools in
         //    `read-only` mode so project tightening remains strictly monotonic).
-        for rule in &self.ask {
-            if rule.matches_in(tool_name, arguments, &cwd, false) {
-                let reason = rule.reason.clone().unwrap_or_else(|| {
-                    format!("Confirmation required by permissions rule for `{}`", rule.tool)
-                });
-                return PolicyVerdict::Ask { reason, cause: AskCause::Rule };
-            }
+        if let Some(question) = asked() {
+            return question;
         }
         if self.mode == PermissionMode::ReadOnly {
             return PolicyVerdict::Allow {
@@ -3065,6 +3067,16 @@ fn take_back_line(choice: &str) -> String {
     format!("\n\"{choice}\" can be taken back in /panel > 7 Permissions.")
 }
 
+/// What to change when a call needs a yes and nobody can give one. The mode does not lift an
+/// `ask` rule, so only a question the mode raised names the flag.
+pub(crate) fn how_to_allow(by_rule: bool, unrestricted: &str) -> String {
+    if by_rule {
+        "change the `ask` rule in permissions.json that matched".to_owned()
+    } else {
+        format!("{unrestricted} or add a rule to permissions.json")
+    }
+}
+
 /// The tools that one "Allow all" answer covers.
 pub(crate) fn one_grant(tool: &str) -> Vec<String> {
     match tool {
@@ -3112,8 +3124,10 @@ mod tests {
             for written in [json::JsonValue::from(name), json::object! {tool: name}] {
                 let deny = PermissionPolicy { deny: vec![rule(written.clone())], ..policy(PermissionMode::Unrestricted) };
                 assert!(matches!(deny.evaluate_static(tool, &call), PolicyVerdict::Deny { .. }), "{written}");
-                let ask = PermissionPolicy { ask: vec![rule(written.clone())], ..policy(PermissionMode::Ask) };
-                assert!(matches!(ask.evaluate_static(tool, &call), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{written}");
+                for mode in [PermissionMode::Ask, PermissionMode::Auto, PermissionMode::Unrestricted] {
+                    let ask = PermissionPolicy { ask: vec![rule(written.clone())], ..policy(mode) };
+                    assert!(matches!(ask.evaluate_static(tool, &call), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{written} {mode:?}");
+                }
             }
         }
         let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };

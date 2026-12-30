@@ -1192,7 +1192,7 @@ fn session_metadata_payload(session_id: &str, agent: &Agent) -> Value {
         }
     }
     let available_modes = array![
-        object! { id: "unrestricted", name: PermissionMode::Unrestricted.name(), description: "Allow all tools except explicit deny rules" },
+        object! { id: "unrestricted", name: PermissionMode::Unrestricted.name(), description: "Allow all tools that no deny or ask rule covers" },
         object! { id: "ask", name: PermissionMode::Ask.name(), description: "Allow read-only tools; request permission for writes and shell" },
         object! { id: "auto", name: PermissionMode::Auto.name(), description: "Deterministic rules + System-1 classifier auto-approve (fail-closed)" },
         object! { id: "read-only", name: PermissionMode::ReadOnly.name(), description: "Block all mutating and shell tools" }

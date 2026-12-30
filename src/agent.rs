@@ -7998,7 +7998,8 @@ impl Agent {
             self.permissions.evaluate_static(tool_name, arguments)
         };
         // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
-        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
+        let by_rule = matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
+        let once_only = room_approval.is_some() || by_rule;
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -8060,11 +8061,12 @@ impl Agent {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
+            let how = crate::permissions::how_to_allow(by_rule, "use --permission-mode unrestricted");
             if !std::mem::replace(&mut self.refusal_told, true) {
-                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, use --permission-mode unrestricted or add a rule to permissions.json.");
+                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, {how}.");
             }
             return Ok(Some(format!(
-                "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run, so do not ask for permission or guess how a rule is written. Say that it did not run, and that `--permission-mode unrestricted` or a rule in `~/.typo/agent/permissions.json` allows it."
+                "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run, so do not ask for permission or guess how a rule is written. Say that it did not run, and how the user can allow it: {how}."
             )));
         };
         if !matches!(choice, PromptChoice::Deny)

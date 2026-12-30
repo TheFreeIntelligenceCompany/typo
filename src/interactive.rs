@@ -1012,12 +1012,10 @@ pub(crate) fn enter_session_directory(
                 printable(&path.to_string_lossy()),
                 printable(&current.to_string_lossy())
             );
-            let (title, choices) = if in_session {
-                (format!("Session cwd not found\n{message}"), ["Yes", "No"])
-            } else {
-                (message, ["Continue", "Cancel"])
-            };
-            crate::session_picker::select_dialog(&title, &choices)?.as_deref() == Some(choices[0])
+            let choices = if in_session { ["Yes", "No"] } else { ["Continue", "Cancel"] };
+            crate::session_picker::select_dialog_with_message("Session cwd not found", Some(&message), &choices, None, false)?
+                .as_deref()
+                == Some(choices[0])
         };
         #[cfg(not(any(unix, windows)))]
         let proceed = {
@@ -2706,9 +2704,12 @@ fn command(
             }
             let message = format!("Replace current session with {input}?");
             #[cfg(any(unix, windows))]
-            let confirmed = crate::session_picker::select_dialog(
-                &format!("Import session\n{message}"),
+            let confirmed = crate::session_picker::select_dialog_with_message(
+                "Import session",
+                Some(&message),
                 &["Yes", "No"],
+                None,
+                false,
             )?
             .as_deref()
                 == Some("Yes");

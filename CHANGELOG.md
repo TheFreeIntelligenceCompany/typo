@@ -6,6 +6,7 @@
 - **Fixed: the agent card of a worker fixing a review shows the problem** instead of "… [truncated]".
 - **Fixed: the footer keeps `agent:NAME` and `coord:NAME` in view,** shortening token counts and the model name first.
 - **Fixed: the automatic compaction line names Esc once.**
+- **Fixed: the import and missing-folder questions show their title once.**
 - **Fixed: Esc on a tool while a background command runs shows the tool once,** then the note about `/shells`.
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.

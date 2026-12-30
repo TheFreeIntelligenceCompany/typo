@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
+- **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters.
 
 ## 0.1.56
 

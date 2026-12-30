@@ -1416,6 +1416,7 @@ fn complete_inner(
     let fetch_timeout = Duration::from_millis(connection.http_timeouts.request_ms());
     for attempt in 0..=max_retries {
         stream.freepi_skill_profile = None;
+        stream.retry_after_ms = None;
         stream.sent_at = crate::session::millis();
         let mut retry = false;
         let mut server_delay = None;
@@ -1486,6 +1487,7 @@ fn complete_inner(
                     }
                     if !accepted {
                         saw_http_error = true;
+                        stream.retry_after_ms = classifier_http::server_delay(&headers);
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
                         let mut body = String::from_utf8_lossy(&body);

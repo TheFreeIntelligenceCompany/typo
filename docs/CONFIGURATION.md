@@ -122,6 +122,8 @@ Common settings:
 }
 ```
 
+When a provider answers with `Retry-After`, Typo waits at least that long before trying again. If it asks for longer than `retry.maxAgentDelayMs`, Typo does not try again and says how long to wait.
+
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included. `"-web_search"` and `"-docs_lookup"` switch off [Freepi web search](FREEPI.md#web-search-with-any-model).
 
 Set `shellToolTimeoutSeconds` to a positive number to bound native bash and PowerShell tool calls that omit a timeout. Each tool call can set its own timeout, including a longer one for an install or build. The setting defaults to 600 seconds; the output so far comes back with the timeout message, so the command can be run again with a longer `timeout` of its own, or with `background: true`. Raise it if your builds routinely take longer than ten minutes. It also bounds the `bash` tool of `typo mcp serve`, where `background` is refused, so a client with a long build should pass its own `timeout`. It bounds foreground calls; a `background: true` command is limited only by a `timeout` it passes. These commands run with `GIT_EDITOR=true`, so git never waits for an editor: `git commit` without a message fails, and `git rebase --continue` keeps the prepared one.

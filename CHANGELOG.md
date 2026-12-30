@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
+- **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
+- **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.
+- **Fixed: a server error or error page is one sentence in the chat,** not a page of HTML.
+- **Fixed: a web page in place of a reply says so.** Check the address in `/provider`.
+- **Fixed: a reply that breaks off and is tried again says so,** so the copies do not read as the model repeating itself.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

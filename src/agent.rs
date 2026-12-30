@@ -11918,6 +11918,7 @@ impl Agent {
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();
+            let asked_wait_ms = stream.retry_after_ms;
             stream.finish_message(&mut assistant, &conn.descriptor);
             assistant["durationMs"] = response_duration_ms.into();
             assistant["finishedAt"] = crate::session::millis().into();
@@ -11982,6 +11983,11 @@ impl Agent {
                         }
                         None => error.into(),
                     };
+                    if let Some(ms) = asked_wait_ms.filter(|ms| *ms >= 1000.)
+                        && let Some(said) = assistant["errorMessage"].as_str().filter(|said| crate::retry::retryable(said))
+                    {
+                        assistant["errorMessage"] = format!("{said}\n{}", self.settings.retry.wait_line(ms)).into();
+                    }
                     Value::Null
                 }
             };
@@ -12159,6 +12165,11 @@ impl Agent {
                     }
                     return Err(AssistantFailure(shown).into());
                 }
+                // FreePi's envelope is read above as it came; the retry policy also needs the asked wait.
+                let error = match shown.rsplit_once('\n') {
+                    Some((_, wait)) if crate::retry::asked_wait(wait).is_some() && !error.contains(wait) => format!("{error}\n{wait}"),
+                    _ => error,
+                };
                 self.settings.retry.agents_running = self.subagents.running_agents() > 0;
                 self.settings.retry.in_line = crate::request_line::applies(&conn);
                 // A TIMP request that may be paid is only ever repeated as it was.

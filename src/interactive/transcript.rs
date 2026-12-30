@@ -161,9 +161,68 @@ fn status_of(raw: &str) -> Option<u16> {
     raw[3..].starts_with([':', ' ']).then(|| digits.parse().ok()).flatten()
 }
 
+/// The status and body of a server's failure, in the shapes the APIs report it.
+fn answered(raw: &str) -> (Option<u16>, String) {
+    if let Some(code) = status_of(raw) {
+        return (Some(code), raw[4..].trim_start().to_owned());
+    }
+    // "OpenAI API error (502): ..."
+    if let Some((_, tail)) = raw.split_once("API error (")
+        && let Some((code, body)) = tail.split_once("): ")
+    {
+        return (code.parse().ok(), body.to_owned());
+    }
+    // Google's envelope, possibly followed by the asked wait.
+    if raw.starts_with('{')
+        && let Ok(value) = json::parse(raw.lines().next().unwrap_or(raw))
+        && let Some(body) = value["error"]["message"].as_str()
+    {
+        return (value["error"]["code"].as_u16(), body.to_owned());
+    }
+    (None, raw.to_owned())
+}
+
+fn status_name(code: u16) -> &'static str {
+    match code {
+        403 => " Forbidden",
+        404 => " Not Found",
+        500 => " Internal Server Error",
+        502 => " Bad Gateway",
+        503 => " Service Unavailable",
+        504 => " Gateway Timeout",
+        529 => " Overloaded",
+        _ => "",
+    }
+}
+
+/// A duration in the largest unit that reads well, rounded up.
+fn duration(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..90 => (seconds, "second"),
+        90..3600 => (seconds.div_ceil(60), "minute"),
+        _ => (seconds.div_ceil(3600), "hour"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// A server that was reached and then went quiet, with how long Typo waited.
+fn went_quiet(name: &str, lower: &str) -> Option<String> {
+    let (said, rest) = [
+        ("sent nothing for", "http provider idle timeout after "),
+        ("sent nothing for", "http response headers timed out after "),
+        ("did not finish its reply within", "provider request timed out after "),
+    ]
+    .into_iter()
+    .find_map(|(said, sign)| lower.split_once(sign).map(|(_, rest)| (said, rest)))?;
+    let ms: u64 = rest.split_once("ms")?.0.parse().ok()?;
+    Some(format!("{name} {said} {}. Try again, or choose another model with /model.", duration(ms.div_ceil(1000))))
+}
+
 fn is_transport(lower: &str) -> bool {
     // A credential command that fails or hangs is not the network: its own words say more.
     !lower.contains("credential command")
+        // Nor is a server that answered too slowly: it was reached.
+        && went_quiet("", lower).is_none()
         && ["curl: (", "could not resolve host", "could not resolve proxy", "connection refused", "failed to connect", "couldn't connect", "timed out"]
             .iter()
             .any(|sign| lower.contains(sign))
@@ -187,13 +246,25 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
     if let Some(text) = no_tools(raw, "This model") {
         return Some(text);
     }
+    if raw.contains("returned a web page instead of a reply") {
+        return Some(raw.to_owned());
+    }
+    if let Some(text) = went_quiet(name, &lower) {
+        return Some(text);
+    }
+    let wait = crate::retry::asked_wait(raw).map(duration);
+    let (code, body) = answered(raw);
+    let page = body.trim_start().starts_with('<');
     let text = match status {
         Some(401) => format!("{name} refused your key. Change it in /provider."),
         Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
             format!("{name} refused your key. Change it in /provider.")
         }
         Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
-        Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        Some(429) => match &wait {
+            Some(wait) => format!("{name} is limiting your requests and asks you to wait {wait}. Try again then, or choose another model with /model."),
+            None => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        },
         Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
         Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
         None if lower.contains("stream ended without") => {
@@ -215,7 +286,26 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
             let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
             format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
         }
-        _ => return None,
+        _ => match code {
+            // The server's own few words are kept; a web page or a long dump is not.
+            Some(code @ 500..=599) => {
+                let detail = humanize_error_detail(body.lines().next().unwrap_or(""));
+                let detail = detail.trim_end_matches('.');
+                let detail = if page || detail.is_empty() || detail.len() > 160 || detail.contains("no body") {
+                    String::new()
+                } else {
+                    format!(" ({detail})")
+                };
+                let when = wait.map_or_else(|| "in a moment".to_owned(), |wait| format!("in {wait}"));
+                format!("{name} answered {code}{}{detail}. Try again {when}, or choose another model with /model.", status_name(code))
+            }
+            _ if page => {
+                let answered = code.map_or_else(String::new, |code| format!(" {code}{}", status_name(code)));
+                let next = if name == "FreePi" { "Check your connection, then try again." } else { "Check its address in /provider." };
+                format!("{name} answered{answered} with a web page instead of a reply. {next}")
+            }
+            _ => return None,
+        },
     };
     // Why the key was refused, when Typo knows.
     match raw.lines().find(|line| line.contains(crate::connection::LOOKS_LIKE_A_NAME)) {
@@ -232,7 +322,7 @@ pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option
     // A read-only file, or a folder a new file cannot be made in.
     let locked = |path: &std::path::Path| path.metadata().is_ok_and(|m| m.permissions().readonly());
     let blocked = locked(session) || session.ancestors().skip(1).find(|p| p.exists()).is_some_and(|p| locked(p));
-    (raw.starts_with("Permission denied") && blocked).then(|| {
+    (raw.contains("Permission denied") && blocked).then(|| {
         format!("Could not save this session to {}: permission denied. Check that you can write to that file and its folder.", session.display())
     })
 }
@@ -262,6 +352,7 @@ pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> St
     let name = endpoint.map_or("the provider", |(name, _)| name.as_str());
     match status_of(raw) {
         Some(429) => format!("{name} is limiting your requests"),
+        None if went_quiet(name, &raw.to_ascii_lowercase()).is_some() => format!("{name} sent nothing"),
         None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
         None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
         _ => format!("No answer from {name}"),
@@ -3132,6 +3223,13 @@ impl Live {
             "auto_retry_start" => {
                 self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
                 self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+                // Without this the next attempt reads as the model repeating itself.
+                if !self.seen.is_empty() {
+                    self.seen.clear();
+                    let line = format!("Reply broke off. Trying again ({} of {}).", self.retries, event["maxAttempts"].as_u64().unwrap_or(0));
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint("dim", &line))))?;
+                    out.flush()?;
+                }
             }
             "auto_retry_end" => self.retries = 0,
             _ => {}
@@ -4808,7 +4906,7 @@ mod saved_blocks_tests {
             "Acme stopped before finishing its reply. Try again, or choose another model with /model."
         );
         assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
-        assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        assert_eq!(plain_error("400: boom", Some(&groq)), None);
         let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
         assert_eq!(
             super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
@@ -4823,6 +4921,33 @@ mod saved_blocks_tests {
         assert!(!super::retried(&refused, None));
         assert_eq!(plain_error("401: expired", None), None);
         assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+    }
+
+    #[test]
+    fn a_failing_server_is_one_plain_sentence() {
+        let acme = ("Acme".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        let said = |raw: &str| plain_error(raw, Some(&acme)).unwrap();
+        for raw in ["502 <!DOCTYPE html>\n<html><body>nginx</body></html>", "OpenAI API error (502): <html>\n</html>"] {
+            assert_eq!(said(raw), "Acme answered 502 Bad Gateway. Try again in a moment, or choose another model with /model.");
+        }
+        assert_eq!(said("500: {\"message\":\"out of memory\"}"), "Acme answered 500 Internal Server Error (out of memory). Try again in a moment, or choose another model with /model.");
+        assert_eq!(said("404 <html></html>"), "Acme answered 404 Not Found with a web page instead of a reply. Check its address in /provider.");
+        assert_eq!(said("429: slow\nThe server asked to wait 3600 seconds, longer than Typo waits."), "Acme is limiting your requests and asks you to wait 1 hour. Try again then, or choose another model with /model.");
+        for raw in ["HTTP provider idle timeout after 300000ms", "HTTP response headers timed out after 300000ms"] {
+            assert_eq!(said(raw), "Acme sent nothing for 5 minutes. Try again, or choose another model with /model.");
+            assert_eq!(retry_reason(raw, Some(&acme)), "Acme sent nothing");
+        }
+        // The session file's path comes before the reason.
+        let dir = std::env::temp_dir().join(format!("typo-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.jsonl");
+        std::fs::write(&file, "").unwrap();
+        let mut locked = std::fs::metadata(&file).unwrap().permissions();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&file, locked).unwrap();
+        let raw = format!("{}: Permission denied (os error 13)", file.display());
+        assert!(super::session_save_error(&raw, &file).unwrap().starts_with("Could not save this session to "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

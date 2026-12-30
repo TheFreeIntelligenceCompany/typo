@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
+
 ## 0.1.57
 
 - **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.

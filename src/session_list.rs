@@ -92,6 +92,7 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
         file_modified: modified,
         message_count: 0,
     };
+    let mut shell = String::new();
     let mut activity = 0;
     for line in reader.split(b'\n') {
         let Ok(entry) = json::parse(&String::from_utf8_lossy(&line.ok()?)) else {
@@ -110,6 +111,9 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
         }
         item.message_count += 1;
         let m = &entry["message"];
+        if shell.is_empty() && m["role"] == "bashExecution" {
+            shell = first_words(&format!("!{}", m["command"].as_str().unwrap_or_default()).into());
+        }
         if !matches!(m["role"].as_str(), Some("user" | "assistant")) || !m.has_key("content") {
             continue;
         }
@@ -135,6 +139,10 @@ fn inspect(path: PathBuf, prefix: Option<&str>) -> Option<Item> {
         let text = typed.unwrap_or(text);
         item.search.push(' ');
         item.search.push_str(&text);
+    }
+    // A conversation of `!` commands alone is called by the first one.
+    if item.first.is_empty() {
+        item.first = shell;
     }
     if activity > 0 {
         item.modified = activity;
@@ -256,6 +264,17 @@ mod count_tests {
         let item = super::inspect(path, None).unwrap();
         assert_eq!(item.first, "/plan a todo app");
         assert_eq!(item.search, "abc   /plan a todo app /w");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_conversation_of_shell_commands_is_named_by_the_first() {
+        let dir = std::env::temp_dir().join(format!("typo-shell-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let message = json::object! {"type":"message",id:"1",message:{role:"bashExecution",command:"ls -la"}};
+        std::fs::write(&path, format!("{}\n{message}\n", r#"{"type":"session","version":3,"id":"abc","cwd":"/w"}"#)).unwrap();
+        assert_eq!(super::inspect(path, None).unwrap().first, "!ls -la");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -87,6 +87,30 @@ for each one, so the program always links. A module replaces its own entries.
    journal, dream and import; then every ledger row still open. The existing
    extension JavaScript and WASM is embedded with `incbin`, as the Rust build embeds it.
 
+## Working with the core
+
+- Every source starts with `%include "inc/typo.inc"`. It declares every function and
+  variable of the core and the entry points between modules (`src/hooks.inc`). The comment
+  above a function's definition gives its registers and results; read it there.
+- `inc/macros.inc` documents `FUNC`, `ENTER`/`L(n)`/`LEAVE`, `LSTR`, `BFMT`, `ERRF`, `ERRLN`
+  and the JSON shorthands. They switch sections, so a local name `.text` breaks them.
+- A function returns a negative value on failure: `-errno` or `-E_*` from `inc/errors.inc`.
+  `ERRF` stores a message and returns `-E_MSG`; `err_text` turns any of them into words and
+  `err_report` prints them.
+- The Makefile assembles every `src/*.asm`, so a module may be split into
+  `src/<module>_<part>.asm`. Declarations that only one module needs go into
+  `src/<module>.inc`; what other modules call goes into its section of `src/hooks.inc`.
+- Warnings of the assembler are errors. `build/typo.debug` keeps symbols for `gdb`.
+- `make test TESTS="cli json:depth"` runs matching tests. From another worktree give the
+  reference as `make test RUST=/path/to/target/release/typo`; without it the comparisons
+  are listed as skipped.
+- `tests/core.asm` is a small program that calls the core directly for `tests/test_core.py`
+  and `tests/test_json.py`. A module may add `tests/<module>.asm` in the same way: it
+  defines `main_dispatch` and links with everything except `main.asm`.
+- Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; numbers
+  keep their text and are only reformatted by `buf_num` and `buf_f64*`; `str_to_f64` is
+  exact for up to 19 digits and exponents within 27, and may be off by one bit beyond.
+
 ## Parity ledger
 
 `PARITY.md` lists every flag, subcommand, slash command, tool, RPC command,

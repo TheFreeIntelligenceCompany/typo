@@ -1,0 +1,291 @@
+; Entry points between modules. Every module supplies the functions in its section; until
+; it does, its stub in src/<module>.asm answers.
+;
+; Rules
+; - Functions follow the ABI in DESIGN.md. Texts are pointer + length. JSON nodes belong
+;   to the arena they were made in: clone what must outlive a turn or a callback.
+; - Declarations use API (inc/macros.inc); a function named here is global without more.
+; - A stub returns -E_NOTIMPL from every function and prints a message and returns exit code
+;   1 from every *_cli function. A caller must treat -E_NOTIMPL as "this part does not
+;   exist": skip an optional part (extra tools, compaction), refuse a requested one with a
+;   clear error. In particular, when a permission mode other than unrestricted is asked for
+;   and policy_check is not implemented, the agent must refuse to run tools.
+; - To replace an entry, delete its STUB line and write the function with FUNC in the same
+;   file or in src/<module>_<part>.asm. New functions that other modules need are added
+;   here, in the section of the module that owns them.
+; - *_cli functions: in rdi = array of STR (arguments after the command name), rsi = count;
+;   out eax = exit code.
+%ifndef HOOKS_INC
+%define HOOKS_INC
+
+; ---- structures that cross modules ----
+
+; A model request, for prov_start. Zero it, then fill in what applies.
+struc PROVREQ
+    .arena       resq 1             ; ARENA* for the reply; lives until the end event
+    .model       resq 1             ; model node: id, name, api, provider, baseUrl,
+                                    ; reasoning, input, cost, contextWindow, maxTokens, ...
+    .auth        resq 1             ; AUTH*
+    .system      resb STR_size      ; system prompt
+    .messages    resq 1             ; array node of Pi messages (role user, assistant,
+                                    ; toolResult), as sess_context returns them
+    .tools       resq 1             ; array node of {name, description, parameters}, or 0
+    .thinking    resb STR_size      ; off, minimal, low, medium, high, xhigh, max; or unset
+    .service_tier resb STR_size
+    .session_id  resb STR_size      ; for prompt caching
+    .max_tokens  resq 1             ; 0 = the model's own limit
+    .options     resq 1             ; object node with rarer options (tool choice, ...), or 0
+    .cb          resq 1             ; callback(rdi = context, rsi = event node)
+    .ctx         resq 1
+endstruc
+; Events are Pi's assistant message events: {type: "start" | "text_start" | "text_delta" |
+; "text_end" | "thinking_start" | "thinking_delta" | "thinking_end" | "toolcall_start" |
+; "toolcall_delta" | "toolcall_end", contentIndex, delta, content, id, toolName, ...} and
+; one last event {type: "done" | "error", reason, message}. prov_message gives the message
+; built so far. An event node is only valid during the callback.
+
+; What a request needs to sign in, filled by cfg_auth.
+struc AUTH
+    .key         resb STR_size      ; API key or token; never log it or put it in argv
+    .headers     resq 1             ; object node of extra headers, or 0
+    .base_url    resb STR_size      ; overrides the model's baseUrl when set
+    .kind        resq 1             ; 0 API key, 1 OAuth access token
+endstruc
+
+; One tool call, for tool_start and TOOLSET.start. The caller keeps it until done.
+struc TOOLCALL
+    .arena       resq 1             ; ARENA* for results; lives until done
+    .id          resb STR_size
+    .name        resb STR_size
+    .args        resq 1             ; arguments node, an object
+    .cwd         resb STR_size      ; absolute session folder
+    .model       resq 1             ; model node or 0 (image limits)
+    .update      resq 1             ; callback(rdi = context, rsi = partial result node), or 0
+    .done        resq 1             ; callback(rdi = context, rsi = result node, edx = 1 for
+                                    ; an error); called exactly once
+    .ctx         resq 1
+    .priv        resq 4             ; for the module that runs the call
+endstruc
+; Result nodes are {content: [{type: "text", text} | {type: "image", data, mimeType}],
+; details: {...}}. An error result has its message as the text.
+
+; A family of tools from another module (MCP, subagents, extensions, FreePi).
+struc TOOLSET
+    .list        resq 1             ; list(rdi = ARENA*) -> rax = array node of
+                                    ; {name, description, parameters}, or negative
+    .start       resq 1             ; start(rdi = TOOLCALL*) -> as tool_start
+    .cancel      resq 1             ; cancel(rdi = handle)
+endstruc
+
+; ---- session (src/session.asm, wave 1) ----
+API session_main                 ; in rdi = ARGS* already checked by args_check; opens the
+                                    ; session and runs the chosen mode. out eax = exit code
+API cfg_load                     ; in rdi = ARGS*, rsi, rdx = project folder. Reads
+                                    ; settings, trust, models.json. out rax = 0 / -E_MSG
+API cfg_settings                 ; out rax = merged settings, an object node (never 0)
+API cfg_save                     ; in rdi, rsi = key, rdx = node or 0 to remove: change
+                                    ; the global settings.json. out rax = 0 / error
+API cfg_trusted                  ; out eax = 1 when project resources may be used
+API cfg_models                   ; in rdi = ARENA*, esi = 1 for usable ones only.
+                                    ; out rax = array node of model nodes
+API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = id or
+                                    ; pattern. out rax = model node or 0
+API cfg_model_pick               ; in rdi = ARGS*: flags, session, default, then first
+                                    ; usable. out rax = model node or -E_MSG
+API cfg_auth                     ; in rdi = model node, rsi = AUTH*, rdx = ARENA*.
+                                    ; out rax = 0 / -E_MSG
+API sess_open                    ; in rdi = ARGS*. out rax = 0 / -E_MSG
+API sess_new                     ; start a fresh session; in rdi, rsi = parent file or 0.
+                                    ; out rax = 0 / error
+API sess_switch                  ; in rdi, rsi = path. out rax = 0 / error
+API sess_fork                    ; in rdi, rsi = entry id. out rax = 0 / error
+API sess_clone                   ; copy the current branch to a new file. out rax
+API sess_header                  ; out rax = header node
+API sess_id                      ; out rax, rdx = session id
+API sess_file                    ; out rax, rdx = path; 0, 0 in memory
+API sess_name                    ; out rax, rdx = display name; 0, 0 when unset
+API sess_set_name                ; in rdi, rsi = name. out rax = 0 / error
+API sess_entries                 ; out rax = array node of all entries
+API sess_branch                  ; in rdi = ARENA*. out rax = array node from the root to
+                                    ; the leaf (cloned)
+API sess_context                 ; in rdi = ARENA*. out rax = array node of the messages
+                                    ; the model sees (cloned; after compaction, edits)
+API sess_append_message          ; in rdi = message node. out rax, rdx = entry id
+API sess_append                  ; in rdi = entry node without id, parentId, timestamp.
+                                    ; out rax, rdx = entry id
+API sess_navigate                ; in rdi, rsi = entry id. out rax = 0 / error
+API sess_stats                   ; in rdi = ARENA*. out rax = node as get_session_stats
+API sess_list                    ; in rdi = ARENA*, rsi = ARGS*, edx = 1 for all folders.
+                                    ; out rax = array node, newest first
+
+; ---- provider (src/provider.asm, wave 1) ----
+API prov_start                   ; in rdi = PROVREQ*, kept until the last event.
+                                    ; out rax = handle (> 0) / error; no event before return
+API prov_message                 ; in rdi = handle. out rax = assistant message node
+API prov_cancel                  ; in rdi = handle: the last event is an error with
+                                    ; stopReason "aborted"
+API prov_curl                    ; one HTTP request for any module. in rdi = CURL* (see
+                                    ; src/provider.asm). out rax = handle / error
+
+; ---- tools (src/tools.asm, wave 1) ----
+API tool_definitions             ; in rdi = ARENA*, rsi = array of STR names, rdx = count.
+                                    ; out rax = array node of {name, description, parameters}
+API tool_known                   ; in rdi, rsi = name. out eax = 1 for a built-in tool
+API tool_start                   ; in rdi = TOOLCALL*. out rax = handle (> 0) while it
+                                    ; runs, 0 when .done was already called, or an error
+                                    ; before anything happened (.done is not called)
+API tool_cancel                  ; in rdi = handle; .done still follows
+API tool_preview                 ; in rdi = TOOLCALL*. out rax = node {diff, ...} of what
+                                    ; an edit or write would change, for approval
+
+; ---- agent (src/agent.asm, wave 1) ----
+API agent_describe               ; print the --describe JSON. out eax = exit code
+API agent_run_print              ; in rdi = ARGS* (text and json modes). out eax = code
+API agent_run_rpc                ; in rdi = ARGS*. out eax = exit code
+API agent_init                   ; in rdi = ARGS*, after sess_open. out rax = 0 / error
+API agent_subscribe              ; in rdi = callback(rdi = context, rsi = event node),
+                                    ; rsi = context. Events are those of json mode
+API agent_prompt                 ; in rdi, rsi = text, rdx = array node of images or 0.
+                                    ; Starts a run and returns. out rax = 0 / error
+API agent_steer                  ; in as agent_prompt: a message for the running turn
+API agent_follow_up              ; in as agent_prompt: a message for after the run
+API agent_abort                  ; stop the run; agent_end still follows
+API agent_busy                   ; out eax = 1 while a run is active
+API agent_model                  ; out rax = current model node or 0
+API agent_set_model              ; in rdi = model node. out rax = 0 / error
+API agent_thinking               ; out rax, rdx = level
+API agent_set_thinking           ; in rdi, rsi = level. out rax = 0 / error
+API agent_state                  ; in rdi = ARENA*. out rax = node as RPC get_state
+API agent_toolset_add            ; in rdi = TOOLSET*: more tools for the model
+API agent_session_changed        ; the session was replaced: reload messages and prompt
+
+; ---- tui (src/tui.asm, wave 1) ----
+API tui_run                      ; in rdi = ARGS*. out eax = exit code
+API tui_notice                   ; in rdi, rsi = text for the transcript
+API tui_text_width               ; in rdi, rsi = UTF-8. out rax = terminal columns
+
+; ---- policy (src/policy.asm, wave 2) ----
+API policy_init                  ; in rdi = ARGS*. out rax = 0 / error
+API policy_check                 ; in rdi = TOOLCALL*. out rax = 0 allowed, 1 ask the
+                                    ; user, -E_MSG refused with the reason
+API policy_allow                 ; in rdi = TOOLCALL*, esi = 1 once, 2 for the session,
+                                    ; 3 always: the user's answer
+API policy_hook                  ; run configured hooks. in rdi, rsi = event name, rdx =
+                                    ; payload node, rcx = callback(rdi = context, rsi =
+                                    ; result node), r8 = context. out rax = 0 when none is
+                                    ; configured (no callback), 1 when running
+API policy_spend                 ; after a reply. in rdi = usage node. out rax = 0 go on,
+                                    ; -E_MSG the limit is reached
+API policy_secret_cli            ; typo secret
+
+; ---- context (src/context.asm, wave 2) ----
+API ctx_compact                  ; in rdi, rsi = instructions or 0, rdx = callback(rdi =
+                                    ; context, rsi = result node or 0), rcx = context
+API ctx_due                      ; in rdi = usage node. out rax = 1 when it is time to
+                                    ; compact, 0 not yet
+API ctx_retry                    ; in rdi = failed message node, esi = attempt from 1.
+                                    ; out rax = delay in ms, or negative: do not retry
+API ctx_init                     ; registers todo, goal and loop tools. out rax
+API ctx_command                  ; /todo /goal /loop /context. in rdi, rsi = name, rdx,
+                                    ; rcx = arguments, r8 = BUF* for the answer. out rax
+
+; ---- mcp (src/mcp.asm, wave 2) ----
+API mcp_cli                      ; typo mcp
+API mcp_init                     ; start configured servers. out rax = 0 / error
+
+; ---- agents (src/agents.asm, wave 2) ----
+API agents_init                  ; registers the subagent and bus tools. out rax
+API agents_command               ; /tasks /workflow /shells /peers /agent /coordinator;
+                                    ; as ctx_command
+API agents_rpc                   ; list_subagents, abort_subagent, list_peers,
+                                    ; send_bus_message, poll_bus_inbox. in rdi = ARENA*,
+                                    ; rsi = command node. out rax = data node / error
+API agents_workflow_cli          ; typo workflow
+
+; ---- screens (src/screens.asm, wave 2) ----
+API scr_markdown                 ; in rdi = BUF*, rsi, rdx = Markdown, ecx = columns:
+                                    ; append styled lines. out rax = 0 / error
+API scr_color                    ; in rdi, rsi = theme colour name. out rax, rdx = escape
+                                    ; sequence
+API scr_command                  ; slash commands with a screen; as ctx_command
+API scr_complete                 ; in rdi = ARENA*, rsi, rdx = editor text, rcx = cursor.
+                                    ; out rax = array node of suggestions
+API scr_action                   ; in rdi, rsi = decoded key. out rax, rdx = action name
+API scr_panel_cli                ; typo panel
+
+; ---- freepi (src/freepi.asm, wave 3) ----
+API freepi_init                  ; out rax = 0 / error
+API freepi_choose                ; first start: free mode or own account. in rdi = ARGS*
+API freepi_command               ; its slash commands; as ctx_command
+API freepi_timp_cli              ; typo timp
+
+; ---- signin (src/signin.asm, wave 3) ----
+API signin_auth_cli              ; typo auth
+API signin_logout_cli            ; typo logout
+API signin_refresh               ; in rdi, rsi = provider, rdx = auth.json record node,
+                                    ; rcx = ARENA*. out rax = usable record / error
+API signin_command               ; /login /logout /provider; as ctx_command
+
+; ---- providers2 (src/providers2.asm, wave 3) ----
+API prov2_start                  ; for apis provider.asm does not know. as prov_start
+
+; ---- acp (src/acp.asm, wave 3) ----
+API acp_cli                      ; typo acp
+API acp_run                      ; --mode acp. in rdi = ARGS*. out eax = exit code
+API acp_harnesses_cli            ; typo harnesses
+API acp_harness_start            ; run a turn in an external harness. as prov_start
+
+; ---- media (src/media.asm, wave 3) ----
+API media_cli                    ; typo preview
+API media_image_block            ; in rdi = ARENA*, rsi, rdx = path, rcx = model node.
+                                    ; out rax = {type: "image", ...}, 0 not an image, error
+API media_command                ; /preview, paste image; as ctx_command
+
+; ---- extensions (src/extensions.asm, wave 4) ----
+API ext_cli                      ; typo extension
+API ext_help                     ; in rdi = ARGS*: print the flags extensions add to
+                                    ; --help. out rax = 0 / error
+API ext_init                     ; start the host. in rdi = ARGS*. out rax = 0 / error
+API ext_event                    ; in rdi = event node, rsi = callback, rdx = context; as
+                                    ; policy_hook
+
+; ---- packages (src/packages.asm, wave 4) ----
+API pkg_cli                      ; typo install | remove | uninstall | list | update; the
+                                    ; command name is the first argument
+API pkg_config_cli               ; typo config
+API pkg_skills                   ; in rdi = ARENA*, rsi = ARGS*. out rax = array node of
+                                    ; {name, description, filePath, ...}
+API pkg_prompts                  ; the same for prompt templates
+
+; ---- automation (src/automation.asm, wave 4) ----
+API auto_cron_cli                ; typo cron
+API auto_trigger_cli             ; typo trigger
+API auto_classify_cli            ; typo classify
+API auto_command                 ; /remote /hive; as ctx_command
+
+; ---- history (src/history.asm, wave 4) ----
+API hist_export_cli              ; --export. in rdi = ARGS*. out eax = exit code
+API hist_export                  ; in rdi, rsi = session file or 0 for the current one,
+                                    ; rdx, rcx = output or 0. out rax, rdx = path / error
+API hist_dream_cli               ; typo dream
+API hist_journal_cli             ; typo journal
+API hist_checkpoint              ; before a file changes. in rdi, rsi = path
+API hist_command                 ; /undo /import /journal /dream; as ctx_command
+
+; ---- stubs ----
+%macro STUB 1                       ; a function that is not written yet
+FUNC %1
+    mov rax, -E_NOTIMPL
+    ret
+%endmacro
+%macro STUB_CLI 2                   ; a command that is not written yet
+FUNC %1
+    sub rsp, 8
+    %strcat %%text %2, " is not implemented in the assembly build yet"
+    ERRLN %%text
+    mov eax, 1
+    add rsp, 8
+    ret
+%endmacro
+
+%endif

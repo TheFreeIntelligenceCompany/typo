@@ -2813,13 +2813,14 @@ fn delete_session(
 fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
     let narrow = width < 56;
     let mut parts = Vec::new();
-    if all && width >= 76 && !item.cwd.is_empty() {
+    // 70 keeps the folder in an 80-column terminal, shortened.
+    if all && width >= 70 && !item.cwd.is_empty() {
         let home = std::env::var("HOME").unwrap_or_default();
         let cwd = match item.cwd.strip_prefix(&home) {
             Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
             _ => item.cwd.clone(),
         };
-        parts.push(clipped_middle(&cwd, 24));
+        parts.push(clipped_middle(&cwd, if width < 76 { 18 } else { 24 }));
     }
     let n = item.message_count;
     if !narrow {
@@ -3176,6 +3177,9 @@ mod tests {
         assert_eq!(row_meta(&many, false, now, 100), "12 msgs  just now");
         let all = row_meta(&many, true, now, 100);
         assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
+        // An 80-column terminal leaves the dialog 74.
+        let at_80 = row_meta(&many, true, now, 74);
+        assert!(at_80.contains('…') && !at_80.starts_with("12 msgs"), "{at_80}");
         assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
         assert_eq!(row_meta(&one, true, now, 54), "3m ago");
     }

@@ -8,6 +8,7 @@
 - **Fixed: a renamed file in `/panel changes` says its old name and shows only the edited lines.**
 - **Fixed: before replacing a very large file you can see what will be written.** Press PgDn to reach the end.
 - **Fixed: clearing a name in `/resume` and pressing Enter removes it.**
+- **Fixed: `/resume` shows each conversation's folder in an 80-column terminal.** Press Tab to see all folders.
 
 ## 0.1.56
 

@@ -95,3 +95,47 @@ def test_models_json_errors(case):
     ]:
         agent(case, "models.json", content)
         both(case, "--list-models", env={"OPENAI_API_KEY": "x"})
+
+
+def picked(case, *flags, env=None):
+    """The model both start with: build/session_driver against the Rust RPC state."""
+    from support import ASM
+    env = {**BASE, "OPENAI_API_KEY": "x", "ANTHROPIC_API_KEY": "x", "GROQ_API_KEY": "x", **(env or {})}
+    ours = case.run(f"{ASM}/build/session_driver", "--no-session", *flags, input="model\n", env=env)
+    theirs = case.rust("--mode", "rpc", "--no-session", *flags, input='{"type":"get_state","id":"1"}\n', env=env)
+    states = [json.loads(line) for line in theirs.out.decode().splitlines() if '"get_state"' in line]
+    if not states:
+        raise AssertionError(f"no state from Rust: {theirs}")
+    model = states[0]["data"]["model"]
+    same(ours.out.decode().split(" ")[0].strip(), f"{model['provider']}/{model['id']}", f"{flags}: {ours}")
+    same(ours.err, theirs.err, f"warnings of {flags}")
+    return f"{model['provider']}/{model['id']}"
+
+
+def test_settings_default_model(case):
+    picked(case)
+    agent(case, "settings.json", {"defaultProvider": "groq", "defaultModel": "openai/gpt-oss-20b"})
+    same(picked(case), "groq/openai/gpt-oss-20b")
+    agent(case, "settings.json", {"enabledModels": ["anthropic/*sonnet*", "openai/gpt-5.4"]})
+    picked(case)
+    agent(case, "settings.json", {"defaultProvider": "openai", "defaultModel": "gpt-5.4",
+                                  "enabledModels": ["anthropic/*sonnet*", "openai/gpt-5.4"]})
+    same(picked(case), "openai/gpt-5.4")
+
+
+def test_project_settings_need_trust(case):
+    case.write(".pi/settings.json", json.dumps({"defaultProvider": "groq", "defaultModel": "openai/gpt-oss-20b"}))
+    same(picked(case, "--approve"), "groq/openai/gpt-oss-20b")
+    assert picked(case, "--no-approve") != "groq/openai/gpt-oss-20b"
+    agent(case, "trust.json", {case.work: True})
+    same(picked(case), "groq/openai/gpt-oss-20b")
+    agent(case, "trust.json", {case.work: False})
+    picked(case)
+    agent(case, "trust.json", {})
+    agent(case, "settings.json", {"defaultProjectTrust": "always"})
+    same(picked(case), "groq/openai/gpt-oss-20b")
+
+
+def test_broken_settings(case):
+    agent(case, "settings.json", "{ nope")
+    both(case, "--list-models", "gpt-5.5", env={"OPENAI_API_KEY": "x"})

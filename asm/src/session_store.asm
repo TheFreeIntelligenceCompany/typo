@@ -2379,7 +2379,6 @@ FUNC sstore_branch_from
     JGET r15, "firstKeptEntryId"
     mov rdi, rax
     mov rsi, r13
-    mov [.pos - 0], rdi             ; scratch reuse is avoided below
     call json_eq
     test eax, eax
     jnz .written
@@ -2482,7 +2481,6 @@ FUNC sstore_branch_from
     mov rdx, r12
     mov rcx, r13
     call json_set
-    mov [.pos - 8 + 8], rax
     mov [.map], r15                 ; the map is not needed any more
     lea rdi, [.labels]
     lea rsi, [.map]

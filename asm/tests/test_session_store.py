@@ -223,7 +223,7 @@ def same_tree(ours, theirs, what):
 def test_fork_and_clone(case):
     path = fixture(case, rich())
     twin = fixture(case, rich(), name="twin.jsonl", ident="01a2c74a-67c6-733c-8927-f3c0fe88cdf0")
-    for fork_at in ["u0000001", "u0000004"]:
+    for fork_at in ["u0000001", "u0000002", "u0000003", "u0000004"]:
         ours = lines(case, [f"fork {fork_at}", "entries", "header", "file"], "--session", path)
         theirs = rpc(case, [{"type": "fork", "entryId": fork_at}, READS[0], {"type": "get_state"}],
                      "--session", twin)
@@ -338,3 +338,45 @@ def test_request_sign_in(case):
     same(out, ['flag-key {"X-A":"v","Authorization":"Bearer flag-key"}  0'])
     agent("auth.json", {"openai": {"type": "api_key", "key": "${K}-x", "env": {"K": "stored"}}})
     same(lines(case, ["auth"], "--no-session", "--model", "openai/gpt-5.5"), ["stored-x null  0"])
+
+
+def test_fork_rebuilds_labels(case):
+    """Labels set, changed, removed and set again, on kept and dropped entries, and a
+    compaction whose first kept entry was a label."""
+    def label(ident, parent, target, text=None):
+        extra = {} if text is None else {"label": text}
+        return entry("label", ident, parent, targetId=target, **extra)
+
+    entries = [
+        entry("model_change", "m0000001", None, provider="openai", modelId="gpt-5.5"),
+        entry("thinking_level_change", "t0000001", "m0000001", thinkingLevel="high"),
+        message("u0000001", "t0000001", "user", "one"),
+        label("l0000001", "u0000001", "u0000001", "first"),
+        label("l0000002", "l0000001", "t0000001", "second"),
+        label("l0000003", "l0000002", "u0000001", "first again"),
+        label("l0000004", "l0000003", "t0000001"),
+        label("l0000005", "l0000004", "m0000001", "third"),
+        label("l0000006", "l0000005", "t0000001", "second again"),
+        message("a0000001", "l0000006", "assistant", [{"type": "text", "text": "x"}]),
+        entry("compaction", "k0000001", "a0000001", summary="s", firstKeptEntryId="l0000006",
+              tokensBefore=1),
+        message("u0000002", "k0000001", "user", "two"),
+    ]
+    path = fixture(case, entries)
+    twin = fixture(case, entries, name="twin.jsonl", ident="01a2c74a-67c6-733c-8927-f3c0fe88cdf0")
+    ours = lines(case, ["fork u0000002", "entries"], "--session", path)
+    theirs = rpc(case, [{"type": "fork", "entryId": "u0000002"}, READS[0]], "--session", twin)
+    mine = json.loads(ours[1])
+    ids = {e["id"] for e in entries}
+
+    def plain(items):
+        order = {}
+        for e in items:
+            if e["id"] not in ids:
+                order[e["id"]] = f"new{len(order)}"
+        return [{**e, "id": order.get(e["id"], e["id"]), "parentId": order.get(e["parentId"], e["parentId"])}
+                for e in items]
+
+    same(plain(mine), plain(theirs[1]["data"]["entries"][:len(mine)]), "entries with labels")
+    same([e["label"] for e in mine if e["type"] == "label"],
+         ["first again", "third", "second again"], "surviving labels")

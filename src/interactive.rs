@@ -1575,6 +1575,11 @@ pub(super) fn build_model_picker_items(
         .collect())
 }
 
+/// Short enough for the panel's one-line notice at 80 columns.
+fn mode_notice(mode: crate::permissions::PermissionMode) -> String {
+    format!("Permission mode: {}. /permissions save keeps it.", mode.named())
+}
+
 fn select_model(
     agent: &mut Agent,
     args: &Args,
@@ -3314,7 +3319,7 @@ fn command(
                 agent.permissions.mode = mode;
                 emit_notice(
                     fullscreen,
-                    format!("Permission mode: {}. Lasts until you exit; /permissions save keeps it.", mode.named()),
+                    mode_notice(mode),
                 );
             } else {
                 return Err(format!(
@@ -7512,6 +7517,17 @@ mod help_layout_tests {
             })
             .collect();
         assert_eq!(starts.len(), 1, "description columns differ: {starts:?}\n{text}");
+    }
+}
+
+#[cfg(test)]
+mod mode_notice_tests {
+    #[test]
+    fn the_whole_notice_fits_the_panel_at_80_columns() {
+        use crate::permissions::PermissionMode as Mode;
+        for mode in [Mode::Unrestricted, Mode::Auto, Mode::Ask, Mode::ReadOnly] {
+            assert!(super::mode_notice(mode).chars().count() <= 78, "{}", super::mode_notice(mode));
+        }
     }
 }
 

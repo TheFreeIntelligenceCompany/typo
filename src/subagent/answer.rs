@@ -746,6 +746,7 @@ mod tests {
     fn file_paths_are_judged_as_the_tools_open_them() {
         let cwd = project("files");
         let ask = |tool: &str, args: Value| must_ask_user(tool, &args, &cwd, true);
+        assert!(ask("send_message", object! { to: "sa-1", message: "hi" }).unwrap().contains("spends money"));
         assert_eq!(ask("read", object! { path: "src/lib.rs" }), None);
         assert_eq!(ask("read", object! { path: "src/lib.rs", offset: 1, limit: 10 }), None);
         assert_eq!(ask("write", object! { path: "src/new.rs", content: "x" }), None);

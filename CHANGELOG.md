@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: an agent can report back without asking you.** A message from an agent to the main conversation no longer needs a yes. Messages to other agents still ask, and now say why. Your own deny and ask rules still apply.
+
 ## 0.1.56
 
 - **The line above the message box says what you are working on.** It shows the conversation's name (`/name`), or else your first message. The name no longer repeats beside the folder at the bottom.

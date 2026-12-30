@@ -12,6 +12,8 @@ Limits per task tree: depth 3 (`--max-subagent-depth N` changes it), 100 running
 
 A subagent is a new session with the same tools and permissions as the session that starts it. The caller can restrict it with `read_only: true` or a shorter `tools` list, and can never widen it. The permission mode is the one the session is in when it starts the agent, also one set with `/permissions` and not saved. The project's `.pi` files and the permission rules can still make it stricter. An agent that is running keeps the mode it started with. In a project with its own rules, `cwd` must stay the session's folder, since a child reads those only from the folder it starts in. A project has its own rules when it has `.pi/permissions.json`, or its `.pi/settings.json` has hooks, a `permissionMode` other than `unrestricted`, a `permissionClassifierThreshold`, or cannot be read.
 
+An agent can message the agent that started it without a question. A message to any other agent is asked about, because it can continue a finished one.
+
 **Typo answers its agents' routine questions.** In `ask` and `auto` mode, in the interactive program, a question from one of the session's own agents first meets fixed rules in code. These send it to you, and the model is never asked:
 - an `ask` rule that matches this call, a hook, a plan you have not approved yet (`/plan`: no edit, write or command), or a tool that an extension, SDK or MCP server provides (only Typo's own `read`, `ls`, `grep`, `find`, `edit`, `write` and `bash` can be answered);
 - a tool argument Typo does not know (such as `file_path`, a working folder or environment for `bash`, or `background`), a call longer than 6,000 characters, or a written file longer than 40,000;

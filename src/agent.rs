@@ -7824,7 +7824,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
     fn is_own_builtin_tool(&self, name: &str) -> bool {
-        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit")
+        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit" | "send_message")
             && !self.native_tools.iter().any(|t| t.name == name)
             && !self.extensions.registered.contains(name)
             && !self.mcp.contains(name)
@@ -7915,7 +7915,8 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let policy = if foreign_workflow || foreign_read_only {
+        let foreign_message = tool_name == "send_message" && self.is_foreign_tool(tool_name);
+        let policy = if foreign_workflow || foreign_read_only || foreign_message {
             self.permissions.evaluate_foreign(tool_name, arguments)
         } else {
             self.permissions.evaluate_static(tool_name, arguments)

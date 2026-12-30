@@ -753,6 +753,11 @@ fn only_reads(tool_name: &str, arguments: &Value, own: bool) -> bool {
     if tool_name == crate::workflows::TOOL_NAME {
         return matches!(arguments["action"].as_str(), Some("list" | "status"));
     }
+    // An agent telling the one that started it something needs no yes. Any other target does:
+    // a message can continue a finished agent, which spends money.
+    if tool_name == "send_message" {
+        return arguments["to"].as_str().is_some_and(|to| crate::bus::Recipient::parse_target(to) == crate::bus::Recipient::Coordinator);
+    }
     // Waiting for an agent changes nothing; stopping one does.
     is_read_only_tool(tool_name) && !(tool_name == "wait_subagent" && arguments["action"] == "abort")
 }
@@ -2992,6 +2997,24 @@ mod tests {
     fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
         assert!(is_read_only_tool("submit_plan"));
         assert!(!is_read_only_tool("submit_review"));
+    }
+
+    #[test]
+    fn only_a_message_to_the_parent_goes_without_a_question() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let mut policy = PermissionPolicy { mode: PermissionMode::Ask, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        for to in ["coordinator", "Parent"] {
+            let call = json::object! {to: to, message: "hi"};
+            assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Allow { .. }), "{to}");
+            assert!(matches!(policy.evaluate_foreign("send_message", &call), PolicyVerdict::Ask { .. }), "{to}");
+        }
+        for to in ["sa-1", "siblings", "workspace"] {
+            let call = json::object! {to: to, message: "hi"};
+            assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Ask { .. }), "{to}");
+        }
+        policy.ask.push(PermissionRule { tool: "send_message".into(), path: None, command: None, reason: None });
+        let call = json::object! {to: "coordinator", message: "hi"};
+        assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Ask { .. }));
     }
 
     #[test]

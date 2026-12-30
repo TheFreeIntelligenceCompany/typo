@@ -3057,12 +3057,12 @@ fn approval_preview(tool_name: &str, arguments: &Value) -> Option<String> {
 
 /// A `write` over a file that exists, shown as what it removes and adds. None for a
 /// new file, or one that is not text, so the content is shown instead.
-// ponytail: files over 1 MiB show only the new content; raise it if that bites.
+// ponytail: files over 16 MiB show only the new content; raise it if that bites.
 fn replacement(cwd: &Path, arguments: &Value) -> Option<String> {
     let path = arguments["path"].as_str().or_else(|| arguments["file_path"].as_str())?;
     let path = crate::tools::resolve_path(cwd, path).ok()?;
     let found = std::fs::metadata(&path).ok()?;
-    if !found.is_file() || found.len() > 1 << 20 {
+    if !found.is_file() || found.len() > 16 << 20 {
         return None;
     }
     let old = std::fs::read_to_string(&path).ok()?;

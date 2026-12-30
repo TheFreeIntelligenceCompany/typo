@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.
+- **Fixed: `/settings` says when a project sets an option.** The row says that `.pi/settings.json` wins after a reload.
+- **Fixed: a broken `coordinators.json` is named** at start, after `/reload` and in `/coordinator`, so you know your profiles were not loaded.
+- **Fixed: unusable `theme`, `retry` and `journal` values in `settings.json` are named.**
+- **Fixed: an unknown theme in a project's settings is named**, with the file to fix.
+- **Fixed: a `settings.json` you are not allowed to read** now says to check the file, not its JSON.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

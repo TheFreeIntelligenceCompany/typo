@@ -68,7 +68,7 @@ const LEGACY: &[(&str, &str)] = &[
     ("deleteSessionNoninvasive", "app.session.deleteNoninvasive"),
 ];
 
-const ORDER: &[&str] = &[
+pub(crate) const ORDER: &[&str] = &[
     "tui.editor.cursorUp",
     "tui.editor.cursorDown",
     "tui.editor.historyPrevious",

@@ -492,6 +492,23 @@ fn value_problems(doc: &Value) -> Vec<String> {
         }
     }
     // Keys without a row in `/settings`.
+    let value = &doc["theme"];
+    check("theme", value.is_null() || value.is_string(), "a theme name in quotes");
+    for group in ["retry", "journal"] {
+        let value = &doc[group];
+        check(group, value.is_null() || value.is_object(), "an object, written in { }");
+        let value = &value["enabled"];
+        check(&format!("{group}.enabled"), value.is_null() || value.is_boolean(), "true or false, without quotes");
+    }
+    let value = &doc["retry"]["maxRetries"];
+    check("retry.maxRetries", value.is_null() || value.as_u32().is_some(), "a number, without quotes");
+    for key in ["baseDelayMs", "maxAgentDelayMs"] {
+        let value = &doc["retry"][key];
+        check(&format!("retry.{key}"), value.is_null() || value.as_u64().is_some(), "a number, without quotes");
+    }
+    let value = &doc["journal"]["intervalMinutes"];
+    let ok = value.is_null() || value.as_u64().is_some_and(|n| (1..=1440).contains(&n));
+    check("journal.intervalMinutes", ok, "a number from 1 to 1440, without quotes");
     let value = &doc["defaultThinkingLevel"];
     check("defaultThinkingLevel", value.is_null() || one_of(value, levels), &listed(levels));
     for key in ["defaultTools", "enabledModels"] {
@@ -620,6 +637,20 @@ fn with_session_mode(description: &str, session: crate::permissions::PermissionM
         session.as_str(),
         saved.as_str()
     )
+}
+
+/// The row's text when the trusted project's `settings.json` sets the same key, which then wins
+/// over what is chosen here. `theme` and the spending limit say so when they are changed, and
+/// the other keys skipped are only read from the user's own file.
+fn project_description(setting: &Setting, description: &str, project: &Value) -> Option<String> {
+    let skipped = matches!(
+        setting.id,
+        "theme" | "spend-limit" | "default-project-trust" | "idle-compaction" | "free-mode-at-startup" | "cache-warming-mode"
+    );
+    let value = setting.path.iter().fold(project, |value, key| &value[*key]);
+    (!skipped && !value.is_null()).then(|| {
+        format!("This project's .pi/settings.json sets this and wins after a reload. {description}")
+    })
 }
 
 fn wheel_choices(current: &str) -> Vec<String> {
@@ -915,11 +946,28 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
         .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
         .is_some();
     let mode_description = permission_mode_description(agent);
+    // Empty unless the folder is trusted.
+    let project = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
+        .map_or(Value::Null, |resources| resources.project_settings);
+    let project_notes: Vec<Option<String>> = active
+        .iter()
+        .map(|setting| {
+            let description = match setting.id {
+                "model-thinking" => &thinking_description,
+                "permission-mode" => &mode_description,
+                _ => setting.description,
+            };
+            project_description(setting, description, &project)
+        })
+        .collect();
     let mut rows: Vec<_> = active
         .iter()
-        .map(|setting| SettingRow {
+        .zip(&project_notes)
+        .map(|(setting, project_note)| SettingRow {
             label: setting.label,
-            description: if setting.id == "model-thinking" {
+            description: if let Some(note) = project_note {
+                note
+            } else if setting.id == "model-thinking" {
                 &thinking_description
             } else if setting.id == "permission-mode" {
                 &mode_description
@@ -985,6 +1033,35 @@ mod tests {
         )
         .unwrap();
         assert_eq!(value_problems(&good), Vec::<String>::new());
+    }
+
+    #[test]
+    fn unusable_theme_retry_and_journal_values_are_named() {
+        let bad = json::parse(r#"{"theme":5,"retry":{"maxRetries":"x","enabled":"yes"},"journal":{"enabled":"yes","intervalMinutes":-1}}"#)
+            .unwrap();
+        let problems = value_problems(&bad).join("\n");
+        for key in ["theme", "retry.maxRetries", "retry.enabled", "journal.enabled", "journal.intervalMinutes"] {
+            assert!(problems.contains(&format!("\"{key}\" must be")), "{key}: {problems}");
+        }
+        // The example in docs/CONFIGURATION.md.
+        let good = json::parse(
+            r#"{"theme":"paper","retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1000,"maxAgentDelayMs":60000},
+                "journal":{"enabled":true,"intervalMinutes":15,"model":"auto"}}"#,
+        )
+        .unwrap();
+        assert_eq!(value_problems(&good), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_row_the_project_sets_says_so() {
+        let project = json::parse(r#"{"hideThinkingBlock":false,"theme":"paper","idleCompaction":false}"#).unwrap();
+        let note = |id| {
+            let setting = SETTINGS.iter().find(|setting| setting.id == id).unwrap();
+            project_description(setting, "About.", &project)
+        };
+        assert!(note("hide-thinking").unwrap().contains(".pi/settings.json sets this"));
+        assert!(note("collapse-changelog").is_none());
+        assert!(note("theme").is_none() && note("idle-compaction").is_none());
     }
 
     #[test]

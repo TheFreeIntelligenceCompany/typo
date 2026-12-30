@@ -370,7 +370,7 @@ FUNC cfg_mode_problem
     je .say
     LSTR rcx, r8, "could not be read"
 .say:
-    ERRF "%s %s, so Typo refuses every tool until it is fixed.", qword [c_problem + STR.ptr], qword [c_problem + STR.len], rcx, r8
+    ERRF "%s %s, so Typo asks before every change until it is fixed.", qword [c_problem + STR.ptr], qword [c_problem + STR.len], rcx, r8
     add rsp, 8
 .out:
     ret

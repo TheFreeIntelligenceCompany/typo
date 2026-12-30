@@ -1436,7 +1436,10 @@ FUNC tool_setting
 ; The store is built anew for each check, in arena_tmp: rows of STR.
 section .bss
 alignb 8
+global tool_cred_roots, tool_cred_list
+tool_cred_roots:
 cred_roots:  resb BUF_size          ; STR rows: the folders that hold credentials
+tool_cred_list:
 cred_list:   resb BUF_size          ; STR rows: the files
 section .text
 
@@ -1471,6 +1474,7 @@ PRIV credential_name
     ret
 
 ; drive_name: "agent-drive-*.json"?  in rdi, rsi = file name  out eax
+FUNC tool_drive_name
 PRIV drive_name
     push rbx
     push r12
@@ -1514,6 +1518,7 @@ PRIV canonical_or_same
 
 ; real_path: symbolic links followed as far as the path exists, a dangling link by hand.
 ; in  rdi, rsi = absolute path      out rax, rdx = path (arena_tmp)
+FUNC tool_real_path
 PRIV real_path
     ENTER 48
     mov r12, rdi                    ; current
@@ -1610,6 +1615,7 @@ PRIV real_path
 
 ; cred_store: fill cred_roots and cred_list. The caller releases arena_tmp.
 ; out eax = 0 when there is no agent folder
+FUNC tool_cred_store
 PRIV cred_store
     ENTER 128
     mov qword [cred_roots + BUF.len], 0
@@ -1798,6 +1804,7 @@ PRIV cred_store
     LEAVE
 
 ; cred_has_id: is (rdi = dev, rsi = ino) one of the files?  out eax = 1 / 0
+FUNC tool_cred_has_id
 PRIV cred_has_id
     ENTER STAT_size
     mov r12, rdi
@@ -1856,6 +1863,7 @@ FUNC tool_cred_fd
     LEAVE
 
 ; ssh_key: ~/.ssh/id_* except the public halves.  in rdi, rsi = path  out eax
+FUNC tool_ssh_key
 PRIV ssh_key
     ENTER 32
     mov r12, rdi

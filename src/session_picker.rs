@@ -1444,17 +1444,24 @@ fn model_picker_rows(
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
         // A match in the id, which every row shows, comes before one only in the name.
-        (!names_exactly(query, item), !asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        (naming(query, item), !asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
 }
 
-/// The typed text is this model's whole id, or provider/id: it goes before look-alikes.
-fn names_exactly(query: &Query, item: &ModelPickerItem) -> bool {
-    let Query::Words(words) = query else { return false };
+/// How the typed text names this model: 0 its whole id or provider/id, 1 the id after the
+/// vendor prefix, 2 neither. A named model goes before look-alikes.
+fn naming(query: &Query, item: &ModelPickerItem) -> u8 {
+    let Query::Words(words) = query else { return 2 };
     // `/` splits words, so join them back.
     let typed = words.iter().map(|(_, word)| word.as_str()).collect::<Vec<_>>().join("/");
-    typed.eq_ignore_ascii_case(&item.model_id) || typed.eq_ignore_ascii_case(&format!("{}/{}", item.provider_key, item.model_id))
+    if typed.eq_ignore_ascii_case(&item.model_id) || typed.eq_ignore_ascii_case(&format!("{}/{}", item.provider_key, item.model_id)) {
+        0
+    } else if item.model_id.rsplit_once('/').is_some_and(|(_, name)| name.eq_ignore_ascii_case(&typed)) {
+        1
+    } else {
+        2
+    }
 }
 
 /// "claude" finds the models of the user's own subscription first, not below every paid one.
@@ -1684,7 +1691,10 @@ pub fn select_model(
         };
         // Several providers can sell the same id: the one in use comes first.
         if let Some(provider) = current.and_then(|i| items.get(i)).map(|item| &item.provider_key) {
-            rows.sort_by_key(|&(i, _)| !(names_exactly(&filter, &items[i]) && &items[i].provider_key == provider));
+            rows.sort_by_key(|&(i, _)| {
+                let rank = naming(&filter, &items[i]);
+                (rank, !(rank < 2 && &items[i].provider_key == provider))
+            });
         }
 
         if highlight_current {
@@ -3345,6 +3355,16 @@ mod tests {
     fn a_whole_model_id_is_the_first_row() {
         let items = [model("boundless", "Boundless", "boundless/flash-abliterated", "a"), model("boundless", "Boundless", "deepseek/flash", "b")];
         assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query("DeepSeek/Flash"))[0].0, 1);
+    }
+
+    #[test]
+    fn a_short_model_name_is_the_first_row() {
+        let items = [
+            model("boundless", "Boundless", "flash-abliterated", "a"),
+            model("openrouter", "OpenRouter", "a/deepseek/flash", "b"),
+            model("boundless", "Boundless", "flash-max", "c"),
+        ];
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query("flash"))[0].0, 1);
     }
 
     #[test]

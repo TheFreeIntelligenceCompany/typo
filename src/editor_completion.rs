@@ -618,15 +618,20 @@ impl Catalog {
                     let typed = prefix.trim();
                     // The whole id, or provider/id, as typed. `/model` takes the first row.
                     let exact = |item: &Value| ["label", "value"].iter().any(|key| item[*key].as_str().is_some_and(|name| name.eq_ignore_ascii_case(typed)));
+                    // The name after the vendor prefix, as typed: `v4` is `deepseek/v4`, not `v4-abliterated`.
+                    let short = |item: &Value| item["label"].as_str().and_then(|id| id.rsplit_once('/')).is_some_and(|(_, name)| name.eq_ignore_ascii_case(typed));
                     // Like the picker: nothing among the favourites means look everywhere.
                     if !self.scoped.is_empty() && !items.iter().any(exact) {
                         let weak = items.iter().all(|item| item["look_alike"] == true);
                         let wider = pick(all());
-                        if wider.iter().any(exact) || weak && (items.is_empty() || wider.iter().any(|item| item["look_alike"] != true)) {
+                        if wider.iter().any(exact) || !items.iter().any(short) && wider.iter().any(short)
+                            || weak && (items.is_empty() || wider.iter().any(|item| item["look_alike"] != true))
+                        {
                             items = wider;
                         }
                     }
-                    items.sort_by_key(|item| (!exact(item), !(exact(item) && item["description"] == self.provider.as_str())));
+                    // Whole name, then short name; among equals, the provider in use.
+                    items.sort_by_key(|item| (!exact(item), !short(item), !((exact(item) || short(item)) && item["description"] == self.provider.as_str())));
                     let trimmed = prefix.trim();
                     if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
                         let add_item = object! {
@@ -1484,6 +1489,30 @@ mod tests {
         let rows = catalog.slash("/model deepseek/flash");
         assert_eq!(rows["items"][0]["value"], "boundless/deepseek/flash", "{rows}");
         assert_eq!(rows["items"][1]["value"], "openrouter/deepseek/flash", "{rows}");
+    }
+
+    #[test]
+    fn a_short_model_name_comes_before_its_look_alikes() {
+        let model = |provider: &str, id: &str| object! {provider: provider, id: id};
+        let mut catalog = Catalog {
+            limit: 5,
+            provider: "boundless".into(),
+            models: std::cell::OnceCell::from(vec![
+                model("boundless", "flash-abliterated"),
+                model("openrouter", "deepseek/flash"),
+                model("boundless", "deepseek/flash"),
+                model("openrouter", "a/b/pro"),
+                model("boundless", "pro-max"),
+            ]),
+            ..Catalog::default()
+        };
+        let rows = catalog.slash("/model flash");
+        assert_eq!(rows["items"][0]["value"], "boundless/deepseek/flash", "{rows}");
+        assert_eq!(rows["items"][1]["value"], "openrouter/deepseek/flash", "{rows}");
+        assert_eq!(catalog.slash("/model pro")["items"][0]["value"], "openrouter/a/b/pro");
+        // A favourite look-alike does not hide the model with that name.
+        catalog.scoped = vec![model("boundless", "flash-abliterated")];
+        assert_eq!(catalog.slash("/model flash")["items"][0]["value"], "boundless/deepseek/flash");
     }
 
     #[test]

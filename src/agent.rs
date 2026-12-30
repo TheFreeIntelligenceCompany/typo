@@ -8066,10 +8066,10 @@ impl Agent {
                 self.sync_delegation_policy();
                 Ok(None)
             }
-            // Tell the model what a Deny means: retrying, or reaching the same goal
-            // through another tool, would get around the user's decision.
             // Closing the terminal ends the question. Nobody said no.
             PromptChoice::Deny if terminal_closed() => Ok(Some(unanswered(tool_name))),
+            // Tell the model what a Deny means: retrying, or reaching the same goal
+            // through another tool, would get around the user's decision.
             PromptChoice::Deny => {
                 self.pause_goal_for_deny();
                 Ok(Some(format!(

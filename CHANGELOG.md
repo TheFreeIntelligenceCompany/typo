@@ -6,6 +6,7 @@
 - **Fixed: many waiting messages or `!` lines no longer push each other off a short window.** The first few show with how many more wait; Alt+Up takes them back.
 - **Fixed: after a stopped or unreachable request, ↑ brings back the message you sent,** and Typo does not suggest ↑ when the message box is not empty.
 - **Fixed: slow session hooks no longer look like a freeze** on `/new`, `/resume`, `/fork` and `/clone`. A working line shows; Esc stops a `SessionStart` hook.
+- **Fixed: `/reload` says "Reloading…"** while slow extensions load.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

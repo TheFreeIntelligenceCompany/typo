@@ -3340,7 +3340,18 @@ fn command(
                 });
                 return Ok(true);
             }
-            agent.reload(args, sink).map_err(|error| -> Error {
+            // Loading extensions can take up to 30 seconds with the keyboard not read.
+            #[cfg(any(unix, windows))]
+            let before = crate::working_indicator::swap_message("Reloading…");
+            #[cfg(any(unix, windows))]
+            crate::working_indicator::active(true)?;
+            let reloaded = agent.reload(args, sink);
+            #[cfg(any(unix, windows))]
+            {
+                crate::working_indicator::active(false)?;
+                crate::working_indicator::swap_message(&before);
+            }
+            reloaded.map_err(|error| -> Error {
                 let error = error.to_string();
                 if error.contains("Failed to load extension") {
                     let error = error.replace("\": Failed to load extension: ", "\": ");

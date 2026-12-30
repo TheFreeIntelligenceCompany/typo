@@ -2944,7 +2944,7 @@ impl Agent {
             (Some(next), Some(old)) => session::same_file(&next.path, &old.path),
             (next, old) => next.is_none() && old.is_none(),
         };
-        let unread = if reopened { None } else { self.subagents.stopped_at_close(None) };
+        let unread = if reopened { None } else { self.subagents.stopped_at_close(None, crate::subagent::STOPPED_AT_SWITCH) };
         // A copy of the conversation that includes an agent's launch needs its result too.
         if reason == "fork"
             && let Some(mut entry) = unread.clone()
@@ -8533,7 +8533,7 @@ impl Agent {
         {
             eprintln!("Could not save that closing Typo ended the reply: {error}");
         }
-        if let Some(entry) = self.subagents.stopped_at_close(closed.map(|(at, _)| at))
+        if let Some(entry) = self.subagents.stopped_at_close(closed.map(|(at, _)| at), crate::subagent::STOPPED_AT_CLOSE)
             && let Some(session) = self.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {

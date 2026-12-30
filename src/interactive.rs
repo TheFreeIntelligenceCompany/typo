@@ -293,10 +293,22 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
 
 /// Change sessions with a working line, so slow session hooks do not look like a freeze.
 /// Esc stops a SessionStart hook; SessionEnd hooks always run to the end.
-fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<(), Error> {
+/// Returns whether leaving the session stopped agents that were still working.
+fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<bool, Error> {
+    let stopped = agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
     run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
         agent.replace_session(next, reason, sink)
-    })
+    })?;
+    Ok(stopped)
+}
+
+/// `said`, and that the switch stopped the agents when it did.
+fn and_agents_stopped(said: impl Into<String>, stopped: bool) -> String {
+    let said = said.into();
+    if !stopped {
+        return said;
+    }
+    format!("{}. Running agents were stopped.", said.trim_end_matches('.'))
 }
 
 /// Read the keyboard until `done`. Other keys are handed back to the editor.
@@ -1192,15 +1204,15 @@ fn confirm_and_switch_to_freepi(
                         Some(s) => s,
                         None => Session::memory(None)?,
                     };
-                    replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
+                    let stopped = replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
                     crate::freepi::refresh_session_async(args.offline);
                     crate::freepi::bump_ui_revision();
                     emit_notice(
                         fullscreen,
-                        format!(
+                        and_agents_stopped(format!(
                             "Started a new session with {}. Manage privacy at https://freepi.ai/dashboard. Run /free off to return.",
                             crate::freepi::credits::switch_label(target)
-                        ),
+                        ), stopped),
                     );
                     return Ok(true);
                 }
@@ -2682,13 +2694,13 @@ fn command(
             let directory = Session::directory(args, &cwd.to_string_lossy())?;
             let (session, left_out) = import::import(&histories[index], &cwd, &directory)?;
             if let Some((imported, _)) = reopen(startup_args, session, decisions)? {
-                replace_shown(agent, imported, "resume", sink)?;
+                let stopped = replace_shown(agent, imported, "resume", sink)?;
                 if !fullscreen { show_document(agent); }
                 let older = match left_out {
                     0 => String::new(),
                     n => format!(" The {n} oldest did not fit and were left out."),
                 };
-                emit_notice(fullscreen, format!("Imported {} messages into a new Typo session.{older}", source.label()));
+                emit_notice(fullscreen, and_agents_stopped(format!("Imported {} messages into a new Typo session.{older}", source.label()), stopped));
             }
         }
         "/import" => {
@@ -2744,14 +2756,14 @@ fn command(
                 emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             };
-            replace_shown(agent, imported, "resume", sink)?;
+            let stopped = replace_shown(agent, imported, "resume", sink)?;
             keep_mode(agent, fullscreen);
             if !fullscreen {
                 show_document(agent);
             }
             emit_notice(
                 fullscreen,
-                format!("Session imported from: {}", printable(input)),
+                and_agents_stopped(format!("Session imported from: {}", printable(input)), stopped),
             );
         }
         #[cfg(any(unix, windows))]
@@ -2937,7 +2949,7 @@ fn command(
                     return Ok(true);
                 };
                 let before = continues_with(agent);
-                replace_shown(agent, resumed, "resume", sink)?;
+                let stopped = replace_shown(agent, resumed, "resume", sink)?;
                 if !fullscreen {
                     show_document(agent);
                 }
@@ -2945,7 +2957,7 @@ fn command(
                     SessionDirectory::Stored => "Resumed session",
                     SessionDirectory::Fallback => "Resumed session in current cwd",
                 };
-                emit_notice(fullscreen, and_what_changed(said, before, continues_with(agent)));
+                emit_notice(fullscreen, and_agents_stopped(and_what_changed(said, before, continues_with(agent)), stopped));
                 keep_mode(agent, fullscreen);
             }
         }
@@ -3391,14 +3403,14 @@ fn command(
                 forked.model = None;
                 forked.thinking = None;
                 let before = continues_with(agent);
-                replace_shown(agent, Agent::load(&forked, Some(branch))?, "fork", sink)?;
+                let stopped = replace_shown(agent, Agent::load(&forked, Some(branch))?, "fork", sink)?;
                 let mut draft = text
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
                     .replace('\t', "    ");
                 draft.retain(|c| c == '\n' || !c.is_control());
                 sink.edit_draft(crate::events::EditorChange::Set(draft));
-                emit_notice(fullscreen, and_what_changed("Forked to a new session.", before, continues_with(agent)));
+                emit_notice(fullscreen, and_agents_stopped(and_what_changed("Forked to a new session.", before, continues_with(agent)), stopped));
             }
         }
         "/clone" if arg.is_empty() => {
@@ -3414,8 +3426,8 @@ fn command(
                 cloned.provider = None;
                 cloned.model = None;
                 cloned.thinking = None;
-                replace_shown(agent, Agent::load(&cloned, Some(branch))?, "fork", sink)?;
-                emit_notice(fullscreen, "Cloned to a new session.");
+                let stopped = replace_shown(agent, Agent::load(&cloned, Some(branch))?, "fork", sink)?;
+                emit_notice(fullscreen, and_agents_stopped("Cloned to a new session.", stopped));
             } else {
                 emit_notice(fullscreen, "Nothing to clone yet");
             }
@@ -3453,14 +3465,8 @@ fn command(
                 Some(s) => s,
                 None => Session::memory(None)?,
             };
-            let had_running =
-                agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-            replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
-            if had_running {
-                emit_notice(fullscreen, "New session started. Running agents were stopped.");
-            } else {
-                emit_notice(fullscreen, "New session started.");
-            }
+            let stopped = replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
+            emit_notice(fullscreen, and_agents_stopped("New session started.", stopped));
         }
         "/name" | "/rename" if arg.trim().is_empty() => {
             if let Some(name) = agent.session.as_ref().and_then(Session::name) {
@@ -4420,7 +4426,7 @@ fn agent_command(
         next_agent.hook_context.push(brief.clone());
     }
     let activated = next_agent.active_agent.clone();
-    replace_shown(agent, next_agent, "new", sink)?;
+    let stopped = replace_shown(agent, next_agent, "new", sink)?;
 
     let ctx_note = if handoff.is_some() {
         " · fresh session + factual context carried over"
@@ -4443,6 +4449,9 @@ fn agent_command(
         )),
     };
     emit_notice(fullscreen, notice);
+    if stopped {
+        emit_notice(fullscreen, "Running agents were stopped.");
+    }
     if let Some(prompt) = trailing_prompt {
         agent.pending_goal_prompt = Some(prompt);
     } else if target.is_some() && agent.connection.is_some() {
@@ -7711,6 +7720,8 @@ mod what_changed_tests {
     fn a_change_of_model_or_folder_is_said_once_and_in_one_line() {
         let here = |model: &str, cwd: &str| (Some(model.to_owned()), std::path::PathBuf::from(cwd));
         assert_eq!(super::and_what_changed("Resumed session", here("a/b", "/w"), here("a/b", "/w")), "Resumed session");
+        assert_eq!(super::and_agents_stopped("Resumed session", true), "Resumed session. Running agents were stopped.");
+        assert_eq!(super::and_agents_stopped("Cloned to a new session.", true), "Cloned to a new session. Running agents were stopped.");
         assert_eq!(
             super::and_what_changed("Forked to a new session.", here("a/b", "/w"), here("c/d", "/x")),
             "Forked to a new session. Switched to c/d. Working folder is now /x."

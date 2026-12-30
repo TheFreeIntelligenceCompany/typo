@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed: in full screen, live reasoning appears once,** in the chat, not again above the message box.
+- **Fixed: `/resume`, `/fork`, `/clone` and `/import` say when they stopped running agents,** and the stopped agent's record says you switched sessions.
 - **Fixed: the agent card of a worker fixing a review shows the problem** instead of "… [truncated]".
 - **Fixed: the footer keeps `agent:NAME` and `coord:NAME` in view,** shortening token counts and the model name first.
 - **Fixed: the automatic compaction line names Esc once.**

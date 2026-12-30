@@ -889,6 +889,7 @@ pub(crate) fn render_subagent_card(
                     (None, Some("completed")) => format!("{who} finished in the background · /panel"),
                     (None, Some("failed" | "aborted")) => format!("{who} stopped before it finished · /panel"),
                     (None, Some("cut off")) => format!("{who}: {}", crate::subagent::STOPPED_AT_CLOSE),
+                    (None, Some("switched")) => format!("{who}: {}", crate::subagent::STOPPED_AT_SWITCH),
                     (None, Some("prior")) => format!("{who} was started in a prior session"),
                     (None, _) => format!("{who} is running in the background · /panel"),
                 };
@@ -2735,6 +2736,7 @@ fn saved_with_tool_mode(
                                     let state = match records.iter().find(|r| r.id == id) {
                                         None => "prior",
                                         Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_CLOSE) => "cut off",
+                                        Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_SWITCH) => "switched",
                                         Some(r) => r.status.as_str(),
                                     };
                                     live_details["started"][index]["state"] = state.into();

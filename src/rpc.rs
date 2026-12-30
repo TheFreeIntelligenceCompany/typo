@@ -593,7 +593,7 @@ impl Server {
         // Left running, its agents would also keep the old session locked.
         let old = self.idle()?;
         if !reopened
-            && let Some(entry) = old.subagents.stopped_at_close(None)
+            && let Some(entry) = old.subagents.stopped_at_close(None, crate::subagent::STOPPED_AT_SWITCH)
             && let Some(session) = old.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {

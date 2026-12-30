@@ -1145,9 +1145,14 @@ PRIV ct_start
     call arena_dup
     mov r14, rax
     mov rdi, rbx
-    LSTR rsi, rdx, '{"content":[{"type":"text","text":""}],"details":{}}'
+    ; the member order of the Rust version: isError first
+    LSTR rsi, rdx, '{"isError":false,"content":[{"type":"text","text":""}],"details":{}}'
     call json_parse
     mov [L(0)], rax
+    test r13, r13
+    jz .flagged
+    JSETB rbx, qword [L(0)], "isError", 1
+.flagged:
     JGET rax, "content"
     mov rdi, rax
     call json_first

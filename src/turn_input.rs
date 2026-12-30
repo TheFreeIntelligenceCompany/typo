@@ -448,7 +448,12 @@ struct ShellTail {
 
 impl ShellTail {
     fn push(&mut self, chunk: &str) {
+        // Only the unfinished line and the new piece can hold a carriage return.
+        let open = self.text.rfind('\n').map_or(0, |at| at + 1);
         self.text.push_str(chunk);
+        if let std::borrow::Cow::Owned(line) = crate::shell::fold_cr(&self.text[open..]) {
+            self.text.replace_range(open.., &line);
+        }
         self.changed = true;
         if self.text.len() > 2 * SHELL_BYTES {
             let mut cut = self.text.len() - SHELL_BYTES - 4;
@@ -460,7 +465,7 @@ impl ShellTail {
     }
     /// The last whole lines within both limits, without the final line break.
     fn shown(&self) -> &str {
-        let text = self.text.strip_suffix('\n').unwrap_or(&self.text);
+        let text = self.text.strip_suffix('\n').unwrap_or(&self.text).trim_end_matches('\r');
         let mut from = text.len().saturating_sub(SHELL_BYTES);
         while !text.is_char_boundary(from) {
             from += 1;

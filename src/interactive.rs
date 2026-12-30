@@ -1794,7 +1794,7 @@ fn select_model(
         if freepi::active(agent) && crate::freepi::catalog::using_cached_list() {
             emit_notice(fullscreen, "Using the cached FreePi model list. Prices may have changed.");
         }
-        match crate::session_picker::select_model(&picker_items, query, current)? {
+        match crate::session_picker::select_model("Select model", &picker_items, query, current)? {
             Some(crate::session_picker::ModelPick::Selected { index, persist, thinking, thinking_changed }) => {
                 picked_level = Some((thinking, thinking_changed));
                 Some((&models[index], persist))
@@ -2074,7 +2074,8 @@ pub(crate) fn run_shell(
         script,
         hook,
         &sink.cancel,
-        move |chunk: &str| chunks(&printable(chunk)),
+        // Carriage returns stay: the live view starts the line again at each one.
+        move |chunk: &str| chunks(&chunk.split('\r').map(printable).collect::<Vec<_>>().join("\r")),
         |event| sink.emit(event),
     )?;
     if let crate::user_bash::Execution::Supplied(data) = &execution
@@ -3178,26 +3179,28 @@ fn command(
             if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("list") {
                 let text = agent.crons.lock().unwrap().format_list(now_ms);
                 emit_notice(fullscreen, text);
+            } else if matches!(trimmed, "delete" | "stop" | "remove" | "pause" | "resume") {
+                emit_notice(fullscreen, crate::tasks_loop::LOOP_WHICH);
             } else if let Some(target) = trimmed
                 .strip_prefix("delete ")
                 .or_else(|| trimmed.strip_prefix("stop "))
                 .or_else(|| trimmed.strip_prefix("remove "))
             {
-                let removed = agent.crons.lock().unwrap().delete(target.trim())?;
+                let removed = agent.crons.lock().unwrap().delete(&crate::tasks_loop::loop_id(target))?;
                 emit_notice(fullscreen, format!("Deleted {removed} loop job(s)."));
             } else if let Some(id) = trimmed.strip_prefix("pause ") {
                 let job = agent
                     .crons
                     .lock()
                     .unwrap()
-                    .update(id.trim(), None, None, Some(false), None, now_ms)?;
+                    .update(&crate::tasks_loop::loop_id(id), None, None, Some(false), None, now_ms)?;
                 emit_notice(fullscreen, crate::automation::said_of("Paused", &panel::schedule::title(&job)));
             } else if let Some(id) = trimmed.strip_prefix("resume ") {
                 let job = agent
                     .crons
                     .lock()
                     .unwrap()
-                    .update(id.trim(), None, None, Some(true), None, now_ms)?;
+                    .update(&crate::tasks_loop::loop_id(id), None, None, Some(true), None, now_ms)?;
                 emit_notice(fullscreen, crate::automation::said_of("Resumed", &panel::schedule::title(&job)));
             } else {
                 let (schedule, prompt) = crate::tasks_loop::parse_loop_command(trimmed)?;
@@ -4784,7 +4787,7 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
                     })
                 });
                 if let Some(crate::session_picker::ModelPick::Selected { index, .. }) =
-                    crate::session_picker::select_model(&picker_items, rest, current)?
+                    crate::session_picker::select_model("Model for side questions (/aside)", &picker_items, rest, current)?
                 {
                     let chosen = &models[index];
                     let p = chosen["provider"].as_str().unwrap_or("").to_owned();

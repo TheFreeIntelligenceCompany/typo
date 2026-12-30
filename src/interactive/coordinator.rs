@@ -1598,7 +1598,7 @@ fn pick_model_for_agent(
         }),
         _ => None,
     };
-    match session_picker::select_model(&picker_items, "", current)? {
+    match session_picker::select_model("Select model", &picker_items, "", current)? {
         Some(ModelPick::Selected { index, .. }) => {
             let chosen = &models[index];
             let p = chosen["provider"].as_str().unwrap_or("").to_owned();

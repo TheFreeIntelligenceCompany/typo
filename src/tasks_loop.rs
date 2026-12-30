@@ -1194,7 +1194,11 @@ impl CronScheduler {
         let mut lines = vec![format!("Active loops ({}):", self.jobs.len())];
         for job in self.jobs.values() {
             let state = if job.enabled { "active" } else { "paused" };
-            let in_s = job.next_fire_ms.saturating_sub(now_ms) / 1000;
+            let next = if job.enabled {
+                format!(" · next in {}s", job.next_fire_ms.saturating_sub(now_ms) / 1000)
+            } else {
+                String::new()
+            };
             let max_str = job
                 .max_runs
                 .map(|m| format!("/{m}"))
@@ -1205,8 +1209,8 @@ impl CronScheduler {
                 .map(|n| format!(" ({n})"))
                 .unwrap_or_default();
             lines.push(format!(
-                "  • {}{label} [{} · {state} · runs {}{max_str} · next in {}s]: {}",
-                job.id, job.schedule_raw, job.runs, in_s, job.prompt
+                "  • {}{label} [{} · {state} · runs {}{max_str}{next}]: {}",
+                job.id, job.schedule_raw, job.runs, job.prompt
             ));
         }
         lines.join("\n")
@@ -1329,6 +1333,19 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// The id a person means: `1` is `cron-1`.
+pub(crate) fn loop_id(typed: &str) -> String {
+    let typed = typed.trim();
+    if !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit()) {
+        format!("cron-{typed}")
+    } else {
+        typed.to_owned()
+    }
+}
+
+/// What to type after a `/loop` verb that came without a loop.
+pub(crate) const LOOP_WHICH: &str = "Say which loop: /loop pause <id>, /loop resume <id> or /loop delete <id|all>. /loop list shows the ids.";
+
 /// Parse `/loop <schedule> <prompt>` where `<schedule>` is either an interval
 /// token (`5m`, `30s`, `2h`) or a 5-field cron expression (`*/5 * * * *`).
 pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
@@ -1362,6 +1379,16 @@ pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_loop_has_no_next_run_and_a_number_names_it() {
+        let mut crons = CronScheduler::default();
+        let job = crons.create("10m", "say pong", None, None, 0).unwrap();
+        assert!(crons.format_list(0).contains("next in"));
+        crons.update(&loop_id("1"), None, None, Some(false), None, 0).unwrap();
+        assert!(!crons.format_list(0).contains("next in"));
+        assert_eq!((job.id.as_str(), loop_id("all")), ("cron-1", "all".to_owned()));
+    }
 
     #[test]
     fn interval_units_have_exact_values() {

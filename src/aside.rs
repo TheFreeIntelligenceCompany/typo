@@ -239,6 +239,8 @@ struct AsideState {
     in_flight: usize,
     busy_label: Option<String>,
     last_error: Option<String>,
+    /// The auto-picked model was refused, so the session model answers from now on.
+    use_session_model: bool,
 }
 
 pub struct AsideManager {
@@ -399,18 +401,9 @@ impl AsideManager {
                             st.qa_history.drain(0..excess);
                         }
                     }
+                    // The question stays on screen, with the failure as its answer.
                     Err(err) => {
-                        let clean = crate::interactive::strip_ansi_and_controls(
-                            &err.to_string(),
-                            false,
-                        );
-                        st.last_error = Some(clean.clone());
-                        if let Some((ref cur_q, ref cur_a, _, _)) = st.latest_qa
-                            && cur_q == &q
-                            && cur_a == "Thinking..."
-                        {
-                            st.latest_qa = None;
-                        }
+                        st.latest_qa = Some((q, failure_text(&err.to_string()), String::new(), Instant::now()));
                     }
                 }
                 mgr.dirty.store(true, Ordering::SeqCst);
@@ -438,17 +431,14 @@ impl AsideManager {
 
         let cfg = self.config();
         let snapshot = ctx.capture_snapshot();
-        let result = resolve_aside_connection(&cfg, ctx).and_then(|conn| {
-            let model_label = short_model_label(&conn);
+        let result = {
             let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
             let user_msg = format!(
                 "Summarize what the main coding agent is currently doing based on this live telemetry:\n\n{}",
                 snapshot.format_for_prompt()
             );
-            let text = run_one_shot(&conn, system, &user_msg, 180)?;
-            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
-            Ok((clean, model_label))
-        });
+            self.ask(&cfg, ctx, system, &user_msg, 180)
+        };
 
         let mut st = self.state.lock().unwrap();
         st.in_flight = st.in_flight.saturating_sub(1);
@@ -465,10 +455,7 @@ impl AsideManager {
                 });
             }
             Err(err) => {
-                st.last_error = Some(crate::interactive::strip_ansi_and_controls(
-                    &err.to_string(),
-                    false,
-                ));
+                st.last_error = Some(failure_text(&err.to_string()));
             }
         }
         self.dirty.store(true, Ordering::SeqCst);
@@ -480,8 +467,6 @@ impl AsideManager {
         question: &str,
     ) -> Result<(String, String), Error> {
         let cfg = self.config();
-        let conn = resolve_aside_connection(&cfg, ctx)?;
-        let model_label = short_model_label(&conn);
         let snapshot = ctx.capture_snapshot();
         let history = self.state.lock().unwrap().qa_history.clone();
 
@@ -498,9 +483,34 @@ impl AsideManager {
         }
         user_msg.push_str(&format!("\nUser's side question: {question}"));
 
-        let answer = run_one_shot(&conn, system, &user_msg, 400)?;
-        let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
-        Ok((clean, model_label))
+        self.ask(&cfg, ctx, system, &user_msg, 400)
+    }
+
+    /// One Aside request: the reply and the model that wrote it. A model the person chose is
+    /// never swapped; an auto-picked one that fails gives way to the session model.
+    fn ask(
+        &self,
+        cfg: &AsideConfig,
+        ctx: &AsideRuntimeContext,
+        system: &str,
+        user: &str,
+        limit: u64,
+    ) -> Result<(String, String), Error> {
+        let session = ctx.fallback_connection.clone().filter(|_| cfg.model.is_none());
+        let first = match &session {
+            Some(conn) if self.state.lock().unwrap().use_session_model => conn.clone(),
+            _ => resolve_aside_connection(cfg, ctx)?,
+        };
+        let second = session.filter(|s| (&s.provider, &s.model) != (&first.provider, &first.model));
+        let (reply, used_second) = try_in_turn(first, second, |conn| {
+            let text = run_one_shot(conn, system, user, limit)?;
+            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
+            Ok((clean, short_model_label(conn)))
+        });
+        if used_second && reply.is_ok() {
+            self.state.lock().unwrap().use_session_model = true;
+        }
+        reply
     }
 
     /// Render the compact Aside panel lines to place above the prompt box.
@@ -576,11 +586,17 @@ impl AsideManager {
 
         if let Some((ref q, ref a, _, _)) = st.latest_qa {
             push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1);
-            push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            if a.starts_with(FAILED) {
+                push_wrapped(&mut lines, a, crate::canvas::warning, 3);
+                push_wrapped(&mut lines, WAY_OUT, crate::canvas::muted, 2);
+            } else {
+                push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            }
         }
 
         if let Some(ref err) = st.last_error {
-            push_wrapped(&mut lines, &format!("Aside error: {err}"), crate::canvas::warning, 1);
+            push_wrapped(&mut lines, err, crate::canvas::warning, 3);
+            push_wrapped(&mut lines, WAY_OUT, crate::canvas::muted, 2);
         }
 
         lines.push(crate::canvas::border_accent(&format!(
@@ -588,6 +604,28 @@ impl AsideManager {
             "─".repeat(width.saturating_sub(2))
         )));
         lines
+    }
+}
+
+const FAILED: &str = "Aside error: ";
+const WAY_OUT: &str = "/aside model to choose another · /aside clear to hide";
+
+/// A failed request in words: the provider's own message instead of its JSON.
+fn failure_text(error: &str) -> String {
+    let said = error.find('{').and_then(|at| {
+        let body = json::parse(&error[at..]).ok()?;
+        let said = body["message"].as_str().or(body["error"]["message"].as_str())?;
+        Some(format!("{}{said}", &error[..at]))
+    });
+    let text = said.as_deref().unwrap_or(error);
+    format!("{FAILED}{}", crate::interactive::strip_ansi_and_controls(text, false))
+}
+
+/// Run `first`; if it fails, `second`. Says whether the second one was used.
+fn try_in_turn<C, T>(first: C, second: Option<C>, run: impl Fn(&C) -> Result<T, Error>) -> (Result<T, Error>, bool) {
+    match (run(&first), second) {
+        (Err(_), Some(second)) => (run(&second), true),
+        (result, _) => (result, false),
     }
 }
 
@@ -962,6 +1000,18 @@ mod tests {
         let lines = mgr.render_panel_lines(80);
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    fn a_refused_first_model_gives_way_to_the_second() {
+        let refuse = |model: &&str| if *model == "auto" { Err(Error::from("402")) } else { Ok(model.to_string()) };
+        let (reply, second) = try_in_turn("auto", Some("session"), refuse);
+        assert_eq!((reply.unwrap().as_str(), second), ("session", true));
+        assert!(try_in_turn("auto", None, refuse).0.is_err());
+        assert_eq!(
+            failure_text(r#"402: {"message":"Not in your plan","type":"x"}"#),
+            "Aside error: 402: Not in your plan"
+        );
     }
 
     #[test]

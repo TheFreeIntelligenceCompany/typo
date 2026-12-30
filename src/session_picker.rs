@@ -1637,6 +1637,7 @@ fn provider_tab_start(tabs: &[(String, String)], active_tab: usize, inner_width:
 }
 
 pub fn select_model(
+    title: &str,
     items: &[ModelPickerItem],
     initial: &str,
     current: Option<usize>,
@@ -1721,7 +1722,7 @@ pub fn select_model(
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
         let mut modal = Modal {
-            title: "Select model".into(),
+            title: title.into(),
             counter: position(cursor, rows.len(), list_h),
             min_rows: layout.rows,
             ..Modal::default()

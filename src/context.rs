@@ -27,6 +27,10 @@ pub fn message_tokens(message: &Value) -> u64 {
         return chars(message["summary"].as_str().unwrap_or("")).div_ceil(4);
     }
     if message["role"] == "bashExecution" {
+        // `!!` output is never sent.
+        if message["excludeFromContext"] == true {
+            return 0;
+        }
         return (chars(message["command"].as_str().unwrap_or(""))
             + chars(message["output"].as_str().unwrap_or("")))
         .div_ceil(4);
@@ -538,6 +542,14 @@ mod tests {
         assert_eq!(fitter_reservation, 8_192, "fixture assumes the quarter-window reservation");
         assert_eq!(limit, 16_384, "a tiny request keeps the whole allowance, not the reservation");
         assert_eq!(report.output_limit, limit, "telemetry must describe what was sent");
+    }
+
+    #[test]
+    fn a_command_kept_out_of_context_takes_no_room_in_it() {
+        let mut message = object! {role:"bashExecution",command:"cat big",output:"a".repeat(4000)};
+        assert!(message_tokens(&message) > 500);
+        message["excludeFromContext"] = true.into();
+        assert_eq!(message_tokens(&message), 0);
     }
 
     #[test]

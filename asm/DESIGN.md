@@ -161,3 +161,8 @@ answer a few prompts and to call the tools. Without these variables they are ski
 - `TYPO_GGUF_PY`, `TYPO_LLAMA_TEMPLATE`: for the server tests of `test_provider.py`
 
 Parsers also run on malformed, truncated and oversized input.
+
+Run `make test` as an ordinary user, not only as root: root ignores file permissions, and
+that hid a session folder created with a garbage mode in wave 1. On a machine where you
+are root, create a user and run the tests with `runuser`. When a call takes a mode or
+flags argument, set that register next to the call.

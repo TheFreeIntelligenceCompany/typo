@@ -307,6 +307,7 @@ PRIV root_session
     mov [L(0)], rdx
     mov rdi, rax
     mov rsi, rdx
+    mov edx, 0o777
     call dir_make_all
     test rax, rax
     js .out

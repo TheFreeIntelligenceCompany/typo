@@ -1385,6 +1385,11 @@ impl Editor {
         )
     }
 
+    /// Leaving now would lose an edit in the document panel, so it goes through /quit, which asks.
+    fn unsaved_edit(&self) -> bool {
+        self.doc_panel.as_ref().is_some_and(|doc| doc.leaving_loses().is_some())
+    }
+
     /// Inline, a line that waited for a turn joins the chat when its own turn comes.
     /// Full screen, that turn shows it.
     pub(crate) fn echo_line(&mut self, line: &str) -> std::io::Result<()> {
@@ -4172,8 +4177,8 @@ impl Editor {
                     return Ok(None);
                 }
                 Key::Delete if before.is_empty() && after.is_empty() => {
-                    // With work running, Ctrl+D is /quit, which asks first.
-                    if !single_line && self.dialog.is_none() && self.running_work().is_some() {
+                    // With work running or an edit not saved, Ctrl+D is /quit, which asks first.
+                    if !single_line && self.dialog.is_none() && (self.running_work().is_some() || self.unsaved_edit()) {
                         self.finish_prompt(&frame, "/quit")?;
                         return Ok(Some("/quit".into()));
                     }
@@ -4201,6 +4206,10 @@ impl Editor {
                     if self.last_interrupt.is_some_and(|last| {
                         now.duration_since(last) < std::time::Duration::from_millis(500)
                     }) {
+                        if !single_line && self.dialog.is_none() && self.unsaved_edit() {
+                            self.finish_prompt(&frame, "/quit")?;
+                            return Ok(Some("/quit".into()));
+                        }
                         return Ok(None);
                     }
                     self.last_interrupt = Some(now);

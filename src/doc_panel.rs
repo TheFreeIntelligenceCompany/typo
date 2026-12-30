@@ -15,13 +15,14 @@
 //!   word-level inline diffs (red strikethrough + green additions) directly in
 //!   the document while the main agent keeps working.
 //! - Press `Esc` to cancel a comment draft or return focus to the main prompt.
-//! - A comment's edit stays in the panel until `/doc save` writes the file.
+//! - A comment's edit stays in the panel until `/doc save` writes the file. Whatever takes
+//!   its place, the document is set aside with its comments and `/doc <name>` shows it again.
 //! - Close the panel by clicking the top-right `×`, pressing `Alt+X`, or
 //!   running `/doc close`.
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,26 +105,45 @@ struct Loaded {
     disk: String,
 }
 
-/// A comment edit that was never saved, set aside while something else is shown.
-struct Kept {
-    loaded: Loaded,
-    doc: SharedDocument,
+/// A document with its comments, while something else is shown in its place.
+#[derive(Clone)]
+struct Doc {
+    shared: SharedDocument,
     blocks: Vec<DocBlock>,
+    /// `None` for text that did not come from a file.
+    loaded: Option<Loaded>,
+    edited: bool,
+}
+
+impl Doc {
+    /// Its file, or its title: what `/doc` finds it by.
+    fn name(&self) -> String {
+        doc_name(&self.shared, self.loaded.as_ref())
+    }
+
+    fn unsaved(&self) -> bool {
+        unsaved_edit(self.edited, &self.shared, self.loaded.as_ref())
+    }
+
+    fn is_file(&self, path: &Path) -> bool {
+        self.loaded.as_ref().is_some_and(|l| l.path == path)
+    }
 }
 
 struct DocPanelState {
     loaded: Option<Loaded>,
     /// The current document holds an edit made by a comment.
     edited: bool,
-    kept: HashMap<PathBuf, Kept>,
-    /// An edit that is out of sight, and how to see it again.
+    /// Every document with comments that something else took the place of, oldest first.
+    /// Several can belong to one file: none ever replaces another.
+    kept: Vec<Doc>,
+    /// What is out of sight, and how to see it again. See [`refresh_notice`].
     notice: Option<String>,
     mouse: bool,
     active: Option<SharedDocument>,
     last: Option<SharedDocument>,
     blocks: Vec<DocBlock>,
     next_id: u64,
-    revision: u64,
     scroll: usize,
     focus: DocFocus,
     selected_block: usize,
@@ -141,14 +161,13 @@ impl Default for DocPanelState {
         Self {
             loaded: None,
             edited: false,
-            kept: HashMap::new(),
+            kept: Vec::new(),
             notice: None,
             mouse: true,
             active: None,
             last: None,
             blocks: Vec::new(),
             next_id: 1,
-            revision: 0,
             scroll: 0,
             focus: DocFocus::Unfocused,
             selected_block: 0,
@@ -163,6 +182,8 @@ impl Default for DocPanelState {
 
 pub struct DocPanelManager {
     state: Mutex<DocPanelState>,
+    /// Held while a comment is answered: the next one is asked about the text this one leaves.
+    answering: Mutex<()>,
     dirty: AtomicBool,
 }
 
@@ -170,6 +191,7 @@ impl DocPanelManager {
     pub fn new() -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(DocPanelState::default()),
+            answering: Mutex::new(()),
             dirty: AtomicBool::new(false),
         })
     }
@@ -237,98 +259,69 @@ impl DocPanelManager {
     }
 
     pub fn open(&self, title: String, content: String, path: Option<PathBuf>) {
-        let doc = SharedDocument {
-            title: title.trim().to_owned(),
-            content: content.clone(),
-            path,
-        };
-        let mut st = self.state.lock().unwrap();
-        keep_edit(&mut st);
-        st.loaded = None;
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let unsent = set_aside(st);
         let blocks = parse_blocks(&content, &mut st.next_id);
-        st.active = Some(doc.clone());
-        st.last = Some(doc);
-        st.blocks = blocks;
-        st.edited = false;
-        st.revision = st.revision.wrapping_add(1);
-        st.scroll = 0;
-        st.focus = DocFocus::Unfocused;
-        st.selected_block = 0;
-        st.ensure_selected_visible = false;
-        st.close_hovered = false;
-        drop(st);
+        let shared = SharedDocument { title: title.trim().to_owned(), content, path };
+        show(st, Doc { shared, blocks, loaded: None, edited: false });
+        refresh_notice(st, unsent);
+        drop(guard);
         self.mark_dirty();
     }
 
     pub fn update(&self, title: Option<String>, content: String, path: Option<PathBuf>) {
-        let mut st = self.state.lock().unwrap();
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
         let next_title = title
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty())
-            .or_else(|| st.active.as_ref().map(|d| d.title.clone()))
             .or_else(|| st.last.as_ref().map(|d| d.title.clone()))
             .unwrap_or_else(|| "Document".to_owned());
         let next_path = path.or_else(|| st.active.as_ref().and_then(|d| d.path.clone()));
-        let doc = SharedDocument {
-            title: next_title,
-            content: content.clone(),
-            path: next_path,
-        };
-        if st.last.as_ref().is_some_and(|d| d.content != content) {
-            keep_edit(&mut st);
+        if let Some(mut old) = current(st).filter(Doc::unsaved)
+            && old.shared.content != content
+            // The new text can be the edit and more: then nothing of it is lost.
+            && !old.loaded.as_ref().is_some_and(|l| has_edit(&content, &l.disk, &old.shared.content))
+        {
+            // A comment still being answered is about the new text.
+            for block in &mut old.blocks {
+                block.comments.retain(|c| c.status != CommentStatus::Replying);
+            }
+            st.kept.push(old);
             st.edited = false;
         }
-        if st.blocks.is_empty() {
-            st.blocks = parse_blocks(&content, &mut st.next_id);
-        } else {
-            let old = std::mem::take(&mut st.blocks);
-            st.blocks = diff_blocks(old, &content, &mut st.next_id);
+        if st.loaded.as_ref().is_some_and(|l| next_path.as_ref() != Some(&l.path)) {
+            st.loaded = None;
         }
-        if !st.blocks.is_empty() {
-            st.selected_block = st.selected_block.min(st.blocks.len() - 1);
-        } else {
-            st.selected_block = 0;
-        }
+        rewrite(st, &content);
+        let doc = SharedDocument { title: next_title, content, path: next_path };
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        st.revision = st.revision.wrapping_add(1);
-        drop(st);
+        refresh_notice(st, None);
+        drop(guard);
         self.mark_dirty();
     }
 
     pub fn append(&self, title: Option<String>, chunk: &str) {
-        let mut st = self.state.lock().unwrap();
-        if st.active.is_none() {
-            keep_edit(&mut st);
-            st.edited = false;
-        }
-        let mut doc = st.active.clone().unwrap_or_else(|| SharedDocument {
-            title: title
-                .clone()
-                .map(|t| t.trim().to_owned())
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Document".to_owned()),
-            content: String::new(),
-            path: None,
-        });
-        if let Some(t) = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty()) {
+        let title = title.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let Some(mut doc) = st.active.clone() else {
+            drop(guard);
+            return self.open(title.unwrap_or_else(|| "Document".to_owned()), chunk.to_owned(), None);
+        };
+        if let Some(t) = title {
             doc.title = t;
         }
         if !doc.content.is_empty() && !doc.content.ends_with('\n') && !chunk.starts_with('\n') {
             doc.content.push('\n');
         }
         doc.content.push_str(chunk);
-        let new_content = doc.content.clone();
-        if st.blocks.is_empty() {
-            st.blocks = parse_blocks(&new_content, &mut st.next_id);
-        } else {
-            let old = std::mem::take(&mut st.blocks);
-            st.blocks = diff_blocks(old, &new_content, &mut st.next_id);
-        }
+        rewrite(st, &doc.content);
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        st.revision = st.revision.wrapping_add(1);
-        drop(st);
+        drop(guard);
         self.mark_dirty();
     }
 
@@ -343,8 +336,15 @@ impl DocPanelManager {
         }
         // The same file the permission rules looked at: `a/../b`, `~/` and spaces mean one thing.
         let resolved = crate::tools::resolve_path(cwd, raw_path)?;
-        let meta = std::fs::metadata(&resolved)
-            .map_err(|e| format!("Cannot open document `{}`: {e}", resolved.display()))?;
+        let meta = match std::fs::metadata(&resolved) {
+            Ok(meta) => meta,
+            // Text that came from no file is found by its title.
+            Err(e) => {
+                return self.show_titled(raw_path).ok_or_else(|| {
+                    format!("Cannot open document `{}`: {e}", resolved.display()).into()
+                });
+            }
+        };
         // The size limit below reads `len()`, which is zero for a FIFO, a character device or a
         // `/proc` entry, so without this the cap is passed and the read never ends.
         if !meta.is_file() && !meta.is_dir() {
@@ -389,33 +389,203 @@ impl DocPanelManager {
         Ok(self.active_snapshot().unwrap())
     }
 
-    /// Show a file's text, or the unsaved edit of it while the file is unchanged.
+    /// Show a file's text with the comments made on it, or the unsaved edit of it while the
+    /// file is unchanged. Several edits of one file take turns.
     fn load(&self, title: String, content: String, path: PathBuf, cwd: &Path) {
-        let name = path.strip_prefix(cwd).unwrap_or(&path).display().to_string();
-        let kept = {
-            let mut st = self.state.lock().unwrap();
-            let current = st.edited && st.loaded.as_ref().is_some_and(|l| l.path == path);
-            if current {
-                keep_edit(&mut st);
-                st.edited = false;
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let mut said = set_aside(st);
+        let found = st
+            .kept
+            .iter()
+            .position(|k| k.is_file(&path) && k.unsaved())
+            .or_else(|| st.kept.iter().rposition(|k| k.is_file(&path)))
+            .map(|at| st.kept.remove(at));
+        let loaded = Loaded { name: name_in(&path, cwd), path: path.clone(), disk: content.clone() };
+        let doc = match found {
+            Some(kept) if kept.unsaved() && kept.loaded.as_ref().is_some_and(|l| l.disk == content) => {
+                Doc { loaded: Some(loaded), ..kept }
             }
-            st.kept.remove(&path)
+            other => {
+                if let Some((kept, before)) = other.as_ref().filter(|k| k.unsaved()).and_then(|k| Some((k, k.loaded.as_ref()?)))
+                    && !has_edit(&content, &before.disk, &kept.shared.content)
+                {
+                    said = Some(format!("{} changed on disk. Your edit is crossed out; comment to redo it.", loaded.name));
+                }
+                let blocks = diff_blocks(other.map(|k| k.blocks).unwrap_or_default(), &content, &mut st.next_id);
+                Doc {
+                    shared: SharedDocument { title: title.trim().to_owned(), content, path: Some(path) },
+                    blocks,
+                    loaded: Some(loaded),
+                    edited: false,
+                }
+            }
         };
-        self.open(title, content.clone(), Some(path.clone()));
-        let mut st = self.state.lock().unwrap();
-        st.notice = st.notice.take().filter(|n| !n.contains(&format!("/doc {name} ")));
-        st.loaded = Some(Loaded { path: path.clone(), name: name.clone(), disk: content.clone() });
-        if let Some(kept) = kept {
-            if kept.loaded.disk == content {
-                st.blocks = kept.blocks;
-                st.active = Some(kept.doc.clone());
-                st.last = Some(kept.doc);
-                st.edited = true;
-            } else {
-                st.notice = Some(format!("{name} changed on disk, so your unsaved edit is not shown."));
-                st.kept.insert(path, kept);
+        show(st, doc);
+        refresh_notice(st, said);
+        drop(guard);
+        self.mark_dirty();
+    }
+
+    /// Show text that did not come from a file again, with its comments, by its title.
+    fn show_titled(&self, title: &str) -> Option<SharedDocument> {
+        let title = one_line(title);
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let titled = |k: &Doc| k.loaded.is_none() && k.name() == title;
+        let is_current = current(st).is_some_and(|c| titled(&c));
+        let at = st.kept.iter().position(|k| titled(k) && k.unsaved());
+        let at = if at.is_none() && !is_current { st.kept.iter().rposition(titled) } else { at };
+        let mut unsent = None;
+        match at.map(|at| st.kept.remove(at)) {
+            Some(doc) => {
+                unsent = set_aside(st);
+                show(st, doc);
+            }
+            None if is_current => st.active = st.last.clone(),
+            None => return None,
+        }
+        refresh_notice(st, unsent);
+        let shown = st.active.clone();
+        drop(guard);
+        self.mark_dirty();
+        shown
+    }
+
+    /// Another conversation starts: the document closes, and what is not saved stays within
+    /// reach of `/doc`, named as seen from its folder.
+    pub(crate) fn for_next_session(&self, cwd: &Path) {
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let unsent = set_aside(st);
+        for loaded in st.kept.iter_mut().filter_map(|k| k.loaded.as_mut()) {
+            loaded.name = name_in(&loaded.path, cwd);
+        }
+        refresh_notice(st, unsent);
+        drop(guard);
+        self.mark_dirty();
+    }
+
+    /// What leaving now would take from the person, or None when everything is saved.
+    pub(crate) fn leaving_loses(&self) -> Option<String> {
+        let st = self.state.lock().unwrap();
+        let edits = unsaved_names(&st, true);
+        let mut waiting: Vec<String> = Vec::new();
+        for doc in st.kept.iter().cloned().chain(current(&st)) {
+            let name = doc.name();
+            if doc.blocks.iter().flat_map(|b| &b.comments).any(|c| c.status == CommentStatus::Replying)
+                && !edits.contains(&name)
+                && !waiting.contains(&name)
+            {
+                waiting.push(name);
             }
         }
+        let mut parts = Vec::new();
+        if !edits.is_empty() {
+            let edit = if edits.len() == 1 { "edit" } else { "edits" };
+            parts.push(format!("your unsaved {edit} of {}", edits.join(", ")));
+        }
+        if !waiting.is_empty() {
+            parts.push(format!("the answer to your comment on {}", waiting.join(", ")));
+        }
+        (!parts.is_empty()).then(|| parts.join(" and "))
+    }
+
+    /// The documents and their comments, for the process that takes over at a hot restart.
+    pub(crate) fn to_handoff(&self) -> Option<Value> {
+        let st = self.state.lock().unwrap();
+        let mut docs = json::array![];
+        let now = current(&st);
+        let has_current = now.is_some();
+        for doc in st.kept.iter().cloned().chain(now) {
+            let mut blocks = json::array![];
+            for block in &doc.blocks {
+                let mut comments = json::array![];
+                for c in &block.comments {
+                    let (key, text) = match &c.status {
+                        CommentStatus::Replied(reply) => ("reply", reply.as_str()),
+                        CommentStatus::Error(error) => ("error", error.as_str()),
+                        CommentStatus::Replying => ("error", "Typo restarted before this was answered. Type it again."),
+                    };
+                    let mut entry = object! { text: c.user_text.as_str() };
+                    entry[key] = text.into();
+                    let _ = comments.push(entry);
+                }
+                let _ = blocks.push(object! {
+                    raw: block.raw.as_str(),
+                    before: block.prev_raw.as_deref(),
+                    diff: format!("{:?}", block.diff),
+                    blank: block.blank_before,
+                    comments: comments,
+                });
+            }
+            let _ = docs.push(object! {
+                title: doc.shared.title.as_str(),
+                content: doc.shared.content.as_str(),
+                path: doc.shared.path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                file: doc.loaded.as_ref().map(|l| l.path.to_string_lossy().into_owned()),
+                name: doc.loaded.as_ref().map(|l| l.name.clone()),
+                disk: doc.loaded.as_ref().map(|l| l.disk.clone()),
+                edited: doc.edited,
+                blocks: blocks,
+            });
+        }
+        (!docs.is_empty()).then(|| object! { open: st.active.is_some(), current: has_current, docs: docs })
+    }
+
+    pub(crate) fn restore_handoff(&self, saved: &Value) {
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let mut new_id = || {
+            st.next_id += 1;
+            st.next_id - 1
+        };
+        for doc in saved["docs"].members() {
+            let text = |key: &str| doc[key].as_str().map(str::to_owned);
+            let blocks = doc["blocks"].members().map(|b| DocBlock {
+                id: new_id(),
+                raw: b["raw"].as_str().unwrap_or_default().to_owned(),
+                prev_raw: b["before"].as_str().map(str::to_owned),
+                diff: match b["diff"].as_str() {
+                    Some("Modified") => BlockDiffKind::Modified,
+                    Some("Added") => BlockDiffKind::Added,
+                    Some("Deleted") => BlockDiffKind::Deleted,
+                    _ => BlockDiffKind::Unchanged,
+                },
+                blank_before: b["blank"] == true,
+                comments: b["comments"].members().map(|c| CommentEntry {
+                    id: new_id(),
+                    user_text: c["text"].as_str().unwrap_or_default().to_owned(),
+                    status: match c["reply"].as_str() {
+                        Some(reply) => CommentStatus::Replied(reply.to_owned()),
+                        None => CommentStatus::Error(c["error"].as_str().unwrap_or_default().to_owned()),
+                    },
+                }).collect(),
+            }).collect();
+            st.kept.push(Doc {
+                shared: SharedDocument {
+                    title: text("title").unwrap_or_default(),
+                    content: text("content").unwrap_or_default(),
+                    path: text("path").map(PathBuf::from),
+                },
+                blocks,
+                loaded: text("file").map(|path| Loaded {
+                    path: path.into(),
+                    name: text("name").unwrap_or_default(),
+                    disk: text("disk").unwrap_or_default(),
+                }),
+                edited: doc["edited"] == true,
+            });
+        }
+        if saved["current"] == true && let Some(doc) = st.kept.pop() {
+            show(st, doc);
+            if saved["open"] != true {
+                st.active = None;
+            }
+        }
+        refresh_notice(st, None);
+        drop(guard);
+        self.mark_dirty();
     }
 
     /// Write the open document to the file it was read from. Only the person's `/doc save` calls this.
@@ -425,9 +595,15 @@ impl DocPanelManager {
             return Err("No document is open. Use /doc <path>.".into());
         };
         let Some(loaded) = st.loaded.clone().filter(|l| doc.path.as_ref() == Some(&l.path)) else {
-            return Err("Not saved: this document was not opened from a file.".into());
+            return Err("Not saved: this document was not opened from a file. Ask Typo in the chat to write it to one.".into());
         };
         let name = &loaded.name;
+        if hides_edit(&st) {
+            return Err(format!(
+                "Not saved: this text does not have your edit of {name}. /doc {name} shows your edit, and /doc save then writes it."
+            )
+            .into());
+        }
         let now = crate::resources::read_regular(&loaded.path)
             .map_err(|e| format!("Not saved: {name} cannot be read ({e})."))?;
         if now != loaded.disk.as_bytes() {
@@ -452,10 +628,9 @@ impl DocPanelManager {
         doc.content = text.clone();
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        st.kept.remove(&loaded.path);
         st.loaded = Some(Loaded { disk: text, ..loaded });
         st.edited = false;
-        st.notice = None;
+        refresh_notice(&mut st, None);
         drop(st);
         self.mark_dirty();
         Ok(message)
@@ -468,13 +643,14 @@ impl DocPanelManager {
 
     pub fn close(&self) -> bool {
         let mut st = self.state.lock().unwrap();
+        let unsent = stow_draft(&mut st);
         let was_open = st.active.take().is_some();
         st.focus = DocFocus::Unfocused;
         st.close_hovered = false;
         // Closing again dismisses the line left by the first close.
         let dismissed = !was_open && st.notice.take().is_some();
         if was_open {
-            st.notice = unsaved_name(&st).map(|name| hidden_edit(&name));
+            refresh_notice(&mut st, unsent);
         }
         drop(st);
         if was_open || dismissed {
@@ -495,7 +671,7 @@ impl DocPanelManager {
             st.blocks = parse_blocks(&last.content, &mut st.next_id);
         }
         st.active = Some(last);
-        st.notice = None;
+        refresh_notice(&mut st, None);
         st.close_hovered = false;
         drop(st);
         self.mark_dirty();
@@ -636,7 +812,7 @@ impl DocPanelManager {
         aside_cfg: crate::aside::AsideConfig,
         aside_ctx: Option<crate::aside::AsideRuntimeContext>,
     ) -> bool {
-        let (doc_title, full_markdown, block_id, block_raw, prior_thread, comment_id, user_text) = {
+        let comment_id = {
             let mut st = self.state.lock().unwrap();
             let draft = match &st.focus {
                 DocFocus::Composing { draft } => draft.trim().to_owned(),
@@ -648,41 +824,10 @@ impl DocPanelManager {
                 self.mark_dirty();
                 return false;
             }
-            let sel = st.selected_block.min(st.blocks.len() - 1);
-            let comment_id = st.next_id;
-            st.next_id = st.next_id.wrapping_add(1);
-            let block_id = st.blocks[sel].id;
-            let block_raw = st.blocks[sel].raw.clone();
-            let prior_thread: Vec<(String, String)> = st.blocks[sel]
-                .comments
-                .iter()
-                .filter_map(|c| match &c.status {
-                    CommentStatus::Replied(reply) => Some((c.user_text.clone(), reply.clone())),
-                    _ => None,
-                })
-                .collect();
-            st.blocks[sel].comments.push(CommentEntry {
-                id: comment_id,
-                user_text: draft.clone(),
-                status: CommentStatus::Replying,
-            });
+            let id = add_comment(&mut st, draft, CommentStatus::Replying);
             st.focus = DocFocus::Navigating;
             st.ensure_selected_visible = true;
-            let doc_title = st
-                .active
-                .as_ref()
-                .map(|d| d.title.clone())
-                .unwrap_or_else(|| "Document".to_owned());
-            let full_markdown = reconstruct_live_markdown(&st.blocks);
-            (
-                doc_title,
-                full_markdown,
-                block_id,
-                block_raw,
-                prior_thread,
-                comment_id,
-                draft,
-            )
+            id
         };
         self.mark_dirty();
 
@@ -690,74 +835,100 @@ impl DocPanelManager {
         let _ = std::thread::Builder::new()
             .name("typo-doc-comment".into())
             .spawn(move || {
-                let result = run_companion_comment(
-                    &aside_cfg,
-                    aside_ctx.as_ref(),
-                    &doc_title,
-                    &full_markdown,
-                    &block_raw,
-                    &prior_thread,
-                    &user_text,
-                );
-                mgr.finish_comment_reply(block_id, comment_id, result);
+                let _one_at_a_time = mgr.answering.lock().unwrap_or_else(|e| e.into_inner());
+                // Asked again when the text changed meanwhile, for example by the main agent.
+                for _ in 0..3 {
+                    let Some(ask) = mgr.comment_request(comment_id) else { return };
+                    let result = run_companion_comment(
+                        &aside_cfg,
+                        aside_ctx.as_ref(),
+                        &ask.title,
+                        &ask.markdown,
+                        &ask.block,
+                        &ask.thread,
+                        &ask.comment,
+                    );
+                    if mgr.finish_comment_reply(comment_id, &ask.markdown, result) {
+                        return;
+                    }
+                }
+                let error = "The document kept changing, so this edit was not made. Send the comment again.";
+                mgr.finish_comment_reply(comment_id, "", Err(error.into()));
             });
         true
     }
 
+    /// What to ask the model about a comment: its document as it is now, shown or set aside.
+    fn comment_request(&self, comment_id: u64) -> Option<CommentRequest> {
+        let st = self.state.lock().unwrap();
+        let doc = current(&st).into_iter().chain(st.kept.iter().cloned()).find(|d| has_comment(&d.blocks, comment_id))?;
+        let block = doc.blocks.iter().find(|b| b.comments.iter().any(|c| c.id == comment_id))?;
+        Some(CommentRequest {
+            markdown: reconstruct_live_markdown(&doc.blocks),
+            block: block.raw.clone(),
+            thread: block
+                .comments
+                .iter()
+                .filter_map(|c| match &c.status {
+                    CommentStatus::Replied(reply) => Some((c.user_text.clone(), reply.clone())),
+                    _ => None,
+                })
+                .collect(),
+            comment: block.comments.iter().find(|c| c.id == comment_id)?.user_text.clone(),
+            title: doc.shared.title,
+        })
+    }
+
+    /// Put the answer under its comment and its edit into the document. False, with nothing
+    /// done, when the edit was made to other text than the document has now.
     fn finish_comment_reply(
         &self,
-        block_id: u64,
         comment_id: u64,
+        asked: &str,
         result: Result<CompanionDocReply, Error>,
-    ) {
-        let mut guard = self.state.lock().unwrap();
-        let st = &mut *guard;
-        // The document may have been closed or swapped while the model answered.
-        let here = st.blocks.iter().any(|b| b.id == block_id);
-        let kept = if here {
-            None
-        } else {
-            st.kept.values_mut().find(|k| k.blocks.iter().any(|b| b.id == block_id))
-        };
-        let (blocks, doc) = match kept {
-            Some(kept) => (&mut kept.blocks, Some(&mut kept.doc)),
-            None if here => (&mut st.blocks, st.last.as_mut()),
-            None => return,
-        };
+    ) -> bool {
         let (status, updated) = match result {
-            Ok(outcome) => (CommentStatus::Replied(outcome.reply), outcome.updated_markdown),
+            Ok(outcome) => (
+                CommentStatus::Replied(outcome.reply),
+                outcome.updated_markdown.filter(|text| !text.trim().is_empty()),
+            ),
             Err(err) => (CommentStatus::Error(err.to_string()), None),
         };
-        if let Some(comment) = blocks
-            .iter_mut()
-            .find(|b| b.id == block_id)
-            .and_then(|b| b.comments.iter_mut().find(|c| c.id == comment_id))
-        {
-            comment.status = status;
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        let here = has_comment(&st.blocks, comment_id);
+        let kept = st.kept.iter().position(|k| has_comment(&k.blocks, comment_id));
+        let blocks = match kept {
+            _ if here => &mut st.blocks,
+            Some(at) => &mut st.kept[at].blocks,
+            None => return true,
+        };
+        if updated.is_some() && reconstruct_live_markdown(blocks) != asked {
+            return false;
         }
-        if let Some(updated_md) = updated
-            && !updated_md.trim().is_empty()
-        {
-            let old = std::mem::take(blocks);
-            *blocks = diff_blocks(old, &updated_md, &mut st.next_id);
-            if let Some(doc) = doc {
-                doc.content = updated_md;
-                if here {
-                    st.edited = true;
-                    if st.active.is_some() {
-                        st.active = Some(doc.clone());
-                        st.selected_block = st.selected_block.min(st.blocks.len().saturating_sub(1));
-                    } else {
-                        st.notice = unsaved_name(st).map(|name| hidden_edit(&name));
-                    }
-                } else if let Some(path) = &doc.path {
-                    st.notice = Some(hidden_edit(&path.display().to_string()));
+        for comment in blocks.iter_mut().flat_map(|b| &mut b.comments).filter(|c| c.id == comment_id) {
+            comment.status = status.clone();
+        }
+        if let Some(text) = updated {
+            if here {
+                rewrite(st, &text);
+                st.edited |= reconstruct_live_markdown(&st.blocks) != asked;
+                if let Some(doc) = &mut st.last {
+                    doc.content = text;
                 }
+                if st.active.is_some() {
+                    st.active = st.last.clone();
+                }
+            } else if let Some(doc) = kept.map(|at| &mut st.kept[at]) {
+                doc.blocks = diff_blocks(std::mem::take(&mut doc.blocks), &text, &mut st.next_id);
+                doc.edited |= reconstruct_live_markdown(&doc.blocks) != asked;
+                doc.shared.content = text;
             }
-            st.revision = st.revision.wrapping_add(1);
+            refresh_notice(st, None);
         }
         drop(guard);
         self.mark_dirty();
+        true
     }
 
     /// Scroll by `delta` lines (positive scrolls down toward the end, negative
@@ -972,12 +1143,21 @@ impl DocPanelManager {
         }
 
         // Separator (or what is not saved) + mode-aware footer hint inside the box.
-        let status = st.notice.clone().or_else(|| {
+        let unsaved = if st.edited && st.loaded.is_none() {
+            Some("Your edit is only here · ask Typo to save it to a file".to_owned())
+        } else if hides_edit(&st) {
+            None
+        } else {
             unsaved_name(&st).map(|name| format!("Not saved to {name} · /doc save writes it"))
-        });
-        let status = status.map(|s| crate::canvas::warning(&format!("  {s}"))).unwrap_or_default();
-        rows.push(frame_row(&status, " "));
-        row_blocks.push(None);
+        };
+        let mut status: Vec<String> = st.notice.iter().cloned().chain(unsaved).collect();
+        if status.is_empty() {
+            status.push(String::new());
+        }
+        for line in status {
+            rows.push(frame_row(&crate::canvas::warning(&format!("  {line}")), " "));
+            row_blocks.push(None);
+        }
         let hint = if composing {
             "  esc to cancel"
         } else if focused {
@@ -1035,7 +1215,7 @@ impl DocPanelManager {
 
         match action.as_str() {
             "read" | "status" => {
-                let st = self.state.lock().unwrap();
+                let mut st = self.state.lock().unwrap();
                 let Some(doc) = &st.active else {
                     return Ok("No shared document is currently open.".to_owned());
                 };
@@ -1064,6 +1244,12 @@ impl DocPanelManager {
                 if !comment_lines.is_empty() {
                     out.push_str("\nInline comments:\n");
                     out.push_str(&comment_lines.join("\n"));
+                }
+                // Without a file to save to, an edit has arrived once the model has read it.
+                if st.loaded.is_none() {
+                    st.edited = false;
+                    drop(st);
+                    self.mark_dirty();
                 }
                 Ok(out)
             }
@@ -1144,6 +1330,14 @@ impl DocPanelManager {
             .into()),
         }
     }
+}
+
+struct CommentRequest {
+    title: String,
+    markdown: String,
+    block: String,
+    thread: Vec<(String, String)>,
+    comment: String,
 }
 
 struct CompanionDocReply {
@@ -1254,24 +1448,143 @@ fn file_text(content: &str, disk: &str) -> String {
 
 fn unsaved_name(st: &DocPanelState) -> Option<String> {
     let doc = st.last.as_ref()?;
-    let loaded = st.loaded.as_ref().filter(|l| doc.path.as_ref() == Some(&l.path))?;
+    let loaded = st.loaded.as_ref()?;
     (file_text(&doc.content, &loaded.disk) != loaded.disk).then(|| loaded.name.clone())
 }
 
-fn hidden_edit(name: &str) -> String {
-    format!("Not saved to {name}. /doc {name} shows your edit again.")
+fn one_line(text: &str) -> String {
+    let text = crate::interactive::strip_ansi_and_controls(&text.replace(['\r', '\n', '\t'], " "), false);
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Set a comment's unsaved edit aside before something else takes its place.
-fn keep_edit(st: &mut DocPanelState) {
-    if !st.edited || unsaved_name(st).is_none() {
-        return;
+fn doc_name(doc: &SharedDocument, loaded: Option<&Loaded>) -> String {
+    match loaded {
+        Some(loaded) => loaded.name.clone(),
+        None => one_line(&doc.title),
     }
-    if let (Some(loaded), Some(doc)) = (st.loaded.clone(), st.last.clone()) {
-        st.notice = Some(hidden_edit(&loaded.name));
-        let kept = Kept { doc, blocks: st.blocks.clone(), loaded: loaded.clone() };
-        st.kept.insert(loaded.path, kept);
+}
+
+fn name_in(path: &Path, cwd: &Path) -> String {
+    path.strip_prefix(cwd).unwrap_or(path).display().to_string()
+}
+
+/// A person's edit that exists only here. Without a file, that is until the model reads it.
+fn unsaved_edit(edited: bool, doc: &SharedDocument, loaded: Option<&Loaded>) -> bool {
+    edited && loaded.is_none_or(|l| file_text(&doc.content, &l.disk) != l.disk)
+}
+
+/// Whether `text` has the edit that made `after` out of `before`: the lines it added, and
+/// none of those it removed.
+fn has_edit(text: &str, before: &str, after: &str) -> bool {
+    fn lines(text: &str) -> HashSet<&str> {
+        text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect()
     }
+    let (text, before, after) = (lines(text), lines(before), lines(after));
+    before != after
+        && after.difference(&before).all(|l| text.contains(l))
+        && before.difference(&after).all(|l| !text.contains(l))
+}
+
+fn has_comment(blocks: &[DocBlock], id: u64) -> bool {
+    blocks.iter().flat_map(|b| &b.comments).any(|c| c.id == id)
+}
+
+/// The document shown, or shown last.
+fn current(st: &DocPanelState) -> Option<Doc> {
+    Some(Doc {
+        shared: st.last.clone()?,
+        blocks: st.blocks.clone(),
+        loaded: st.loaded.clone(),
+        edited: st.edited,
+    })
+}
+
+/// Edits that are out of sight and not saved; with `shown`, also the one on screen.
+fn unsaved_names(st: &DocPanelState, shown: bool) -> Vec<String> {
+    let mut names = Vec::new();
+    let now = current(st).filter(|_| shown || st.active.is_none());
+    for doc in st.kept.iter().cloned().chain(now).filter(Doc::unsaved) {
+        let name = doc.name();
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
+}
+
+/// After every change: `said` if there is something to say about it, else the edits out of sight.
+fn refresh_notice(st: &mut DocPanelState, said: Option<String>) {
+    st.notice = said.or_else(|| {
+        let names = unsaved_names(st, false);
+        let last = names.last()?;
+        Some(format!("Not saved: {}. /doc {last} shows your edit again.", names.join(", ")))
+    });
+}
+
+/// The text shown is the model's, and the person's edit of the same file is set aside.
+fn hides_edit(st: &DocPanelState) -> bool {
+    !st.edited && st.loaded.as_ref().is_some_and(|l| st.kept.iter().any(|k| k.is_file(&l.path) && k.unsaved()))
+}
+
+fn add_comment(st: &mut DocPanelState, user_text: String, status: CommentStatus) -> u64 {
+    let id = st.next_id;
+    st.next_id = st.next_id.wrapping_add(1);
+    let at = st.selected_block.min(st.blocks.len().saturating_sub(1));
+    if let Some(block) = st.blocks.get_mut(at) {
+        block.comments.push(CommentEntry { id, user_text, status });
+    }
+    id
+}
+
+/// A comment being typed when its document goes away stays under its block. Returns what to say.
+fn stow_draft(st: &mut DocPanelState) -> Option<String> {
+    let DocFocus::Composing { draft } = &st.focus else { return None };
+    let draft = draft.trim().to_owned();
+    let doc = current(st).filter(|d| !draft.is_empty() && !d.blocks.is_empty())?;
+    add_comment(st, draft, CommentStatus::Error("Not sent. Type it again to send it.".into()));
+    st.focus = DocFocus::Unfocused;
+    let name = doc.name();
+    Some(format!("Your comment was not sent. /doc {name} shows it."))
+}
+
+/// Make room for another document. One with comments stays within reach of `/doc`.
+/// Returns what to say about a comment that was being typed.
+fn set_aside(st: &mut DocPanelState) -> Option<String> {
+    let unsent = stow_draft(st);
+    if let Some(doc) = current(st).filter(|d| d.edited || d.blocks.iter().any(|b| !b.comments.is_empty())) {
+        st.kept.push(doc);
+    }
+    st.active = None;
+    st.last = None;
+    st.loaded = None;
+    st.edited = false;
+    st.blocks.clear();
+    st.focus = DocFocus::Unfocused;
+    unsent
+}
+
+fn show(st: &mut DocPanelState, doc: Doc) {
+    st.active = Some(doc.shared.clone());
+    st.last = Some(doc.shared);
+    st.blocks = doc.blocks;
+    st.loaded = doc.loaded;
+    st.edited = doc.edited;
+    st.scroll = 0;
+    st.focus = DocFocus::Unfocused;
+    st.selected_block = 0;
+    st.ensure_selected_visible = false;
+    st.close_hovered = false;
+}
+
+/// New text for the shown document: comments and the selection stay with their blocks.
+fn rewrite(st: &mut DocPanelState, text: &str) {
+    let selected = st.blocks.get(st.selected_block).map(|b| b.id);
+    st.blocks = diff_blocks(std::mem::take(&mut st.blocks), text, &mut st.next_id);
+    st.selected_block = st
+        .blocks
+        .iter()
+        .position(|b| Some(b.id) == selected)
+        .unwrap_or_else(|| st.selected_block.min(st.blocks.len().saturating_sub(1)));
 }
 
 fn inner_content_width(width: usize) -> usize {
@@ -1766,6 +2079,9 @@ fn reconstruct_live_markdown(blocks: &[DocBlock]) -> String {
 /// matched/modified/deleted blocks and marking word-level diffs.
 fn diff_blocks(old_blocks: Vec<DocBlock>, new_markdown: &str, next_id: &mut u64) -> Vec<DocBlock> {
     let new_blocks = parse_blocks(new_markdown, next_id);
+    if old_blocks.is_empty() {
+        return new_blocks;
+    }
     // Keep only non-deleted old blocks as the baseline, but carry forward any
     // previously deleted blocks that have user comments attached.
     let mut matched_old: HashSet<usize> = HashSet::new();
@@ -1819,7 +2135,8 @@ fn diff_blocks(old_blocks: Vec<DocBlock>, new_markdown: &str, next_id: &mut u64)
                 }
                 next_old_cursor += 1;
             }
-            next_old_cursor = oi + 1;
+            // Moved text goes back in the list: what was passed is out already.
+            next_old_cursor = next_old_cursor.max(oi + 1);
 
             let old_b = &old_blocks[oi];
             nb.id = old_b.id;
@@ -2283,16 +2600,127 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
-    fn comment_edit(mgr: &DocPanelManager, markdown: &str) {
-        let (block, comment) = {
-            let mut st = mgr.state.lock().unwrap();
-            let id = st.next_id;
-            st.next_id += 1;
-            st.blocks[0].comments.push(CommentEntry { id, user_text: "change".into(), status: CommentStatus::Replying });
-            (st.blocks[0].id, id)
-        };
+    fn comment(mgr: &DocPanelManager) -> u64 {
+        add_comment(&mut mgr.state.lock().unwrap(), "change".into(), CommentStatus::Replying)
+    }
+
+    fn answer(mgr: &DocPanelManager, comment: u64, asked: &str, markdown: &str) -> bool {
         let reply = CompanionDocReply { reply: "Updated.".into(), updated_markdown: Some(markdown.into()) };
-        mgr.finish_comment_reply(block, comment, Ok(reply));
+        mgr.finish_comment_reply(comment, asked, Ok(reply))
+    }
+
+    fn comment_edit(mgr: &DocPanelManager, markdown: &str) {
+        let id = comment(mgr);
+        let asked = mgr.comment_request(id).unwrap().markdown;
+        assert!(answer(mgr, id, &asked, markdown));
+    }
+
+    fn shown(mgr: &DocPanelManager) -> String {
+        mgr.render_panel(100, 45).unwrap().rows.join("\n")
+    }
+
+    /// A folder with `p.md` ("Color: red", "Size: small") and `o.md`, and `p.md` open.
+    fn plan(name: &str) -> (PathBuf, Arc<DocPanelManager>) {
+        let dir = std::env::temp_dir().join(format!("typo-doc-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.md"), "Color: red\n\nSize: small\n").unwrap();
+        std::fs::write(dir.join("o.md"), "other").unwrap();
+        let mgr = plain_mgr();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        (dir, mgr)
+    }
+
+    #[test]
+    fn save_never_replaces_an_edit_that_is_set_aside() {
+        let (dir, mgr) = plan("aside");
+        comment_edit(&mgr, "Color: green\n\nSize: small");
+        mgr.update(None, "Rewritten".into(), None);
+        assert!(mgr.save().unwrap_err().to_string().contains("/doc p.md shows your edit"));
+        assert!(std::fs::read_to_string(dir.join("p.md")).unwrap().contains("red"));
+        // A comment edit of the model's text is a second one: they take turns, neither is lost.
+        comment_edit(&mgr, "Rewritten twice");
+        assert!(mgr.open_file(&dir, "p.md", None).unwrap().content.contains("green"));
+        assert!(mgr.open_file(&dir, "p.md", None).unwrap().content.contains("twice"));
+        assert!(mgr.open_file(&dir, "p.md", None).unwrap().content.contains("green"));
+        mgr.save().unwrap();
+        assert!(shown(&mgr).contains("Not saved: p.md."), "the other edit is still named");
+        // The file has moved on from it: said once, and visible under its comment.
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        assert!(shown(&mgr).contains("changed on disk. Your edit is crossed out"));
+        assert_eq!(mgr.leaving_loses(), None);
+        // New text that has the edit is the edit and more.
+        comment_edit(&mgr, "Color: blue\n\nSize: small");
+        mgr.update(None, "Color: blue\n\nSize: small\n\nMore".into(), None);
+        mgr.save().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), "Color: blue\n\nSize: small\n\nMore\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_answer_to_text_that_changed_meanwhile_is_asked_again() {
+        let (dir, mgr) = plan("stale");
+        let (first, second) = (comment(&mgr), comment(&mgr));
+        let asked = mgr.comment_request(first).unwrap().markdown;
+        assert!(answer(&mgr, first, &asked, "Color: blue\n\nSize: small"));
+        assert!(!answer(&mgr, second, &asked, "Color: red\n\nSize: large"));
+        let asked = mgr.comment_request(second).unwrap().markdown;
+        assert_eq!(asked, "Color: blue\n\nSize: small");
+        // The main agent writes while the second answer is on its way.
+        mgr.update(None, "Color: blue\n\nSize: small\n\nMore".into(), None);
+        assert!(!answer(&mgr, second, &asked, "Color: blue\n\nSize: large"));
+        let asked = mgr.comment_request(second).unwrap().markdown;
+        assert!(answer(&mgr, second, &asked, "Color: blue\n\nSize: large\n\nMore"));
+        assert_eq!(mgr.active_snapshot().unwrap().content, "Color: blue\n\nSize: large\n\nMore");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_running_comment_survives_reopening_and_other_documents() {
+        let (dir, mgr) = plan("pending");
+        let id = comment(&mgr);
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        assert!(shown(&mgr).contains("Replying..."));
+        assert_eq!(mgr.leaving_loses().unwrap(), "the answer to your comment on p.md");
+        mgr.open_file(&dir, "o.md", None).unwrap();
+        let asked = mgr.comment_request(id).unwrap().markdown;
+        assert!(answer(&mgr, id, &asked, "Color: blue\n\nSize: small"));
+        assert!(shown(&mgr).contains("Not saved: p.md. /doc p.md shows your edit again."));
+        assert!(mgr.open_file(&dir, "p.md", None).unwrap().content.contains("blue"));
+        // A comment still being typed stays too.
+        mgr.enter_focus(Some(0));
+        "half a thought".chars().for_each(|ch| assert!(mgr.push_comment_char(ch)));
+        mgr.open("Plan: b".into(), "text".into(), None);
+        assert!(shown(&mgr).contains("Your comment was not sent. /doc p.md shows it."));
+        // Text without a file is found by its title.
+        comment_edit(&mgr, "text two");
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        assert!(shown(&mgr).contains("half a thought"));
+        assert_eq!(mgr.open_file(&dir, "Plan: b", None).unwrap().content, "text two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsaved_edits_stay_named_through_close_a_new_session_and_a_restart() {
+        let (dir, mgr) = plan("named");
+        comment_edit(&mgr, "Color: blue\n\nSize: small");
+        mgr.open_file(&dir, "o.md", None).unwrap();
+        mgr.close();
+        mgr.reopen();
+        assert!(shown(&mgr).contains("Not saved: p.md."));
+        mgr.for_next_session(&dir.join("elsewhere"));
+        assert!(!mgr.is_open());
+        assert!(mgr.state.lock().unwrap().notice.as_ref().unwrap().contains(&dir.join("p.md").display().to_string()));
+        mgr.for_next_session(&dir);
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        let saved = json::parse(&mgr.to_handoff().unwrap().dump()).unwrap();
+        let after = plain_mgr();
+        after.restore_handoff(&saved);
+        assert_eq!(shown(&after), shown(&mgr));
+        assert_eq!(after.leaving_loses().unwrap(), "your unsaved edit of p.md");
+        after.save().unwrap();
+        assert_eq!(after.leaving_loses(), None);
+        assert!(plain_mgr().to_handoff().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1969,6 +1969,24 @@ pub(crate) fn running_work(agents: usize, shells: usize) -> Option<String> {
     }
 }
 
+/// The one question before leaving, or None when nothing is running and nothing is unsaved.
+fn leave_question(work: Option<String>, unsaved: Option<String>) -> Option<String> {
+    if work.is_none() && unsaved.is_none() {
+        return None;
+    }
+    let work = work.map(|work| format!(" {work} will be stopped.")).unwrap_or_default();
+    let unsaved = unsaved.map(|lost| format!(" You will lose {lost}. Press Esc to go back and save it.")).unwrap_or_default();
+    Some(format!("Exit Typo?{work}{unsaved}"))
+}
+
+/// The same during a reply, where a second /quit is the answer.
+pub(crate) fn leave_warning(work: bool, unsaved: Option<String>) -> Option<String> {
+    // No count: it would be wrong as soon as one of them finishes.
+    let stops = work.then(|| "stops the agents and commands still running".to_owned());
+    let does: Vec<String> = stops.into_iter().chain(unsaved.map(|lost| format!("loses {lost}"))).collect();
+    (!does.is_empty()).then(|| format!("Exiting now {}. Enter /quit again to exit, or keep working.", does.join(" and ")))
+}
+
 /// A message that means "leave", so it is not sent to the model.
 pub(crate) fn exit_word(line: &str) -> bool {
     matches!(line.trim(), "/quit" | "/exit" | "/q" | "exit" | "quit" | ":q" | "bye")
@@ -5640,6 +5658,9 @@ pub fn run(
         if let Some(saved) = &handoff.scheduled {
             *agent.crons.lock().unwrap() = crate::tasks_loop::CronScheduler::from_handoff(saved);
         }
+        if let Some(saved) = &handoff.documents {
+            agent.doc_panel.restore_handoff(saved);
+        }
         if !handoff.composer_draft.is_empty() {
             handoff_draft = Some(handoff.composer_draft);
         }
@@ -6546,11 +6567,11 @@ pub fn run(
                     flush_notices(&mut editor);
                 }
                 if exit_word(line) {
-                    // Leaving stops agents and background commands, and stopping asks first.
+                    // Leaving stops agents and background commands and drops unsaved edits: it asks first.
                     let agents = agent.subagents.running_agents();
                     let shells = crate::background_shells::manager().running_count();
-                    if let Some(work) = running_work(agents, shells)
-                        && !crate::session_picker::confirm_leaving(&format!("Exit Typo? {work} will be stopped."))?
+                    if let Some(question) = leave_question(running_work(agents, shells), agent.doc_panel.leaving_loses())
+                        && !crate::session_picker::confirm_leaving(&question)?
                     {
                         continue;
                     }
@@ -6764,6 +6785,7 @@ pub fn run(
                                 reload_window_start_ms: agent.reload_window.window_start_ms,
                                 last_error_diagnostic: None,
                                 scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
+                                documents: agent.doc_panel.to_handoff(),
                             };
                             // The new process reads the session file: write waiting entries first.
                             agent.flush_extension_entries(&sink)?;
@@ -7316,6 +7338,7 @@ pub fn run(
                         reload_window_start_ms: agent.reload_window.window_start_ms,
                         last_error_diagnostic: None,
                         scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
+                        documents: agent.doc_panel.to_handoff(),
                     };
                     // The new process reads the session file: write waiting entries first.
                     agent.flush_extension_entries(&sink)?;
@@ -7384,6 +7407,9 @@ pub fn run(
         let _ = writeln!(io::stdout(), "Bye from Typo!");
         if !stopped.is_empty() {
             let _ = writeln!(io::stdout(), "Stopped {}: {}", background_commands(stopped.len()), stopped.join(", "));
+        }
+        if let Some(lost) = agent.doc_panel.leaving_loses() {
+            let _ = writeln!(io::stdout(), "Not kept: {}.", printable(&lost));
         }
     }
     if !signalled
@@ -7595,6 +7621,17 @@ mod command_words_tests {
         assert_eq!(said(0, 1).unwrap(), "1 background command");
         assert_eq!(said(2, 0).unwrap(), "2 agents");
         assert_eq!(said(1, 2).unwrap(), "1 agent and 2 background commands");
+        let edit = || Some("your unsaved edit of plan.md".to_owned());
+        assert_eq!(super::leave_question(None, None), None);
+        assert_eq!(super::leave_question(said(1, 0), None).unwrap(), "Exit Typo? 1 agent will be stopped.");
+        assert_eq!(
+            super::leave_question(said(1, 0), edit()).unwrap(),
+            "Exit Typo? 1 agent will be stopped. You will lose your unsaved edit of plan.md. Press Esc to go back and save it.",
+        );
+        assert_eq!(super::leave_warning(false, None), None);
+        assert!(super::leave_warning(true, edit()).unwrap().starts_with(
+            "Exiting now stops the agents and commands still running and loses your unsaved edit of plan.md."
+        ));
     }
 
     #[test]

@@ -54,6 +54,7 @@ Terminal media and FreePi commands
                               --down. Use --open for the original file.
   /preview --play FILE        Play or stop audio locally. /preview --stop stops it.
   /doc FILE                   Open a file beside the chat. → comments, Alt+X closes.
+                              It comes back with your comments and unsaved edits.
   /doc save                   Write the edits your comments made to the file
   /doc close|up|down|top|bottom  Close or move the document panel
   /skill:<id> [task]          Use a local skill or FreePi guide for your task

@@ -187,8 +187,8 @@ def test_todo_tool(case):
 def test_compaction(case):
     """A summary written by the model: the same events and the same kind of entry."""
     results = []
-    for side in turns.sides(case, settings={**QUIET, "compaction": {"keepRecentTokens": 600, "reserveTokens": 600}}):
-        seed(f"{side.home}/seeded.jsonl", side.work)
+    for side in turns.sides(case, settings={**QUIET, "compaction": {"keepRecentTokens": 600, "reserveTokens": 900}}):
+        seed(f"{side.home}/seeded.jsonl", side.work, rounds=2)
         rpc = turns.Rpc(side, "-ns", "--session", f"{side.home}/seeded.jsonl")
         rpc.send(type="compact", id="compact")
         answer = rpc.until(lambda e: e.get("type") == "response", 600)

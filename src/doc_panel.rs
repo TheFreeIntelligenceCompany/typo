@@ -1859,7 +1859,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                     }
                 }
                 CommentStatus::Error(err) => {
-                    for chunk in wrap_plain_lines(err, thread_w).into_iter().take(2) {
+                    for chunk in wrap_plain_lines(err, thread_w) {
                         out.push(RenderedRow {
                             text: format!("  {thread_bar} {}", crate::canvas::error(&chunk)),
                             block_idx: Some(idx),
@@ -2684,6 +2684,15 @@ mod tests {
         assert!(mgr.open_file(&dir, "s.md", None).unwrap().content.contains("4711"));
         mgr.close();
         assert_eq!(mgr.read_by(&object! { action: "read" }), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_refusal_is_shown_whole() {
+        let (dir, mgr) = plan("refusal");
+        let why = format!("{} the end.", "A rule covers this file. ".repeat(12));
+        add_comment(&mut mgr.state.lock().unwrap(), "why?".into(), CommentStatus::Error(why));
+        assert!(shown(&mgr).contains("the end."));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

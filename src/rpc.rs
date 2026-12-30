@@ -1571,6 +1571,8 @@ impl Server {
         let operation = self.cancel.clone();
         thread::spawn(move || {
             let chunks = move |s: &str| {
+                // Without carriage returns, like Pi.
+                let s = s.replace('\r', "");
                 let mut e = object! {"type":"bash_execution_update",delta:s};
                 if !id.is_null() {
                     e["id"] = id.clone();

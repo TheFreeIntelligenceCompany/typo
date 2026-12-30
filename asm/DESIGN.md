@@ -124,6 +124,16 @@ for each one, so the program always links. A module replaces its own entries.
   version does (`buf_num`), which drops digits that do not fit. `str_to_f64` can be off by one
   bit, as its comment says.
 
+## Context module (`src/context*.asm`)
+
+One file per Rust source: `context_budget`, `context_compact`, `context_retry`,
+`context_warm`, `context_idle`, `context_tasks` (todo and goal), `context_cron` (loop),
+with `context.asm` as the part the turn loop calls. The turn loop asks through the hooks
+listed in `src/hooks.inc`; the order in a run is: `ctx_pre_prompt`, the request
+(`ctx_fit`, `cw_start`), then `ctx_overflowed`/`ctx_retry`, `ctx_before_turn` between
+turns, `ctx_before_settle` for goal mode and `ctx_threshold` after `agent_end`.
+Calendar `/loop` schedules use the zone in `TZ` or `/etc/localtime`.
+
 ## Working rules (learned in wave 1)
 
 - Run both programs with a scrubbed environment (`env -i HOME=... PATH=...`), in tmux too.

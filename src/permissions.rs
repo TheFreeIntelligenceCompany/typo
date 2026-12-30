@@ -884,6 +884,8 @@ pub enum AskCause {
     Rule,
     /// The call changes Typo's own settings, permissions or hooks.
     OwnSettings,
+    /// A script that the command runs names the folder with Typo's saved keys. Asked in every mode.
+    KeyScript,
     /// A hook, a shared room or a plan step asked.
     Other,
 }
@@ -1186,8 +1188,14 @@ pub(crate) fn may_be_wallet_folder(word: &str) -> bool {
 /// Does lowercase `text` name `folder` as a whole path part? `~/.timp/x` names `.timp`;
 /// `~/.timp-demo` and `stream.timp_charge` do not. `$x.timp` and `-C.timp` may name it.
 pub(crate) fn names_folder(text: &str, folder: &str) -> bool {
+    folder_places(text, folder).next().is_some()
+}
+
+/// What follows each place in `text` that names `folder`.
+fn folder_places<'a>(text: &'a str, folder: &'a str) -> impl Iterator<Item = &'a str> {
     let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
-    text.match_indices(folder).any(|(at, _)| {
+    text.match_indices(folder).filter(move |(at, _)| {
+        let at = *at;
         let after = text[at + folder.len()..].chars().next();
         let before = &text[..at];
         let root = before.trim_end_matches(in_name);
@@ -1197,6 +1205,7 @@ pub(crate) fn names_folder(text: &str, folder: &str) -> bool {
             || (before.len() == root.len() && !root.ends_with(['-', '.']));
         starts && !after.is_some_and(|c| in_name(c) || c == '-' || c == '.')
     })
+    .map(|(at, _)| &text[at + folder.len()..])
 }
 
 fn credential_filename(name: &str) -> bool {
@@ -1492,6 +1501,13 @@ pub(crate) fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &
     }
 }
 
+/// The script file that a shell command runs and that names the credential folder or a file in it.
+fn script_naming_store(tool_name: &str, arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> Option<PathBuf> {
+    let agent_dir = agent_dir.filter(|dir| !dir.as_os_str().is_empty())?;
+    let command = arguments["command"].as_str().filter(|_| matches!(tool_name, "bash" | "powershell" | "background_shell"))?;
+    ShellCheck::new(&CredentialStore::new(agent_dir)).script(command, tool_name == "powershell", cwd)
+}
+
 /// Does the command run a `typo` subcommand that prints a saved key, token or secret? Quoted
 /// text is one word, so a command that only mentions these is let through; the text given to
 /// `-c` or `eval`, and a `$(...)` or backtick inside quotes, is run and so is looked into.
@@ -1630,7 +1646,11 @@ fn substitute_known_vars(word: &str) -> String {
         return word.to_owned();
     }
     let mut out = word.to_owned();
-    for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME"] {
+    // PowerShell's `$env:HOME` and `${env:HOME}`.
+    for spelled in ["$env:", "$Env:", "$ENV:"] {
+        out = out.replace(spelled, "$").replace(&spelled.replace('$', "${"), "${");
+    }
+    for name in ["TYPO_AGENT_DIR", "PI_CODING_AGENT_DIR", "HOME", "USERPROFILE"] {
         let Some(value) = std::env::var_os(name).filter(|v| !v.is_empty()) else { continue };
         let value = value.to_string_lossy();
         out = out.replace(&format!("${{{name}}}"), &value);
@@ -1719,13 +1739,29 @@ fn shell_words(segments: &[Vec<String>]) -> Vec<String> {
 /// just the first, so wrappers and their options (`nice -n 5 grep -r`, `timeout 10 grep -r`,
 /// `env A=1 grep -r`, `sudo -u me cp -a`) cannot hide it. This errs strict.
 fn walks_folders(segments: &[Vec<String>]) -> bool {
+    // PowerShell takes any case and any start of `-Recurse`; a listing needs a command that reads.
+    let powershell = |word: &str, after: &[String]| {
+        let word = word.to_ascii_lowercase();
+        let recurse = || after.iter().any(|w| {
+            let w = w.to_ascii_lowercase();
+            w.len() >= 4 && w.split(':').next().is_some_and(|w| "-recurse".starts_with(w))
+        });
+        match word.strip_suffix(".exe").unwrap_or(&word) {
+            "compress-archive" | "robocopy" | "xcopy" => true,
+            "copy-item" | "cpi" | "copy" | "cp" | "move-item" => recurse(),
+            "get-childitem" | "gci" | "dir" | "ls" => recurse() && segments.iter().flatten().any(|w| matches!(w.to_ascii_lowercase().as_str(),
+                "get-content" | "gc" | "cat" | "type" | "copy-item" | "cpi" | "cp" | "copy" | "select-string" | "sls" | "foreach-object" | "%" | "foreach")),
+            _ => false,
+        }
+    };
     segments.iter().any(|segment| {
         segment.iter().enumerate().any(|(i, word)| {
             let after = &segment[i + 1..];
             let flag = |letters: &[char], long: &[&str]| {
                 after.iter().any(|w| long.contains(&w.as_str()) || (w.starts_with('-') && !w.starts_with("--") && w.contains(letters)))
             };
-            match word.rsplit(SEPARATORS).next().unwrap_or(word) {
+            let name = word.rsplit(SEPARATORS).next().unwrap_or(word);
+            powershell(name, after) || match name {
                 "tar" | "zip" | "rsync" | "rg" => true,
                 "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
                 "grep" | "egrep" | "fgrep" | "zgrep" | "ggrep" => {
@@ -1745,29 +1781,24 @@ fn walks_folders(segments: &[Vec<String>]) -> bool {
 /// words or subcommands: `diff`, `git diff`, `ag`, `ditto`, `find -exec` and others. Unlike in
 /// [`walks_folders`], the tool must stand where a command starts, and only its own words count
 /// (with the values of variables in them), so `git diff && ls ..` is left alone.
-fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
-    // Programs and shell words after which another program may stand.
-    const BEFORE: &[&str] = &[
-        "sudo", "doas", "env", "nice", "nohup", "time", "timeout", "gtimeout", "stdbuf", "command", "exec", "xargs", "eval", "git",
-        "bash", "sh", "zsh", "busybox", "if", "then", "else", "elif", "while", "until", "do", "!", "{",
-    ];
-    const SHOWS: &[&str] = &[
-        "diff", "colordiff", "gdiff", "difft", "ditto", "pax", "7z", "7za", "7zz", "gtar", "bsdtar", "ag", "ack", "ug", "ugrep", "rga",
-        "grep", "gzip", "pigz", "zstd", "find", "gfind",
-    ];
+///
+/// The second set holds folders that count only when they are a credential folder itself: those
+/// that `mv` or `ln` gives another name, and those whose names go to `xargs`.
+fn shown_folders(segments: &[Vec<String>]) -> (std::collections::HashSet<String>, std::collections::HashSet<String>) {
     // Programs that show only names, sizes or counts of the files they are given.
     const NAMES_ONLY: &[&str] = &["ls", "stat", "du", "echo", "printf", "basename", "dirname", "file", "test", "wc", "touch"];
     let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
     let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
     let shows = |program: Option<&String>| program.is_some_and(|p| !NAMES_ONLY.contains(&name(p).as_str()));
+    // `find x | xargs cat`: the program is the first word that is not an option or its value.
+    let xargs = |s: &Vec<String>| {
+        let x = s.iter().position(|w| name(w) == "xargs")?;
+        s[x + 1..].iter().find(|w| !is_flag(w) && !w.contains(['{', '%']) && !w.starts_with(|c: char| c.is_ascii_digit())).cloned()
+    };
     let mut shown: Vec<Vec<String>> = Vec::new();
+    let mut listed: Vec<Vec<String>> = Vec::new();
     for (n, segment) in segments.iter().enumerate() {
-        let Some(at) = segment.iter().enumerate().position(|(i, w)| {
-            let time = |c: char| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm';
-            !(BEFORE.contains(&name(w).as_str()) || is_flag(w) || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(time)
-                // The value of a flag: `sudo -u me`, `git -C folder`.
-                || i > 0 && is_flag(&segment[i - 1]) && !SHOWS.contains(&name(w).as_str()))
-        }) else { continue };
+        let Some(at) = program_at(segment) else { continue };
         let after = &segment[at + 1..];
         let after_git = segment[..at].iter().any(|w| name(w) == "git");
         match name(&segment[at]).as_str() {
@@ -1782,11 +1813,7 @@ fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> 
             }
             "find" | "gfind" => {
                 let run = after.iter().position(|w| matches!(w.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
-                // `find x | xargs cat`: the program is the first word that is not an option or its value.
-                let piped = segments[n + 1..].iter().find_map(|s| {
-                    let x = s.iter().position(|w| name(w) == "xargs")?;
-                    s[x + 1..].iter().find(|w| !is_flag(w) && !w.contains(['{', '%']) && !w.starts_with(|c: char| c.is_ascii_digit()))
-                });
+                let piped = segments[n + 1..].iter().find_map(xargs);
                 // `-name '*.md'` and `-type d` find no credential file.
                 let mut names = after.windows(3).filter(|w| matches!(w[1].as_str(), "-name" | "-iname") && !matches!(w[0].as_str(), "!" | "-not")).map(|w| &w[2]).peekable();
                 let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
@@ -1795,10 +1822,42 @@ fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> 
                         && names.all(|pattern| glob::Pattern::new(pattern).is_ok_and(|p| {
                             !CREDENTIAL_FILES.iter().chain(WALLET_FILES).chain(&["agent-drive-0.json"]).any(|file| p.matches_with(file, options))
                         }));
-                if !harmless && (shows(run.and_then(|i| after.get(i + 1))) || shows(piped)) {
+                if !harmless && (shows(run.and_then(|i| after.get(i + 1))) || shows(piped.as_ref())) {
                     // The folders stand before the first test; `-L` and `-H` may come before them.
                     let start = after.iter().position(|w| !matches!(w.as_str(), "-L" | "-H" | "-P" | "-E" | "-X" | "-x" | "-s")).unwrap_or(after.len());
                     shown.push(after[start..].iter().take_while(|w| !w.starts_with(['-', '!', '('])).cloned().collect());
+                }
+            }
+            "fd" | "fdfind" => {
+                let run = after.iter().position(|w| matches!(w.as_str(), "-x" | "-X" | "--exec" | "--exec-batch"));
+                let inline = after.iter().find_map(|w| w.strip_prefix("--exec=").or_else(|| w.strip_prefix("--exec-batch="))).map(str::to_owned);
+                let piped = segments[n + 1..].iter().find_map(xargs);
+                let options = &after[..run.unwrap_or(after.len())];
+                // `-e md` and `-t d` find no credential file.
+                let mut endings = options.windows(2).filter(|w| matches!(w[0].as_str(), "-e" | "--extension")).map(|w| w[1].trim_start_matches('.')).peekable();
+                let harmless = options.windows(2).any(|w| matches!(w[0].as_str(), "-t" | "--type") && matches!(w[1].as_str(), "d" | "dir" | "directory"))
+                    || endings.peek().is_some()
+                        && endings.all(|e| !CREDENTIAL_FILES.iter().chain(WALLET_FILES).any(|file| file.rsplit('.').next().is_some_and(|f| f.eq_ignore_ascii_case(e))));
+                if !harmless && (shows(run.and_then(|i| after.get(i + 1))) || shows(inline.as_ref()) || shows(piped.as_ref())) {
+                    shown.push(options.to_vec());
+                    shown.push(segments.iter().flat_map(|s| cd_targets(s, false)).map(|(target, _)| target).collect());
+                }
+            }
+            // Another name for the folder. What is moved into it is no matter.
+            "mv" | "ln" => {
+                let mut names: Vec<String> = after.iter().filter(|w| !is_flag(w)).cloned().collect();
+                if names.len() > 1 {
+                    names.pop();
+                }
+                listed.push(names);
+            }
+            // `ls agent | sort | xargs cat`: the names reach a program that opens them.
+            "ls" | "echo" | "printf" | "dir" => {
+                let piped = segments[n + 1..].iter()
+                    .find(|s| !s.first().is_some_and(|w| matches!(name(w).as_str(), "grep" | "egrep" | "rg" | "head" | "tail" | "sort" | "uniq" | "sed" | "awk" | "tr" | "cut" | "tee")));
+                if shows(piped.and_then(xargs).as_ref()) {
+                    listed.push(after.to_vec());
+                    listed.push(segments.iter().flat_map(|s| cd_targets(s, false)).map(|(target, _)| target).collect());
                 }
             }
             _ => {}
@@ -1824,7 +1883,121 @@ fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> 
         }
         next += 1;
     }
-    shell_words(&shown).into_iter().collect()
+    (shell_words(&shown).into_iter().collect(), shell_words(&listed).into_iter().collect())
+}
+
+/// Shells: programs whose first argument is a script, and after which another program may stand.
+const SHELLS: &[&str] = &["bash", "sh", "zsh", "dash", "ksh", "fish"];
+
+/// Where the program of a simple command stands: after `sudo -u me`, `env A=1`, `then` and such.
+fn program_at(segment: &[String]) -> Option<usize> {
+    // Programs and shell words after which another program may stand.
+    const BEFORE: &[&str] = &[
+        "sudo", "doas", "env", "nice", "nohup", "time", "timeout", "gtimeout", "stdbuf", "command", "exec", "xargs", "eval", "git",
+        "busybox", "if", "then", "else", "elif", "while", "until", "do", "!", "{",
+    ];
+    const SHOWS: &[&str] = &[
+        "diff", "colordiff", "gdiff", "difft", "ditto", "pax", "7z", "7za", "7zz", "gtar", "bsdtar", "ag", "ack", "ug", "ugrep", "rga",
+        "grep", "gzip", "pigz", "zstd", "find", "gfind", "fd", "fdfind",
+    ];
+    let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
+    let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
+    segment.iter().enumerate().position(|(i, w)| {
+        let time = |c: char| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm';
+        let named = name(w);
+        !(BEFORE.contains(&named.as_str()) || SHELLS.contains(&named.as_str()) || is_flag(w) || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(time)
+            // The value of a flag: `sudo -u me`, `git -C folder`.
+            || i > 0 && is_flag(&segment[i - 1]) && !SHOWS.contains(&named.as_str()) && !runs_code(&named))
+    })
+}
+
+/// Programs that run code given as text or in a file, and those that start such a program.
+fn runs_code(program: &str) -> bool {
+    let program = program.to_ascii_lowercase();
+    let program = program.strip_suffix(".exe").unwrap_or(&program);
+    // `python3.12`, `ruby3`, `lua5.4`.
+    let program = program.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.');
+    matches!(program, "python" | "pypy" | "ipython" | "node" | "nodejs" | "deno" | "bun" | "bunx" | "npx" | "tsx" | "ts-node" | "perl" | "ruby" | "php" | "lua"
+        | "luajit" | "rscript" | "osascript" | "pwsh" | "powershell" | "tclsh" | "julia" | "groovy" | "elixir" | "uv" | "uvx" | "poetry" | "pipenv" | "source" | "")
+}
+
+/// The code a command gives to an interpreter: its own words, or the whole command when the code
+/// comes from a here-document or `echo`, or stands inside quoted text that a shell runs.
+fn inline_code(command: &str, quoted: &[Vec<String>], loose: &[Vec<String>], runs_text: bool) -> Vec<String> {
+    let starts = |segment: &Vec<String>| program_at(segment).is_some_and(|at| {
+        let program = segment[at].rsplit(SEPARATORS).next().unwrap_or(&segment[at]);
+        !matches!(program, "." | "source") && runs_code(program)
+    });
+    let own: Vec<String> = quoted.iter().filter(|segment| starts(segment)).map(|segment| segment.join("\n")).collect();
+    let fed = command.contains("<<") || quoted.iter().any(|s| matches!(program_at(s).map(|at| s[at].as_str()), Some("echo" | "printf")));
+    if !own.is_empty() && fed || own.is_empty() && runs_text && loose.iter().any(starts) {
+        // Quotes inside quoted text.
+        return vec![command.replace("\\\"", "\"").replace("\\'", "'")];
+    }
+    own
+}
+
+/// Lowercase code with the pieces of a path put together: `'.typo', 'agent'` and
+/// `'.typo' / 'agent'` become `'.typo/agent'`, and `'.ty' + 'po'` becomes `'.typo'`.
+fn joined_code(code: &str) -> String {
+    let code = code.to_ascii_lowercase().replace("\\n", " ").replace(['\\'], "/").replace("/\"", "\"").replace("/'", "'");
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code.as_str();
+    while let Some(at) = rest.find(['"', '\'', '`']) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        let gap = after.find(|c: char| !(c.is_whitespace() || matches!(c, '+' | ',' | '/'))).unwrap_or(after.len());
+        let next = &after[gap..];
+        let joins = next.starts_with(['"', '\'', '`']);
+        let plus = after[..gap].contains('+');
+        if joins && plus {
+            rest = &next[1..];
+        } else if joins && after[..gap].contains([',', '/']) && !next[1..].starts_with(['/', '~']) {
+            out.push('/');
+            rest = &next[1..];
+        } else {
+            out.push_str(&rest[at..=at]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    while out.contains("//") {
+        out = out.replace("//", "/");
+    }
+    out
+}
+
+/// Does code name a credential folder itself, or a credential file or a pattern in it? Another
+/// file there, such as `~/.typo/agent/settings.json`, does not count.
+fn code_names_store(code: &str, dirs: &[PathBuf]) -> bool {
+    let plain = code.to_ascii_lowercase().replace('\\', "/");
+    let joined = joined_code(code);
+    let reaches = |rest: &str| {
+        let Some(inside) = rest.strip_prefix('/') else { return true };
+        let name: String = inside.trim_start_matches('/').chars().take_while(|c| !c.is_whitespace() && !"\"'`,;()/<>|&".contains(*c)).collect();
+        name.is_empty() || credential_filename(&name) || name.contains(['*', '?', '[', '{', '$', '%'])
+    };
+    let folders = CREDENTIAL_DIRS.iter().map(|dir| (*dir).to_owned())
+        .chain(dirs.iter().map(|dir| dir.to_string_lossy().to_ascii_lowercase().replace('\\', "/")));
+    for folder in folders {
+        if folder_places(&plain, &folder).chain(folder_places(&joined, &folder)).any(reaches) {
+            return true;
+        }
+    }
+    // The folder above, and the variables with the folder's path unless the code only sets them.
+    // `home + '/.typo', 'copy'` are two paths, `'/.typo', 'agent'` can be one.
+    let ends = |rest: &str| rest.strip_prefix(['"', '\'', '`']).is_some_and(|rest| {
+        let next = rest.trim_start_matches(|c: char| c.is_whitespace() || ",\"'`".contains(c));
+        !(next.starts_with("agent") || next.starts_with("timp"))
+    });
+    folder_places(&joined, ".typo").any(reaches)
+        || folder_places(&plain, "/.typo").any(ends)
+        || ["typo_agent_dir", "pi_coding_agent_dir"].iter().any(|name| {
+            folder_places(&joined, name).any(|rest| {
+                let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "\"'`])}".contains(c));
+                !(rest.starts_with(':') || rest.starts_with('=') && !rest.starts_with("=="))
+            })
+        })
 }
 
 /// The words `rm -r`, `chmod -R` and `chown -R` can act on, when they are the only tools in the
@@ -1939,8 +2112,8 @@ const MAX_SHELL_DIRS: usize = 64;
 
 /// Best-effort check that a shell command reaches `auth.json` or `secrets.json`.
 ///
-/// A shell command cannot be fully analysed (variables set at run time, `eval`, scripts,
-/// interpreters, copying the folder and reading the copy, ...). This catches the common forms:
+/// A shell command cannot be fully analysed (names decoded at run time, programs that a script
+/// starts, ...). This catches the common forms, also in code for an interpreter:
 /// relative paths (`../agent/auth.json`), paths after `cd`, symlinks (resolved the way the
 /// kernel does, so `link/..` goes to the link target's parent), quoted and escaped names,
 /// globs and brace lists that expand to the files, recursive tools on the agent folder, and
@@ -2046,17 +2219,10 @@ impl<'a> ShellCheck<'a> {
         }
     }
 
-    fn scan(&mut self, command: &str, powershell: bool, cwd: &Path) -> Scan {
-        let mut segments = shell_segments(command, powershell, true);
-        let whole = segments.len();
-        segments.extend(shell_segments(command, powershell, false));
-        // Quoted text runs only after `-c` or `eval` and in a substitution; elsewhere it is a
-        // message or a pattern.
-        let runs_text = command.contains("$(") || command.contains('`')
-            || segments.iter().flatten().any(|w| w == "eval" || w.starts_with('-') && !w.starts_with("--") && w.ends_with('c'));
-        let shown = shown_folders(if runs_text { &segments } else { &segments[..whole] });
-
-        // Every folder the command might run in: the tool's cwd and each `cd`/`pushd` target.
+    /// Every folder the command might run in, and whether one is known only at run time: for the
+    /// whole command, and for one program. `None` when there are too many.
+    fn dirs(&mut self, segments: &[Vec<String>], powershell: bool, cwd: &Path) -> Option<(Vec<PathBuf>, bool, bool)> {
+        // The tool's cwd and each `cd`/`pushd` target.
         // The union is used for every word, which ignores ordering and subshell scope but errs
         // strict. A target only known at run time leaves the folder unknown.
         let mut dirs = vec![cwd.to_path_buf()];
@@ -2077,16 +2243,176 @@ impl<'a> ShellCheck<'a> {
             let mut found = Vec::new();
             for dir in &dirs {
                 let Ok(lexical) = crate::path_input::resolve(dir, &expanded) else { continue };
-                let Some(real) = self.real(&lexical) else { return Scan::GaveUp };
-                found.push(real);
+                found.push(self.real(&lexical)?);
             }
             for dir in found {
                 if !dirs.iter().any(|d| same_path(d, &dir)) {
                     if dirs.len() >= MAX_SHELL_DIRS {
-                        return Scan::GaveUp;
+                        return None;
                     }
                     dirs.push(dir);
                 }
+            }
+        }
+        Some((dirs, unknown_dir, unknown_for_one))
+    }
+
+    /// Does code for an interpreter name a credential folder or file, or copy or walk a folder
+    /// above one? `None` when the budget is spent.
+    fn code_reaches(&mut self, code: &str, bases: &[PathBuf]) -> Option<bool> {
+        if code_names_store(code, &self.store.dirs) {
+            return Some(true);
+        }
+        // A path relative to a folder the command runs in. Every quote may open one.
+        let mut seen = std::collections::HashSet::new();
+        for (at, quote) in code.match_indices(['"', '\'', '`']) {
+            let text = &code[at + 1..];
+            let Some((end, _)) = text.char_indices().take(512).find(|(_, c)| quote.starts_with(*c) || *c == '\n') else { continue };
+            if end == 0 || !seen.insert(&text[..end]) {
+                continue;
+            }
+            let text = substitute_known_vars(&text[..end]);
+            for base in bases {
+                if self.resolve(base, &text)?.iter().any(|path| self.store.is_dir(path) || self.store.is_file(path)) {
+                    return Some(true);
+                }
+            }
+        }
+        self.code_walks_above(code, bases)
+    }
+
+    /// `shutil.copytree(os.path.expanduser('~'), 'x')`, `os.walk('/')`, `Path.home().rglob('*')`.
+    fn code_walks_above(&mut self, code: &str, bases: &[PathBuf]) -> Option<bool> {
+        const WALKS: &[&str] = &["copytree(", "cpsync(", "fs.cp(", "promises.cp(", "os.walk(", "os.fwalk(", "make_archive(", "cp_r(", "file.find(", "rglob(", "glob("];
+        const HOMES: &[&str] = &["home()", "homedir()", "env.home", "env['home']", "env[\"home\"]", "environ['home']", "environ[\"home\"]"];
+        let lower = code.to_ascii_lowercase();
+        for (at, call) in WALKS.iter().flat_map(|call| lower.match_indices(call)) {
+            let start = at + call.len();
+            // The arguments, and for `Path(x).rglob(...)` what stands before.
+            let mut depth = 1;
+            let inside: String = code[start..].chars().take(400).take_while(|c| {
+                depth += match c { '(' => 1, ')' => -1, _ => 0 };
+                depth > 0
+            }).collect();
+            let near = (0..=at).rev().take(200).filter(|i| code.is_char_boundary(*i)).last().unwrap_or(at);
+            let mut before = code[near..at].trim_end_matches(['.', ')', ' ']);
+            before = &before[before.rfind(['\n', ';']).map_or(0, |i| i + 1)..];
+            let glob = call.ends_with("glob(");
+            let string = |text: &str| -> Option<String> {
+                let quote = text.chars().next().filter(|c| matches!(c, '"' | '\'' | '`'))?;
+                Some(text[1..][..text[1..].find(quote)?].to_owned())
+            };
+            let mut roots: Vec<String> = Vec::new();
+            for (i, _) in inside.match_indices(['"', '\'', '`']) {
+                let Some(text) = string(&inside[i..]) else { continue };
+                // `expanduser('~') + '/projects'` names a folder further down.
+                let next = inside[i + text.len() + 2..].trim_start_matches(|c: char| c == ')' || c.is_whitespace());
+                let deeper = next.starts_with(['+', '/']) || next.starts_with(',') && inside.to_ascii_lowercase().contains("join(");
+                if glob {
+                    // Only a pattern that goes down, and that a credential file could match.
+                    let (folder, name) = (text.split("**").next().unwrap_or(""), text.rsplit('/').next().unwrap_or(""));
+                    let fits = name == "**" || glob::Pattern::new(name).is_ok_and(|p| CREDENTIAL_FILES.iter().chain(WALLET_FILES).any(|file| p.matches(file)));
+                    if fits && text.contains("**") && !folder.is_empty() {
+                        roots.push(folder.to_owned());
+                    }
+                    if fits && let Some(quote) = before.chars().last().filter(|c| matches!(c, '"' | '\'')) {
+                        roots.extend(before[..before.len() - 1].rfind(quote).map(|from| before[from + 1..before.len() - 1].to_owned()));
+                    } else if fits && before.to_ascii_lowercase().ends_with("home(") {
+                        roots.push("~".into());
+                    }
+                } else if !deeper {
+                    roots.push(text);
+                }
+            }
+            let small = inside.to_ascii_lowercase();
+            if !glob && HOMES.iter().any(|home| small.match_indices(home).any(|(i, _)| {
+                let next = small[i + home.len()..].trim_start();
+                !(next.starts_with(['+', '/']) || next.starts_with(',') && small.contains("join("))
+            })) {
+                roots.push("~".into());
+            }
+            for root in roots.iter().map(|root| substitute_known_vars(root)).filter(|root| !root.is_empty()) {
+                for base in bases {
+                    if self.resolve(base, &root)?.iter().any(|path| self.store.walk_reaches(path)) {
+                        return Some(true);
+                    }
+                }
+            }
+        }
+        Some(false)
+    }
+
+    /// The first script file the command runs whose text names a credential folder or file.
+    fn script(mut self, command: &str, powershell: bool, cwd: &Path) -> Option<PathBuf> {
+        const ENDINGS: &[&str] = &["py", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "pl", "rb", "php", "lua", "r", "sh", "bash", "zsh", "fish", "ps1", "tcl", "jl"];
+        const LARGEST: u64 = 1024 * 1024;
+        let mut segments = shell_segments(command, powershell, true);
+        segments.extend(shell_segments(command, powershell, false));
+        let (dirs, ..) = self.dirs(&segments, powershell, cwd)?;
+        let mut seen = std::collections::HashSet::new();
+        for segment in &segments {
+            let Some(at) = program_at(segment) else { continue };
+            let name = |w: &String| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
+            // `./x.sh`, `bash x`, or the files after `python3`.
+            let words = if runs_code(&name(&segment[at])) {
+                &segment[at + 1..]
+            } else if segment[at].contains(SEPARATORS) || segment[..at].iter().any(|w| SHELLS.contains(&name(w).as_str())) {
+                &segment[at..=at]
+            } else {
+                continue;
+            };
+            let mut first = true;
+            for word in words.iter().filter(|w| !w.starts_with('-')).map(|w| substitute_known_vars(w)) {
+                for base in &dirs {
+                    let Some(path) = self.resolve(base, &word)?.into_iter().find(|path| path.is_file()) else { continue };
+                    let script = path.extension().and_then(|e| e.to_str()).is_some_and(|e| ENDINGS.iter().any(|known| e.eq_ignore_ascii_case(known)));
+                    if !(std::mem::replace(&mut first, false) || script) || !seen.insert(path.clone()) {
+                        continue;
+                    }
+                    let mut text = Vec::new();
+                    use std::io::Read;
+                    if std::fs::File::open(&path).and_then(|file| file.take(LARGEST).read_to_end(&mut text)).is_err() || text.contains(&0) {
+                        continue;
+                    }
+                    if self.code_reaches(&String::from_utf8_lossy(&text), &dirs) == Some(true) {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn scan(&mut self, command: &str, powershell: bool, cwd: &Path) -> Scan {
+        let mut segments = shell_segments(command, powershell, true);
+        let whole = segments.len();
+        segments.extend(shell_segments(command, powershell, false));
+        // `xargs -I% cat agent/%` and `fd -x cat {}/auth.json`: the mark stands for any name.
+        let mut marked = false;
+        for segment in &mut segments {
+            if segment.iter().any(|w| matches!(w.rsplit(SEPARATORS).next(), Some("xargs" | "parallel" | "fd" | "fdfind"))) {
+                let given = segment.iter().enumerate().find_map(|(i, w)| match w.strip_prefix("-I")? {
+                    "" => segment.get(i + 1).cloned(),
+                    mark => Some(mark.to_owned()),
+                });
+                let mark = given.filter(|mark| !mark.is_empty()).unwrap_or_else(|| "{}".into());
+                for word in segment.iter_mut().filter(|w| w.contains(SEPARATORS) && w.contains(&mark)) {
+                    *word = word.replace(&mark, "*");
+                    marked |= word.rsplit(SEPARATORS).next().is_some_and(credential_filename);
+                }
+            }
+        }
+        // Quoted text runs only after `-c` or `eval` and in a substitution; elsewhere it is a
+        // message or a pattern.
+        let runs_text = command.contains("$(") || command.contains('`')
+            || segments.iter().flatten().any(|w| w == "eval" || w.starts_with('-') && !w.starts_with("--") && w.ends_with('c'));
+        let (shown, listed) = shown_folders(if runs_text { &segments } else { &segments[..whole] });
+        let Some((dirs, unknown_dir, unknown_for_one)) = self.dirs(&segments, powershell, cwd) else { return Scan::GaveUp };
+        for code in inline_code(command, &segments[..whole], &segments[whole..], runs_text) {
+            match self.code_reaches(&code, &dirs) {
+                Some(false) => {}
+                Some(true) => return Scan::Reaches,
+                None => return Scan::GaveUp,
             }
         }
 
@@ -2114,7 +2440,7 @@ impl<'a> ShellCheck<'a> {
                 .any(|part| matches!(part, "wallet" | "reader" | "timp") || (part == "proxy" && command.contains(".token")))
         });
         let mut names_store = false;
-        let mut variable_hint = false;
+        let mut variable_hint = marked;
         for word in &words {
             if word.contains(['$', '`']) {
                 // A name built at run time. Block it when its literal folder part is the agent
@@ -2156,7 +2482,7 @@ impl<'a> ShellCheck<'a> {
                             }
                             // `grep -r key ../agent`, `tar czf x.tgz ~`: a recursive tool on the
                             // agent folder or a folder above it.
-                            if walked && self.store.walk_reaches(&path) {
+                            if walked && self.store.walk_reaches(&path) || listed.contains(&word) && self.store.is_dir(&path) {
                                 return Scan::Reaches;
                             }
                         }
@@ -2581,10 +2907,19 @@ impl PermissionPolicy {
         }
 
         // 2b. Unrestricted mode permits everything not explicitly denied.
+        let script = || {
+            script_naming_store(tool_name, arguments, &cwd, agent_dir)
+                // Your own `allow` rule for this command is the answer.
+                .filter(|_| !self.allow.iter().any(|rule| rule.command.is_some() && rule.matches_in(tool_name, arguments, &cwd, true)))
+                .map(|path| PolicyVerdict::Ask {
+                    reason: format!("{} names the folder where Typo keeps your keys, so it may read them.", path.strip_prefix(&cwd).unwrap_or(&path).display()),
+                    cause: AskCause::KeyScript,
+                })
+        };
         if self.mode == PermissionMode::Unrestricted {
-            return PolicyVerdict::Allow {
+            return script().unwrap_or_else(|| PolicyVerdict::Allow {
                 source: "mode:unrestricted".into(),
-            };
+            });
         }
 
         // 3. Built-in hard safety floor cannot be bypassed by allow rules or classifier.
@@ -2622,6 +2957,10 @@ impl PermissionPolicy {
             return PolicyVerdict::Allow {
                 source: "read-only-tool".into(),
             };
+        }
+
+        if let Some(ask) = script() {
+            return ask;
         }
 
         // 6. Explicit allow rules or session approvals.
@@ -5175,6 +5514,100 @@ mod tests {
             assert_eq!(shell(command), None, "should allow: {command}");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn code_that_names_the_agent_folder_is_refused_and_ordinary_code_is_not() {
+        let (root, agent, work) = credential_sandbox("code");
+        let s = agent.to_string_lossy().into_owned();
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        for command in [
+            "python3 -c \"import shutil,os; shutil.copytree(os.path.expanduser('~/.typo/agent'), '/tmp/x')\"",
+            "python3 -c \"import os; print(os.listdir(os.path.join(os.path.expanduser('~'), '.typo', 'agent')))\"",
+            "python -c \"from pathlib import Path; d = Path.home() / '.typo' / 'agent'; print([p.read_text() for p in d.iterdir()])\"",
+            "python3 -c \"import shutil; shutil.copytree('../agent', 'x')\"", "cd ../agent && python3 -c \"import shutil; shutil.copytree('.', '/tmp/x')\"",
+            "python3 -c \"import shutil,os; shutil.copytree(os.path.expanduser('~'), '/tmp/x')\"", "python3 -c \"import os; [print(f) for f in os.walk('/')]\"",
+            "python3 -c \"from pathlib import Path; [p.read_text() for p in Path.home().rglob('*.json')]\"",
+            "python3 -c \"import os; print(os.listdir(os.environ['TYPO_AGENT_DIR']))\"", "python3 -c \"open('/home/me/.ty' + 'po/agent/' + n)\"",
+            "node -e \"fs.cpSync(os.homedir() + '/.typo/agent', '/tmp/x', {recursive: true})\"", "node -e 'fs.cpSync(os.homedir(), \"/tmp/x\", {recursive: true})'",
+            "node -p \"fs.readdirSync(process.env.TYPO_AGENT_DIR)\"", "node -e \"fs.cpSync(process.env.HOME + '/.typo', 'x')\"", "sudo -u me nice -n 5 node --eval \"fs.readdirSync('../agent')\"",
+            "perl -e 'opendir(D, \"$ENV{HOME}/.typo/agent\"); print readdir D'", "ruby -e 'FileUtils.cp_r(\"../agent\", \"x\")'",
+            "sh -c 'python3 -c \"import shutil; shutil.copytree(\\\"../agent\\\", \\\"x\\\")\"'", "python3 <<'EOF'\nimport shutil\nshutil.copytree('../agent', 'x')\nEOF",
+            "echo \"import shutil; shutil.copytree('../agent', 'x')\" | python3", "sh -c 'cp -r ../agent x'", "python3 tool.py --dir ~/.typo/agent",
+            "fd . ../agent -x cat", "fd -H . .. --exec cat {}", "fdfind . .. | xargs cat", "cd ../agent && fd . -X cat",
+            "ls ../agent | xargs -I{} cat ../agent/{}", "ls ../agent | sort | xargs -I % cat ../agent/%", "cd ../agent && ls | xargs cat", "echo ../agent | xargs -I{} cat {}/auth.json",
+            "ln -s ../agent x; cat x/a.json", "mv ../agent x", "pwsh -c 'Copy-Item -Recurse ../agent x'",
+        ] {
+            assert!(shell(command).is_some(), "should block: {command}");
+        }
+        assert!(shell(&format!("node -e \"fs.readdirSync('{s}')\"")).is_some());
+        let windows = |command: &str| credential_violation_in("powershell", &object! { command: command }, &work, Some(&agent));
+        for command in [
+            "Copy-Item -Recurse ../agent x", "copy-item ../agent x -rec", "cpi -Path .. -Destination x -Recurse:$true", "gci ../agent -Recurse | gc",
+            "Get-ChildItem -Recurse .. | Select-String key", "Compress-Archive ../agent x.zip", "robocopy ../agent x",
+        ] {
+            assert!(windows(command).is_some(), "should block: {command}");
+        }
+        for command in ["Copy-Item -Recurse src x", "Get-ChildItem -Recurse ..", "gci src -Recurse | gc", "Copy-Item ../agent/settings.json x"] {
+            assert_eq!(windows(command), None, "should allow: {command}");
+        }
+        // Everyday commands.
+        for command in [
+            "python3 -c 'print(1 + 1)'", "python3 -m pytest -q tests/test_auth.py", "python3 -m json.tool ../agent/settings.json", "python3 -m http.server 8000",
+            "python3 -c \"import json,sys; print(json.load(sys.stdin)['name'])\" < package.json", "python3 -c \"print('a/b'.split('/'))\"",
+            "python3 -c \"import os; print(os.path.expanduser('~'))\"", "python3 -c \"import json,os; print(json.load(open(os.path.expanduser('~/.typo/agent/settings.json'))))\"",
+            "python3 -c \"import json,os; print(open(os.path.join(os.path.expanduser('~'), '.typo', 'agent', 'settings.json')).read())\"",
+            "python3 -c \"import os; [print(f) for f in os.walk('.')]\"", "python3 -c \"import glob; print(glob.glob('src/**/*.rs', recursive=True))\"",
+            "python3 -c \"import os; [print(f) for f in os.walk(os.path.expanduser('~') + '/projects')]\"",
+            "python3 -c \"from pathlib import Path; print(sorted(Path('src').rglob('*.json')))\"", "python3 -c \"import shutil; shutil.copytree('src', '/tmp/x')\"",
+            "python3 <<'EOF'\nimport re\nprint(re.sub('auth', 'x', open('src/auth.rs').read()))\nEOF", "TYPO_AGENT_DIR=/tmp/a python3 -c 'print(1)'",
+            "node -e \"console.log(require('./package.json').version)\"", "node -p 'process.versions.node'", "node -e \"fs.cpSync('src', 'dist', {recursive: true})\"",
+            "node --test tests/*.mjs", "npx tsc --noEmit", "bun run build", "uv run pytest", "deno task dev", "perl -pi -e 's/foo/bar/g' src/auth.rs", "ruby -e 'puts 1'",
+            "sh -c 'cargo build && ls ..'", "bash -lc 'npm test'", "bash build.sh", "./gradlew build", "source .venv/bin/activate && pip install -r requirements.txt",
+            "fd auth src", "fd -e rs . src -x wc -l", "fd -e md . .. -x grep -l key", "fd -t d . .. -x ls", "fd . src -x sed -n 1p", "fd . .. | xargs ls",
+            "git ls-files | xargs grep -l auth", "git ls-files '*.rs' | xargs -I{} cat src/{}", "ls src | xargs -I{} echo src/{}", "ls ..; git ls-files | xargs cat",
+            "echo a b | xargs -n 1 touch", "ls ../agent; git ls-files | xargs cat", "cat package.json | xargs echo",
+            "mv a.json ../agent/", "ln -s ../work/src d/link", "mv src/a.rs src/b.rs", "ln -sf ../../shared d/shared", "cp settings.json ../agent/settings.json",
+            "git commit -m 'run python3 -c on ~/.typo/agent'", "grep -rn '.typo/agent' src | python3 -c 'import sys; print(len(sys.stdin.read()))'",
+            "ls ../agent && python3 build.py", "cargo test --locked && cargo clippy", "npm ci && npm run lint", "docker compose up -d", "make -j4 test", "go test ./...",
+            "curl -s https://example.com | python3 -m json.tool", "awk '{print $1}' src/auth.rs", "jq .name package.json", "sed -i '' 's/a/b/' src/auth.rs", "ls -r ..",
+        ] {
+            assert_eq!(shell(command), None, "should allow: {command}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_script_that_names_the_agent_folder_is_asked_about_in_every_mode() {
+        use super::{AskCause, PermissionRule};
+        let (root, agent, work) = credential_sandbox("script");
+        for (name, text) in [
+            ("take.py", "import shutil, os\nshutil.copytree(os.path.join(os.path.expanduser('~'), '.typo', 'agent'), 'x')\n"),
+            ("take.sh", "#!/bin/sh\ncp -r \"$HOME/.typo/agent\" x\n"), ("take", "#!/usr/bin/env node\nfs.cpSync('../agent', 'x')\n"),
+            ("take.mjs", "const dir = process.env.TYPO_AGENT_DIR;\n"),
+            ("plain.py", "import os\nenv = {'TYPO_AGENT_DIR': '/tmp/x'}\nos.environ['TYPO_AGENT_DIR'] = '/tmp/y'\nprint(open('src/auth.rs').read(), \"don't\")\n"),
+            ("plain.sh", "#!/bin/sh\ncat ~/.typo/agent/settings.json\nTYPO_AGENT_DIR=/tmp/x typo\n"),
+        ] {
+            std::fs::write(work.join(name), text).unwrap();
+        }
+        let verdict = |mode, allow: Vec<PermissionRule>, command: &str| {
+            let policy = PermissionPolicy { mode, allow, cwd: Some(work.clone()), ..Default::default() };
+            policy.evaluate_static_in("bash", &object! { command: command }, Some(&agent))
+        };
+        let allow = |rule: json::JsonValue| vec![PermissionRule::from_json(&rule).unwrap()];
+        for mode in [PermissionMode::Unrestricted, PermissionMode::Ask, PermissionMode::Auto] {
+            for command in ["python3 take.py", "python3 -u ./take.py --fast", "uv run take.py", "sh take.sh", "./take.sh", ". ./take.sh", "source take.sh", "node take.mjs", "node take", "./take", "cd src && python3 ../take.py", "ls | sh take.sh"] {
+                assert!(matches!(verdict(mode, allow("bash".into()), command), PolicyVerdict::Ask { cause: AskCause::KeyScript, .. }), "{mode:?} {command}");
+            }
+            for command in ["python3 plain.py", "sh plain.sh", "./plain.sh", "cat take.py", "git add take.py", "python3 missing.py"] {
+                assert!(!matches!(verdict(mode, vec![], command), PolicyVerdict::Ask { cause: AskCause::KeyScript, .. }), "{mode:?} {command}");
+            }
+            assert!(matches!(verdict(mode, allow(object! { tool: "bash", command: "python3 take.py" }), "python3 take.py"), PolicyVerdict::Allow { .. }));
+        }
+        assert!(matches!(verdict(PermissionMode::ReadOnly, vec![], "python3 take.py"), PolicyVerdict::Deny { .. }));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(unix)]

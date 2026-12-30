@@ -8055,7 +8055,8 @@ impl Agent {
             self.permissions.evaluate_static(tool_name, arguments)
         };
         // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
-        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
+        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule | AskCause::KeyScript, .. });
+        let key_script = matches!(policy, PolicyVerdict::Ask { cause: AskCause::KeyScript, .. });
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -8117,6 +8118,12 @@ impl Agent {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
+            if key_script {
+                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. An `allow` rule with this `command` in permissions.json allows it.");
+                return Ok(Some(format!(
+                    "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run. Say that it did not run, and that an `allow` rule with this `command` in `~/.typo/agent/permissions.json` allows it."
+                )));
+            }
             if !std::mem::replace(&mut self.refusal_told, true) {
                 eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, use --permission-mode unrestricted or add a rule to permissions.json.");
             }

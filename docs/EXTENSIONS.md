@@ -541,7 +541,7 @@ typo list
 typo remove ./my-extensions
 ```
 
-`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them, and `typo extension list` warns about the copy.
+`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`, which Typo reads once the folder is trusted (`/trust`). `typo remove` takes the path you installed or the entry as `typo list` shows it. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them, and `typo extension list` warns about the copy.
 
 ## Differences from Pi
 

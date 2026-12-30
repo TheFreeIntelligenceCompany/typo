@@ -235,3 +235,38 @@ def test_markdown_large_and_deep(case):
                  "|" * 3000 + "\n" + "|-" * 3000 + "|\n" + "|" * 3000, "> - " * 3000, "x" * 200000,
                  "[a]: b\n" * 3000 + "[a]\n" * 100, "# h\n\n" * 5000, "![" * n, "[x](" * n]:
         draw(case, text, 80, timeout=20)
+
+
+def typed(case, program, keys, want):
+    """Press keys in a new interface; wait until a row of the screen reads as wanted."""
+    pane = case.terminal(f"{program}; sleep 60", 80, 24)
+    case.wait_screen(pane, "─────")
+    time.sleep(0.5)
+    for key in keys:
+        case.tmux("send-keys", "-t", pane, "-l", key[1:]) if key.startswith("=") else case.tmux("send-keys", "-t", pane, key)
+        time.sleep(0.1)
+    end = time.monotonic() + 10
+    while True:
+        rows = [row.strip(" ❯│>") for row in case.screen(pane).split("\n")]
+        if want in rows:
+            return
+        assert time.monotonic() < end, f"{program}: no row {want!r} in\n" + case.screen(pane)
+        time.sleep(0.1)
+
+
+def test_keybindings(case):
+    os.makedirs(f"{case.home}/.typo/agent", exist_ok=True)
+    with open(f"{case.home}/.typo/agent/settings.json", "w") as file:
+        json.dump({"tuiMode": "regular", "freeModeAtStartup": False, "permissionMode": "unrestricted"}, file)
+    with open(f"{case.home}/.typo/agent/keybindings.json", "w") as file:
+        json.dump({"tui.editor.cursorLineStart": "ctrl+y", "tui.editor.yank": [],
+                   "deleteToLineEnd": ["ctrl+q", "alt+k"], "tui.editor.deleteWordBackward": 5,
+                   "app.clear": "f"}, file)
+    programs = [TYPO] + ([RUST] if os.path.exists(RUST) else [])
+    for program in programs:
+        # ctrl+y goes to the start; ctrl+k is moved away; ctrl+q cuts; a wrong value keeps ctrl+w
+        typed(case, program, ["=one two", "C-y", "=X", "C-k", "=Y"], "XYone two")
+        typed(case, program, ["=one two", "C-y", "=a", "C-q", "=b"], "ab")
+        typed(case, program, ["=one two", "C-w", "=z"], "one z")
+        # a moved action loses its other default keys too
+        typed(case, program, ["=one", "C-a", "=b"], "oneb")

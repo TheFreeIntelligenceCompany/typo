@@ -8,6 +8,7 @@
 ;   tui_cmds.asm    submitting, slash commands, "!" commands, agent events
 %include "inc/typo.inc"
 %include "src/tui.inc"
+%include "src/screens.inc"
 API ag_rules_note
 
 TCGETS     equ 0x5401
@@ -245,6 +246,11 @@ FUNC tui_key
     call tui_complete_key
     test eax, eax
     jnz .after
+    mov rdi, rbx
+    call scr_remap                  ; keybindings.json
+    test rax, rax
+    jz .after
+    mov rbx, rax
     mov rax, M_CTRL | 'c'
     cmp rbx, rax
     je .ctrl_c

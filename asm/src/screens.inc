@@ -8,3 +8,4 @@ API scr_display_rows
 ; src/screens_md_inline.asm
 API scr_inline
 %endif
+API scr_remap                                                 ; screens_keys.asm

@@ -71,6 +71,8 @@ pub(crate) struct RestorePreview {
     pub summary: String,
     /// Every path a restore would write or remove.
     pub files: Vec<String>,
+    /// Those of `files` that it would remove.
+    pub removals: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -476,6 +478,7 @@ pub(crate) fn preview(
     .join("\n");
     Ok(Some(RestorePreview {
         files: plan.writes.keys().chain(plan.removals.iter()).cloned().collect(),
+        removals: plan.removals.into_iter().collect(),
         checkpoint,
         current_tree_sha: current.tree_sha,
         summary,
@@ -3093,6 +3096,7 @@ mod tests {
         let root = temp_repo();
         let before = large_turn(&root);
         let listed = preview(&root, "large", 1, GO).unwrap().unwrap();
+        assert!(listed.removals.contains("added/new.txt") && !listed.removals.contains("many/8.txt"));
         let undo = |watch: Watch| restore(&root, "large", 1, &listed.current_tree_sha, None, watch).map(|_| ()).map_err(|e| e.to_string());
         // Stopped before the first change, and at every kind of place among them.
         for (what, at) in [("Reading", 5), ("Checking", 5), (RESTORING, 0), (RESTORING, 1), (RESTORING, 300), (RESTORING, 602)] {

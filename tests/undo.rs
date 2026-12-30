@@ -61,7 +61,7 @@ with tempfile.TemporaryDirectory() as temp:
             if select.select([m], [], [], 0.05)[0]: buf.extend(os.read(m, 65536))
         (work / "one.txt").write_text("two\n"); (work / "added.txt").write_text("new\n")
         run("/undo list", "File checkpoints", "#1")
-        run("/undo 1", "Restore project files to checkpoint #1?", "Restore files")
+        run("/undo 1", "Restore project files to checkpoint #1?", "Restore files", "Restore only one.txt", "Remove only added.txt")
         send("\x1b[B\r", "Restored checkpoint #1.")
         assert (work / "one.txt").read_text() == "one\n"
         assert not (work / "added.txt").exists()

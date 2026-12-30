@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: `/undo` says "Remove only" for a file it would delete,** not "Restore only", and then says it removed that file.
 - **Fixed: a large `/undo` no longer looks frozen.** It shows how many files are done, Esc stops it with every file as it was, and Ctrl+C pressed meanwhile no longer closes Typo.
 - **Fixed: `/undo` and checkpoints are much faster with many changed files.** Restoring 3,000 files takes seconds, not minutes.
 - **Fixed: an `/undo` that fails or is stopped also leaves folders as they were,** with their permissions and the empty ones.

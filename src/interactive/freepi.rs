@@ -721,7 +721,10 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let names: Vec<String> = confirmation.files.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
     let mut choices = vec!["Cancel".to_owned(), "Restore files".to_owned()];
     if (2..=6).contains(&names.len()) {
-        choices.extend(names.iter().map(|name| format!("Restore only {name}")));
+        choices.extend(names.iter().zip(&confirmation.files).map(|(name, path)| {
+            let what = if confirmation.removals.contains(path) { "Remove" } else { "Restore" };
+            format!("{what} only {name}")
+        }));
     }
     let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
     let chosen = select_dialog_with_message(
@@ -743,8 +746,11 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let result = watched("Checking files", |watch| {
         checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only, watch)
     })?;
+    let only_removes = only.is_some_and(|path| confirmation.removals.contains(path));
     let only = only.map(|path| strip_ansi_and_controls(path, false));
-    let done = if let Some(only) = only {
+    let done = if let Some(only) = only.as_ref().filter(|_| only_removes) {
+        format!("Removed {only}. /undo back brings it back.")
+    } else if let Some(only) = only {
         let also = match result.removed.len() {
             0 => String::new(),
             1 => " Removed 1 file that was in the way.".to_owned(),

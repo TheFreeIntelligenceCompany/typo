@@ -304,8 +304,28 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
         }
         rows.push((false, lines.join("\n")));
     }
+    if !r.agents.diagnostics.is_empty() {
+        let mut lines = vec!["[Agent files not loaded]".to_owned()];
+        for (path, message) in &r.agents.diagnostics {
+            lines.push(format!("  {}", display_path(path)));
+            lines.push(format!("    {}", printable(message)));
+        }
+        rows.push((false, lines.join("\n")));
+    }
     if let Some(message) = &agent.model_fallback_message {
         rows.push((false, format!("Warning: {}", printable(message))));
     }
     rows
+}
+
+#[cfg(test)]
+mod agent_file_tests {
+    #[test]
+    fn a_broken_agent_file_is_named_at_start_and_when_chosen() {
+        let args = crate::Args { offline: true, no_context_files: true, no_extensions: true, no_session: true, ..Default::default() };
+        let mut agent = crate::agent::Agent::load(&args, None).unwrap();
+        std::sync::Arc::make_mut(&mut agent.prompt_resources).agents.diagnostics.push(("/tmp/bad.md".into(), "unclosed YAML frontmatter".into()));
+        assert!(super::details(&agent).iter().any(|(_, row)| row.contains("bad.md") && row.contains("unclosed YAML frontmatter")));
+        assert!(agent.agent_not_found("bad").contains("was not loaded: unclosed YAML frontmatter"));
+    }
 }

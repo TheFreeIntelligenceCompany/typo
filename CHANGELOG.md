@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a broken agent file is named.** Typo lists it at start with what is wrong, and `/agent` says why it could not be chosen.
 - **Fixed: `/workflow list` names a workflow file it cannot read.** It shows the file and what is wrong with it, so you can correct it.
 - **Fixed: a question from a background agent is shown at once.** Typo now answers it, or asks you, while the prompt is idle. If you are typing, it waits and tells you in one line; send your message and it is read first.
 - **Fixed: Typo knows when background agents have finished.** It no longer says an agent has not reported when it has.

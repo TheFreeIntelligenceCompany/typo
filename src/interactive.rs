@@ -4284,19 +4284,7 @@ fn agent_command(
     if let Some(name) = target.as_deref()
         && agent.prompt_resources.agents.find(name).is_none()
     {
-        let available: Vec<&str> = agent
-            .prompt_resources
-            .agents
-            .modes
-            .iter()
-            .map(|m| m.name.as_str())
-            .collect();
-        let hint = if available.is_empty() {
-            "No agent modes found.".to_owned()
-        } else {
-            format!("Available agents: {}", available.join(", "))
-        };
-        return Err(format!("Agent mode `{name}` not found. {hint}").into());
+        return Err(agent.agent_not_found(name).into());
     }
 
     if keep_history {

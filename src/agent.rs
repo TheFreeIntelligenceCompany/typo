@@ -2000,6 +2000,21 @@ impl Agent {
         ))
     }
 
+    pub(crate) fn agent_not_found(&self, target: &str) -> String {
+        let available: Vec<&str> = self.prompt_resources.agents.modes.iter().map(|m| m.name.as_str()).collect();
+        let hint = if available.is_empty() {
+            "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
+        } else {
+            format!("Available agents: {}", available.join(", "))
+        };
+        // A file of that name that could not be read says why.
+        let why = self.prompt_resources.agents.diagnostics.iter()
+            .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
+            .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
+            .collect::<String>();
+        format!("Agent mode `{target}` not found.{why} {hint}")
+    }
+
     pub fn set_active_agent(
         &mut self,
         name: Option<&str>,
@@ -2008,24 +2023,7 @@ impl Agent {
             None => None,
             Some(target) => {
                 let Some(found) = self.prompt_resources.agents.find(target).cloned() else {
-                    let available: Vec<&str> = self
-                        .prompt_resources
-                        .agents
-                        .modes
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    let hint = if available.is_empty() {
-                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
-                    } else {
-                        format!("Available agents: {}", available.join(", "))
-                    };
-                    // A file of that name that could not be read says why.
-                    let why = self.prompt_resources.agents.diagnostics.iter()
-                        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
-                        .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
-                        .collect::<String>();
-                    return Err(format!("Agent mode `{target}` not found.{why} {hint}").into());
+                    return Err(self.agent_not_found(target).into());
                 };
                 Some(found)
             }

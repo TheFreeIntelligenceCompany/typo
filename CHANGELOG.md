@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a misspelled key in `permissions.json` is reported** at start, on `/permissions reload` and in `/permissions status`, with the rule it is in and what happens to that rule.
 - **Fixed: `typo guide permissions` says that SSH private keys are refused to the file tools only.** A shell command that you allow can read them.
 - **Fixed: a question about an agent's multi-line command says that it has several lines,** not that it holds invisible characters.
 - **Fixed: a folder with only `.pi/coordinators.json` now asks for your trust,** and "Never trust" keeps the file from loading. Such a file can choose the model, tools and prompt.

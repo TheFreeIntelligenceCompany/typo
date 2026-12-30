@@ -3071,7 +3071,7 @@ impl Extensions {
                 )))
                 .into();
         }
-        let mut all = host.request(request, &Cancellation::default(), |_| Ok(()))?;
+        let mut all = host.request(request, &resources.cancel, |_| Ok(()))?;
         all["warnings"] = crate::package_resources::extension_warnings(resources).into();
         if !source_errors.is_empty() {
             if !all["errors"].is_array() {
@@ -3086,7 +3086,7 @@ impl Extensions {
         // errors at this point instead of failing discovery/loading.
         host.request(
             object! {op:"bind_core"},
-            &Cancellation::default(),
+            &resources.cancel,
             |_| Ok(()),
         )?;
         Ok((Some(host), all))

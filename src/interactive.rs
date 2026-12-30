@@ -2380,7 +2380,8 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
         (Some("add"), ..) => return Err("Usage: /mcp add <name> <command or URL>".into()),
         _ => return Err("Usage: /mcp remove <name>".into()),
     };
-    agent.reload(args, sink)?;
+    run_extension("Reloading · Esc to stop", &sink.cancel, || agent.reload(args, sink))
+        .map_err(|error| format!("{message}\n{error}"))?;
     agent.settle_mcp(sink)?;
     let mut message = message;
     // Whether it works is the next thing to know.
@@ -3421,18 +3422,8 @@ fn command(
                 });
                 return Ok(true);
             }
-            // Loading extensions can take up to 30 seconds with the keyboard not read.
-            #[cfg(any(unix, windows))]
-            let before = crate::working_indicator::swap_message("Reloading…");
-            #[cfg(any(unix, windows))]
-            crate::working_indicator::active(true)?;
-            let reloaded = agent.reload(args, sink);
-            #[cfg(any(unix, windows))]
-            {
-                crate::working_indicator::active(false)?;
-                crate::working_indicator::swap_message(&before);
-            }
-            reloaded.map_err(|error| -> Error {
+            // Loading extensions can take up to 30 seconds.
+            run_extension("Reloading · Esc to stop", &sink.cancel, || agent.reload(args, sink)).map_err(|error| -> Error {
                 let error = error.to_string();
                 if error.contains("Failed to load extension") {
                     let error = error.replace("\": Failed to load extension: ", "\": ");

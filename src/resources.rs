@@ -1274,6 +1274,8 @@ pub struct Resources {
     pub(crate) extension_sources: Vec<String>,
     /// A `/reload` keeps going when an `-e` path has since disappeared.
     pub(crate) reloading: bool,
+    /// Ends the wait for extensions that are loading.
+    pub(crate) cancel: crate::provider::Cancellation,
     no_extensions: bool,
     pub(crate) unavailable_packages:
         std::collections::HashMap<&'static str, std::collections::HashSet<String>>,
@@ -1304,6 +1306,7 @@ impl Resources {
             runtime_key: None,
             extension_sources,
             reloading: false,
+            cancel: Default::default(),
             no_extensions: false,
             unavailable_packages: std::collections::HashMap::new(),
             bootstrap_host: None,
@@ -1557,6 +1560,7 @@ impl Resources {
         let mut resources = Self {
             runtime_key: None,
             reloading: false,
+            cancel: Default::default(),
             no_extensions: args.is_some_and(|a| a.no_extensions),
             extension_sources: args.map(|a| a.extension.clone()).unwrap_or_default(),
             cwd,

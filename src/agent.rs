@@ -1194,6 +1194,7 @@ fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
         || provider == crate::freepi::PROVIDER_ID && crate::freepi::catalog::alias_target(id).is_some_and(has))
 }
 
+const RELOAD_STOPPED: &str = "Stopped. Nothing was reloaded: the settings, extensions, skills and MCP servers from before are still in use. /reload tries again.";
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -3133,7 +3134,18 @@ impl Agent {
         (shutdown, start)
     }
 
+    /// Esc before everything is loaded leaves the session as it was. After that it only ends the
+    /// wait for the extensions' own handlers.
     pub fn reload(&mut self, args: &Args, sink: &Events) -> Result<(), Error> {
+        let cancel = if sink.cancel.aborted() { Default::default() } else { sink.cancel.clone() };
+        let mut loaded = false;
+        let result = self.reload_until(args, &cancel, &mut loaded, sink);
+        if result.is_err() && !loaded && cancel.aborted() {
+            return Err(RELOAD_STOPPED.into());
+        }
+        result
+    }
+    fn reload_until(&mut self, args: &Args, cancel: &crate::provider::Cancellation, loaded: &mut bool, sink: &Events) -> Result<(), Error> {
         let previous = self.extension_commands().settings_snapshot();
         let mut resources = resources::Resources::session_settings(
             &self.settings.shell.cwd,
@@ -3159,6 +3171,7 @@ impl Agent {
             resources.register_inline_provider(&conn.provider, config);
         }
         resources.reloading = true;
+        resources.cancel = cancel.clone();
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let configured = resources.initial_tool_names(args);
@@ -3198,6 +3211,10 @@ impl Agent {
             self.session.as_ref(),
             resources.effective_settings(),
         )?;
+        if cancel.aborted() {
+            return Err(RELOAD_STOPPED.into());
+        }
+        *loaded = true;
         self.session_event(object! {"type":"session_shutdown",reason:"reload"}, sink)?;
         let tools_expanded = self.settings.transcript_display.lock().unwrap().expanded;
         self.mcp = mcp;
@@ -13461,6 +13478,31 @@ mod replacement_permission_tests {
         assert!(took < std::time::Duration::from_secs(10), "{took:?}");
         assert_eq!(agent.session.as_ref().unwrap().header["id"], id);
         assert!(!root.join("started").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn esc_while_an_extension_loads_leaves_everything_as_it_was() {
+        let root = std::env::temp_dir().join(format!("typo-reload-esc-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("slow.js"), "export default async () => { await new Promise(done => setTimeout(done, 25000)); };\n").unwrap();
+        let mut agent = load(&root);
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            extension: vec![root.join("slow.js").to_string_lossy().into_owned()],
+            project_trust_override: Some(true),
+            ..Args::default()
+        };
+        let before = agent.definitions.dump();
+        let took = with_esc(1500, |sink| {
+            let error = agent.reload(&args, sink).unwrap_err().to_string();
+            assert_eq!(error, RELOAD_STOPPED);
+        });
+        assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+        assert_eq!(agent.definitions.dump(), before);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -254,7 +254,9 @@ impl Hooks {
         if !shell_lines.is_empty() {
             let ends = if self.own_work { "this ends" } else { "the reply ends" };
             rows.push(crate::editor_layout::status_line(
-                &dim(if shell_lines.len() == 1 {
+                &dim(if shell_lines.len() == 1 && !shell_lines[0].starts_with(['!', '/']) {
+                    format!("↳ Sent when {ends} · {} to edit", self.hint)
+                } else if shell_lines.len() == 1 {
                     format!("↳ Your own command, runs when {ends} · {} to edit", self.hint)
                 } else {
                     format!("↳ In this order when {ends} · {} to edit the last", self.hint)
@@ -453,6 +455,19 @@ fn stop_queued_lines(commands: &mut Vec<String>, box_empty: bool) -> (Option<Str
     let mut lines = std::mem::take(commands);
     let back = if box_empty && lines.len() == 1 { lines.pop() } else { None };
     (back, lines)
+}
+
+/// What a failed reply says about what waited for it.
+fn held_note(in_box: bool, not_run: &[String]) -> Option<String> {
+    let mut note = String::new();
+    if in_box {
+        note.push_str(" What was waiting is back in the message box, not sent.");
+    }
+    if !not_run.is_empty() {
+        let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();
+        note.push_str(&format!(" Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · ")));
+    }
+    (!note.is_empty()).then(|| format!("The reply failed.{note}"))
 }
 
 fn put_back(text: String) -> EditorChange {
@@ -934,7 +949,7 @@ pub(crate) fn apply_progress_rewrites(stream: &mut Vec<u8>) -> usize {
     rewind
 }
 
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     crate::interactive::transcript::renderer_text(text).replace(['\t', '\r', '\n'], " ")
 }
 
@@ -1121,24 +1136,35 @@ pub(crate) fn run(
         progress?;
         Ok(reply)
     });
-    // The chat said ↑ brings the message back, so it must be newer than lines entered since.
-    if sink.take_resend_offer() {
-        editor.recall_next(&sent);
-    }
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();
         let mut draft = hooks.draft.lock().unwrap();
         let mut queued = std::mem::take(&mut draft.declined_prompts);
         // A failed reply sends nothing more: what waited goes back to the box, unsent.
-        if hooks.cancel.aborted() || result.is_err() && !hooks.own_work {
+        if hooks.cancel.aborted() {
             queued.extend(remaining);
+        } else if result.is_err() && !hooks.own_work {
+            let box_empty = draft.changes.is_empty() && format!("{}{}", draft.before, draft.after).trim().is_empty();
+            let messages = take_messages(&mut commands, |line| is_message(editor, line));
+            queued.extend(remaining);
+            queued.extend(messages);
+            let (back, not_run) = stop_queued_lines(&mut commands, box_empty && queued.is_empty());
+            queued.extend(back);
+            not_run.iter().for_each(|line| editor.recall_next(line));
+            if let Some(note) = held_note(!queued.is_empty(), &not_run) {
+                editor.show_status(&note);
+            }
         } else {
             // The agent may have completed its last queue check just before Enter. A message
             // joins the queue only while no command waits, so all of these were entered first.
             commands.splice(0..0, remaining);
         }
         editor.finish_turn_input(&mut draft, queued.join("\n\n"));
+    }
+    // The chat said ↑ brings the message back, so it must be newer than lines entered since.
+    if sink.take_resend_offer() {
+        editor.recall_next(&sent);
     }
     if installing {
         sink.queue = None;
@@ -1647,6 +1673,15 @@ mod shell_line_tests {
         assert_eq!(commands, ["!ls", "/model"]);
         let Some((crate::events::EditorChange::Restore { text, .. }, 3)) = hooks.restore(later, "a draft") else { panic!() };
         assert_eq!(text, "one\n\ntwo\n\nthree\n\na draft");
+    }
+
+    #[test]
+    fn a_failed_reply_says_where_everything_that_waited_is() {
+        assert_eq!(super::held_note(false, &[]), None);
+        let note = super::held_note(true, &["!ls".to_owned(), "/model x".to_owned()]).unwrap();
+        for text in ["The reply failed.", "back in the message box, not sent", "Not run: !ls · /model x."] {
+            assert!(note.contains(text), "{text}: {note}");
+        }
     }
 
     /// A line entered during a reply comes back alone, never joined with a message, and Esc

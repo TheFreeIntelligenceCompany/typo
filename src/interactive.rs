@@ -2065,6 +2065,22 @@ fn wait_in_turn(editor: &mut crate::editor::Editor, pending: &mut std::collectio
     editor.waiting_lines = pending.drain(..).collect();
 }
 
+/// A message was not sent or its reply failed: what waits behind it, also the prompts of the
+/// command line, does not run by itself. It is named, and ↑ finds it.
+#[cfg(any(unix, windows))]
+fn hold_waiting(editor: &mut crate::editor::Editor, fullscreen: bool, waiting: impl Iterator<Item = String>) {
+    let lines: Vec<String> = waiting.collect();
+    if lines.is_empty() {
+        return;
+    }
+    lines.iter().for_each(|line| editor.recall_next(line));
+    let named: Vec<_> = lines.iter().map(|line| crate::turn_input::one_line(line)).collect();
+    emit_notice(fullscreen, printable(&format!(
+        "Not sent or run, because the message before did not go through: {}. Press ↑ in an empty message box to find it again.",
+        named.join(" · ")
+    )));
+}
+
 /// The working line of a command that takes long and runs like a turn: the message box stays
 /// live, lines entered meanwhile are queued, and Esc stops it.
 pub(crate) fn long_command(line: &str) -> Option<&'static str> {
@@ -7003,6 +7019,8 @@ pub fn run(
                             // What was typed after it stays in the box to be corrected.
                             if trimmed != cmd_word {
                                 sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                                #[cfg(any(unix, windows))]
+                                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                             }
                             let mut msg = suggestion.unwrap_or_else(|| {
                                 format!("Unknown command \"{cmd_word}\". Type /help to see commands.")
@@ -7031,6 +7049,7 @@ pub fn run(
                         {
                             unsent_path = Some(line.to_owned());
                             sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                            hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                             let warning = crate::canvas::warning(&notice_block(&format!(
                                 "No file at {}. Fix the path, or press Enter again to send it as plain text.",
                                 printable(&path)
@@ -7111,6 +7130,7 @@ pub fn run(
                 let kept = without_typed_command(&line, kept_message.as_deref()).to_owned();
                 sink.edit_draft(crate::events::EditorChange::Set(kept.clone()));
                 kept_message = Some(kept);
+                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                 match connected {
                     // Saving a server without a model leaves nothing to send to yet.
                     Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
@@ -7132,6 +7152,7 @@ pub fn run(
                 && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
             {
                 sink.edit_draft(crate::events::EditorChange::Set(line));
+                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                 emit_notice(fullscreen, "Your message is still in the box. Choose a model with Ctrl+L, then press Enter.");
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
@@ -7222,6 +7243,7 @@ pub fn run(
                         emit_notice(fullscreen, "The goal has not started. Press Enter to try again.");
                     }
                     sink.edit_draft(crate::events::EditorChange::Set(unstarted.unwrap_or(line)));
+                    hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                     if let Err(error) = decision {
                         emit_notice(fullscreen, strip_ansi_and_controls(&error.to_string(), true));
                     }
@@ -7254,7 +7276,10 @@ pub fn run(
                 if let Some(line) = unsent
                     && turn.as_ref().is_ok_and(|turn| turn.result.is_err())
                 {
-                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                    // In front of what waited behind it, which is there already.
+                    let draft = sink.editor_context();
+                    let draft = format!("{}{}", draft["before"].as_str().unwrap_or(""), draft["after"].as_str().unwrap_or(""));
+                    sink.edit_draft(crate::events::EditorChange::Set(crate::turn_input::restored_editor_text(line, &draft)));
                 }
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
@@ -7309,6 +7334,9 @@ pub fn run(
             } else {
                 None
             };
+            if result.is_err() || sink.cancel.aborted() {
+                hold_waiting(&mut editor, fullscreen, initial.by_ref());
+            }
             // Fullscreen queues notices; show them now, not after the next command.
             flush_notices(&mut editor);
         }

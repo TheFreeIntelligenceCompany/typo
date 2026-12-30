@@ -8,6 +8,7 @@
 - **Fixed: `Esc` stops `/reload` while it waits.** Before everything is loaded nothing changes; after that Typo goes on without waiting for your extensions, and says so.
 - **Fixed: in the inline chat, messages from hooks stay on screen when an extension changes the session.**
 - **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.
+- **Fixed: after a failed reply nothing that waited runs by itself.** Messages go back to the message box, waiting commands, `!` lines and further command-line prompts are named and `↑` finds them, and Typo says so.
 
 ## 0.1.57
 

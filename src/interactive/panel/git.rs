@@ -47,6 +47,8 @@ impl File {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Status {
     pub branch: String,
+    /// A merge waits for its commit.
+    pub merging: bool,
     pub files: Vec<File>,
     /// Files past `MAX_FILES`.
     pub more: usize,
@@ -77,6 +79,46 @@ pub(crate) enum Job {
     Commit(String, bool),
 }
 
+static WORKER: Mutex<Option<(PathBuf, Git)>> = Mutex::new(None);
+/// How long leaving waits for a commit that is still running.
+const EXIT_WAIT: Duration = Duration::from_secs(30);
+
+/// Leaving ends every command. A commit still running gets a while to finish first,
+/// and the person is told what became of it.
+pub(crate) fn finish_commit_before_exit() {
+    let git = WORKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, git)| git.clone());
+    let Some(git) = git else { return };
+    let running = || git.state().working == Some(COMMITTING);
+    // A signal means leave now: a stuck hook must not keep Typo open.
+    if !running() || crate::terminal::process_signal() != 0 {
+        return;
+    }
+    eprintln!("A commit is still running. Waiting up to {} seconds for it; Ctrl+C stops it.", EXIT_WAIT.as_secs());
+    let wait = |limit: Duration| {
+        let started = Instant::now();
+        while running() && started.elapsed() < limit && crate::terminal::process_signal() == 0 {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    wait(EXIT_WAIT);
+    let stopped = running();
+    if stopped {
+        // Ending the commit lets the worker unstage what it staged for it.
+        #[cfg(unix)]
+        crate::proc::end_running();
+        wait(Duration::from_secs(5));
+    }
+    let state = git.state();
+    match (&state.refused, &state.notice) {
+        _ if stopped => eprintln!("The commit was stopped before it finished. Run `git status` to see what is committed or staged."),
+        (Some(why), _) => eprintln!("{}", crate::interactive::strip_ansi_and_controls(why, true)),
+        (None, Some((_, said))) => eprintln!("{said}"),
+        _ => {}
+    }
+}
+
+pub(crate) const COMMITTING: &str = "Committing…";
+
 #[derive(Clone)]
 pub(crate) struct Git {
     jobs: mpsc::Sender<Job>,
@@ -91,7 +133,6 @@ impl Git {
     /// The worker for this folder. It outlives the panel, so a commit whose hooks are
     /// still running reports its result when the panel is opened again.
     pub(crate) fn of(cwd: &Path) -> Self {
-        static WORKER: Mutex<Option<(PathBuf, Git)>> = Mutex::new(None);
         let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
         match &*worker {
             Some((folder, git)) if folder == cwd => git.clone(),
@@ -169,7 +210,7 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
             let result = stage_file(cwd, &path, stage);
             let mut state = lock(state);
             state.read_at = None;
-            state.notice = result.err().map(|e| (Tone::Bad, e.to_string()));
+            state.notice = result.err().map(|e| (Tone::Bad, e.to_string().lines().take(3).collect::<Vec<_>>().join(" · ")));
         }
         Job::Commit(message, staged_only) => {
             let result = commit(cwd, &message, staged_only);
@@ -182,7 +223,7 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
                     (Tone::Good, format!("Committed {id}."))
                 }
                 Err(e) => {
-                    state.refused = Some(format!("Not committed: {e}"));
+                    state.refused = Some(format!("Not committed: {}", ends(&e.to_string())));
                     (Tone::Bad, "Not committed. C shows why and keeps your message.".to_owned())
                 }
             });
@@ -198,6 +239,15 @@ fn stage_file(cwd: &Path, path: &str, stage: bool) -> Result<(), Error> {
     let old = read_status(cwd)?.files.into_iter().find(|f| f.path == path).and_then(|f| f.old);
     let paths: Vec<&str> = std::iter::once(path).chain(old.as_deref()).collect();
     change(cwd, &["reset", "-q", "--"], &paths, "", COMMIT_TIMEOUT).map(drop)
+}
+
+/// The first line and the last eight: test and lint runners say what failed at the end.
+fn ends(said: &str) -> String {
+    let mut lines: Vec<&str> = said.lines().collect();
+    if lines.len() > 9 {
+        lines.splice(1..lines.len() - 8, ["…"]);
+    }
+    lines.join("\n")
 }
 
 fn explain(error: &str) -> String {
@@ -216,6 +266,10 @@ fn read_status(cwd: &Path) -> Result<Status, Error> {
     let (git, _) = ReadOnly::at_root(cwd)?;
     let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal", SHALLOW], 4 << 20)?;
     let mut status = parse_status(&text);
+    status.merging = git.run(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], 256).is_ok();
+    if status.merging {
+        status.branch.push_str(" · merge in progress");
+    }
     // Before the first commit there is no HEAD to compare with or list.
     if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", SHALLOW], 1 << 20) {
         add_counts(&mut status.files, &counts);
@@ -405,10 +459,11 @@ fn change(cwd: &Path, args: &[&str], paths: &[&str], stdin: &str, timeout: Durat
     cmd.env("GIT_TERMINAL_PROMPT", "0").env("GIT_EDITOR", "true");
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    let out = crate::proc::capture(cmd, stdin, timeout, 64 * 1024).map_err(|e| format!("git {e}"))?;
+    // Output past the limit is lost from the end, which is where a hook says what failed.
+    let out = crate::proc::capture(cmd, stdin, timeout, 4 << 20).map_err(|e| format!("git {e}"))?;
     if out.code != Some(0) {
         let said = if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr };
-        let said = said.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).take(3).collect::<Vec<_>>().join(" · ");
+        let said = said.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("hint:")).collect::<Vec<_>>().join("\n");
         return Err(if said.is_empty() { "git stopped without saying why".into() } else { said.into() });
     }
     Ok(out.stdout)
@@ -556,7 +611,29 @@ mod tests {
         std::fs::write(dir.join("one.txt"), "both\n").unwrap();
         stage("one.txt", true);
         commit(&dir, "merge", true).unwrap();
+        // A merge resolved to what HEAD has leaves no changed file, and still needs its commit.
+        git(&["checkout", "-q", "-b", "other"]);
+        std::fs::write(dir.join("one.txt"), "other\n").unwrap();
+        commit(&dir, "other", false).unwrap();
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(dir.join("one.txt"), "mine\n").unwrap();
+        commit(&dir, "mine", false).unwrap();
+        assert!(!std::process::Command::new("git").current_dir(&dir).args(["merge", "-q", "other"]).output().unwrap().status.success());
+        git(&["checkout", "-q", "--ours", "one.txt"]);
+        stage("one.txt", true);
+        let s = read_status(&dir).unwrap();
+        assert!(s.files.is_empty() && s.merging && s.branch.ends_with("merge in progress"));
+        commit(&dir, "conclude", false).unwrap();
+        assert!(!read_status(&dir).unwrap().merging);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_long_refusal_keeps_its_first_line_and_its_end() {
+        let said: Vec<String> = (1..=30).map(|n| format!("line {n}")).collect();
+        let shown = ends(&said.join("\n"));
+        assert_eq!(shown.lines().take(3).collect::<Vec<_>>(), ["line 1", "…", "line 23"]);
+        assert_eq!((shown.lines().count(), shown.lines().last()), (10, Some("line 30")));
     }
 
     #[cfg(unix)]

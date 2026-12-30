@@ -22,6 +22,7 @@ mod source;
 mod usage;
 pub(crate) mod view;
 
+pub(crate) use git::finish_commit_before_exit;
 pub(crate) use source::{Cost, Source};
 pub(crate) use usage::{plan_lines as usage_lines, plan_row as usage_row, tone as usage_tone};
 pub(crate) use open::{idle, kept, live, open_first, parse, asked, take_asked, tell_kept};
@@ -805,7 +806,8 @@ impl Panel {
                 };
                 let n = if staged > 0 { staged } else { all };
                 let mut rows = modal::text(&format!("> {text}\u{2588}"), width, str::to_owned);
-                rows.drain(..rows.len().saturating_sub(4));
+                // Room for a pasted subject and body.
+                rows.drain(..rows.len().saturating_sub(12));
                 rows.push(String::new());
                 if let Some(why) = refused {
                     rows.extend(modal::text(why, width, crate::canvas::warning));
@@ -820,7 +822,11 @@ impl Panel {
                     rows,
                     min_rows: 3,
                     hint: "Enter commit   Esc cancel".to_owned(),
-                    ..Modal::new(format!("Commit {what}{n} {} on {branch}: what changed?", if n == 1 { "file" } else { "files" }))
+                    ..Modal::new(if n == 0 {
+                        format!("Finish the merge on {branch}: what changed?")
+                    } else {
+                        format!("Commit {what}{n} {} on {branch}: what changed?", if n == 1 { "file" } else { "files" })
+                    })
                 }
             }
         })
@@ -869,11 +875,13 @@ impl Panel {
             Dialog::Commit { text, .. } => match key {
                 Key::Enter if !text.trim().is_empty() => {
                     git.state().draft.clone_from(text);
-                    git.state().working = Some("Committing…");
+                    git.state().working = Some(git::COMMITTING);
                     let staged_only = matches!(&git.state().status, Some(Ok(s)) if s.files.iter().any(git::File::staged));
                     git.ask(git::Job::Commit(text.trim().to_owned(), staged_only));
                     return Ok(None);
                 }
+                // A commit message has a body: a paste keeps its lines.
+                Key::Paste => text.push_str(&pasted_message(&term.paste()?)),
                 key => type_into(text, term, key)?,
             },
         }
@@ -985,6 +993,10 @@ fn click(hits: &[Hit], mouse: crate::terminal::Mouse) -> Option<Target> {
     mouse.left_press().then(|| hits.iter().find(|h| h.y == mouse.y && h.x.contains(&mouse.x)).map(|h| h.target.clone()))?
 }
 
+fn pasted_message(paste: &str) -> String {
+    crate::interactive::strip_ansi_and_controls(&paste.replace("\r\n", "\n").replace('\r', "\n").replace('\t', " "), true)
+}
+
 /// A key in a one-line text field.
 pub(crate) fn type_into(text: &mut String, term: &mut Terminal, key: Key) -> Result<(), Error> {
     match key {
@@ -994,7 +1006,7 @@ pub(crate) fn type_into(text: &mut String, term: &mut Terminal, key: Key) -> Res
             text.pop();
         }
         Key::WordErase => {
-            let kept = text.trim_end().rfind(' ').map_or(0, |i| i + 1);
+            let kept = text.trim_end().rfind([' ', '\n']).map_or(0, |i| i + 1);
             text.truncate(kept);
         }
         // Ctrl+U arrives as a tree filter key in this mode.
@@ -1006,7 +1018,12 @@ pub(crate) fn type_into(text: &mut String, term: &mut Terminal, key: Key) -> Res
 
 #[cfg(test)]
 mod shared_keys {
-    use super::{Key, Step, step};
+    use super::{Key, Step, pasted_message, step};
+
+    #[test]
+    fn a_pasted_commit_message_keeps_its_lines() {
+        assert_eq!(pasted_message("Fix add\r\n\r- use plus\x1b[31m"), "Fix add\n\n- use plus");
+    }
 
     #[test]
     fn lists_move_and_details_scroll_alike_everywhere() {

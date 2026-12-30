@@ -1163,8 +1163,14 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         return Vec::new();
                     }
                     let current = format!("{before}{after}");
-                    let restored = hooks.restore(&current);
-                    let (back, not_run) = stop_shell_lines(&mut commands, restored.is_none() && current.trim().is_empty());
+                    // An unsent `!` line does not join the waiting messages: that would send it to the model.
+                    let shell_draft = current.trim_start().starts_with('!');
+                    let restored = hooks.restore(if shell_draft { "" } else { &current });
+                    let (back, mut not_run) = stop_shell_lines(&mut commands, restored.is_none() && current.trim().is_empty());
+                    if shell_draft && restored.is_some() {
+                        editor.add_history(&current);
+                        not_run.push(current);
+                    }
                     hooks.show_shell_lines(&commands);
                     if !not_run.is_empty() {
                         let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();

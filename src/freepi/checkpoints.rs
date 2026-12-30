@@ -1282,12 +1282,22 @@ struct Blobs<'a> {
 
 struct Batch {
     child: Child,
-    asks: ChildStdin,
+    /// Always there until the end.
+    asks: Option<ChildStdin>,
     answers: Pieces,
 }
 
 impl Drop for Batch {
     fn drop(&mut self) {
+        // Without more questions Git ends by itself. On Windows `git` can be a small program that
+        // starts the real one, which outlives a kill for a moment and keeps the folder in use.
+        self.asks = None;
+        for _ in 0..100 {
+            if !matches!(self.child.try_wait(), Ok(None)) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -1354,7 +1364,7 @@ impl Blobs<'_> {
                 }
             }
         });
-        Ok(Batch { child, asks, answers: Pieces { from, piece: Vec::new(), at: 0 } })
+        Ok(Batch { child, asks: Some(asks), answers: Pieces { from, piece: Vec::new(), at: 0 } })
     }
 
     /// Give the content of `oid` to `each`, in order. One question is asked at a time and its
@@ -1365,7 +1375,7 @@ impl Blobs<'_> {
             Some(batch) => batch,
             None => self.start()?,
         };
-        batch.asks.write_all(format!("{oid}\n").as_bytes())?;
+        batch.asks.as_mut().ok_or("Could not ask Git")?.write_all(format!("{oid}\n").as_bytes())?;
         let mut header = Vec::new();
         batch.answers.by_ref().take(200).read_until(b'\n', &mut header)?;
         let header = String::from_utf8_lossy(&header);
@@ -3667,6 +3677,7 @@ mod tests {
         assert_eq!(read(&root, "many/2.txt"), "late\n");
         assert!(is_listed(&root.join("many/2.txt")) && !is_listed(&root.join("many/2.TXT")));
         assert!(fs::read_dir(root.join("many")).unwrap().flatten().all(|file| !file.file_name().to_string_lossy().contains("restore")));
+        drop(blobs);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -4142,6 +4153,7 @@ mod tests {
         let touched = ["a.txt", "b.txt", "d.txt", "c.txt"].map(str::to_owned);
         let mut blobs = Blobs { root: &root, running: None, token: new_token().unwrap() };
         assert!(roll_back(&root, &plan, &BTreeMap::new(), &Folders::new(), &touched, &mut blobs, GO).is_err());
+        drop(blobs);
         assert!(root.join("b.txt/full").is_dir());
         assert_eq!((read(&root, "a.txt"), read(&root, "c.txt")), ("a\n".into(), "c\n".into()));
         fs::remove_dir_all(root).unwrap();

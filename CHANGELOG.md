@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: in `typo mcp serve`, a `typo_prompt` call refused for its model or thinking level no longer leaves an empty conversation** in `typo_sessions`.
 - **Fixed: in an editor, "MCP server not connected" starts on its own line,** not at the end of the reply.
 - **Fixed: the RPC guide says how to answer a confirm dialog** (`confirmed`) and how to dismiss any dialog (`cancelled`).
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.

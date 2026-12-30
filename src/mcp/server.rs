@@ -756,6 +756,14 @@ impl McpServerState {
         }
     }
 
+    /// The error for a prompt that was not sent. A conversation opened only for it is closed again.
+    fn refuse_prompt(&mut self, sid: &str, opened_now: bool, error: &str) -> Value {
+        if opened_now {
+            self.sessions.remove(sid);
+        }
+        tool_err(error)
+    }
+
     fn tool_typo_prompt(
         &mut self,
         args: &Value,
@@ -769,7 +777,15 @@ impl McpServerState {
             Ok(id) => id,
             Err(e) => return tool_err(&e.to_string()),
         };
+        let thinking = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty());
+        // `set_thinking` clamps to the model, which would hide a misspelt level.
+        if let Some(level) = thinking
+            && !crate::thinking::LEVELS.contains(&level)
+        {
+            return tool_err(&format!("Unknown thinking level `{level}`"));
+        }
 
+        let open_before = self.sessions.len();
         let sid = if let Some(existing_id) = requested_sid {
             if let Err(e) = Session::check_id(existing_id) {
                 return tool_err(&e.to_string());
@@ -795,6 +811,7 @@ impl McpServerState {
             }
         };
 
+        let opened_now = self.sessions.len() > open_before;
         let agent = self.sessions.get_mut(&sid).unwrap();
 
         // Set on every call: `read_only` restricts this turn, not the session.
@@ -806,16 +823,12 @@ impl McpServerState {
         if let Some(model) = args["model"].as_str().map(str::trim).filter(|s| !s.is_empty())
             && let Err(e) = crate::acp_server::switch_session_model(agent, model, "mcp")
         {
-            return tool_err(&e.to_string());
+            return self.refuse_prompt(&sid, opened_now, &e.to_string());
         }
-        if let Some(thinking) = args["thinking"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
-            // `set_thinking` clamps to the model, which would hide a misspelt level.
-            if !crate::thinking::LEVELS.contains(&thinking) {
-                return tool_err(&format!("Unknown thinking level `{thinking}`"));
-            }
-            if let Err(e) = agent.set_thinking(thinking) {
-                return tool_err(&e.to_string());
-            }
+        if let Some(level) = thinking
+            && let Err(e) = agent.set_thinking(level)
+        {
+            return self.refuse_prompt(&sid, opened_now, &e.to_string());
         }
 
         let goal_cap = args["goal_max_continuations"].as_usize().filter(|n| *n > 0);
@@ -823,7 +836,8 @@ impl McpServerState {
         if goal_cap.is_some()
             && let Some(name) = crate::editor_completion::builtin_in(prompt, &agent.commands())
         {
-            return tool_err(&crate::editor_completion::terminal_only(name, false));
+            let refusal = crate::editor_completion::terminal_only(name, false);
+            return self.refuse_prompt(&sid, opened_now, &refusal);
         }
 
         let effective_prompt = if let Some(max_c) = goal_cap {
@@ -1355,6 +1369,43 @@ mod tests {
             let call = object! { prompt: "hi", session_id: sid.as_str(), read_only: read_only };
             state.tool_typo_prompt(&call, &Value::Null, &out);
             assert_eq!(state.sessions[&sid].permissions.mode, expected);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_typo_prompt_leaves_no_new_conversation() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-refused-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut base_args = Args::default();
+        base_args.no_session = true;
+        base_args.no_extensions = true;
+        base_args.offline = true;
+        let mut state = McpServerState::new(ServeConfig {
+            cwd: dir.clone(),
+            base_args,
+            permission_override: None,
+            exposed_allowlist: None,
+        })
+        .unwrap();
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(io::sink())));
+        let refused = [
+            object! { prompt: "hi", model: "no/no" },
+            object! { prompt: "hi", thinking: "banana" },
+            object! { prompt: "/undo", goal_max_continuations: 2 },
+        ];
+        for call in &refused {
+            assert_eq!(state.tool_typo_prompt(call, &Value::Null, &out)["isError"], true, "{call}");
+            assert!(state.sessions.is_empty(), "{call}");
+        }
+        // A conversation that was open before stays.
+        let (sid, agent) = state.open_or_create_agent(None).unwrap();
+        state.sessions.insert(sid.clone(), agent);
+        for call in refused {
+            let mut call = call;
+            call["session_id"] = sid.as_str().into();
+            assert_eq!(state.tool_typo_prompt(&call, &Value::Null, &out)["isError"], true, "{call}");
+            assert!(state.sessions.contains_key(&sid), "{call}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

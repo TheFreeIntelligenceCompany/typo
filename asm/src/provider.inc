@@ -157,6 +157,7 @@ API pn_request, pn_event, pn_finish, pn_usage, pn_close_open
 API sse_feed, sse_eof, sse_free
 ; provider.asm
 API ps_new, ps_emit, ps_event, ps_block, ps_fail, ps_feed, ps_close, ps_join
+API ps_end_stream                 ; in rdi = PS*: the bytes are over (tests)
 API ps_present
 API ps_delta, ps_end, ps_tool_start, ps_tool_block
 

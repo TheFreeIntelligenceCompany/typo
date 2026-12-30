@@ -918,7 +918,8 @@ PRIV on_stdout                      ; (rdi = TR*)
     call read_stdout
     LEAVE
 
-; read_stdout: rbx = TR*. One read.
+; read_stdout: rbx = TR*. One read. out eax = 1 when that ended the transfer: the
+; callback may have released the request, and the TR with it.
 PRIV read_stdout
     push r12
     cmp qword [rbx + TR.out_fd], -1
@@ -967,7 +968,11 @@ PRIV read_stdout
     jz .out
     mov rdi, rbx
     call finish
+    mov eax, 1
+    pop r12
+    ret
 .out:
+    xor eax, eax
     pop r12
     ret
 
@@ -987,7 +992,7 @@ PRIV on_exit                        ; (rdi = TR*, esi = wait status)
     test rax, rax
     jle .done                       ; the loop calls again when more is there
     call read_stdout
-    test qword [rbx + TR.flags], TF_DONE
+    test eax, eax
     jz .drain
     LEAVE
 .done:

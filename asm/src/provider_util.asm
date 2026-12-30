@@ -1175,6 +1175,19 @@ FUNC pu_partial
     jz .empty
     cmp byte [rax + JN.type], JT_NULL
     jne .normalize
+    ; NaN and the infinities are numbers that JSON cannot hold, not a null
+    mov rdi, r13
+    mov rsi, r14
+    call str_trim_js
+    cmp byte [rax], 'N'
+    je .number
+    cmp byte [rax], 'I'
+    je .number
+    cmp byte [rax], '-'
+    jne .empty
+.number:
+    mov rax, r15
+    jmp .normalize
 .empty:
     mov rdi, r12
     call json_new_obj

@@ -1,6 +1,8 @@
 ; Test program for the provider module: `provider request` reads one JSON object on
 ; stdin, sends it through prov_start and prints every event as a JSON line, then
 ; prov_message as a last line. `provider partial` reads argument text per line.
+; `provider parse` reads that object on the first line and the raw bytes of a reply
+; after it, and feeds them to the decoder in pieces of "chunk" bytes.
 ; The object: {model, messages, tools, system, thinking, serviceTier, sessionId,
 ; maxTokens, options, auth: {key, headers, baseUrl, kind}, cancelAfter: events}.
 %include "inc/typo.inc"
@@ -17,6 +19,9 @@ handle:     resq 1
 remaining:  resq 1              ; events before the cancel, -1 never
 done:       resq 1
 command:    resq 1
+parsing:    resq 1
+stream:     resb STR_size
+chunk:      resq 1
 
 section .text
 
@@ -101,6 +106,21 @@ PRIV do_request
     ENTER 16
     mov rsi, [input + BUF.ptr]
     mov rdx, [input + BUF.len]
+    cmp qword [parsing], 0
+    je .whole
+    mov rdi, rsi
+    mov rsi, rdx
+    mov edx, 10
+    call str_find_byte
+    mov rdx, rax
+    mov rsi, [input + BUF.ptr]
+    lea rcx, [rsi + rax + 1]
+    mov [stream + STR.ptr], rcx
+    mov rcx, [input + BUF.len]
+    sub rcx, rax
+    dec rcx
+    mov [stream + STR.len], rcx
+.whole:
     lea rdi, [arena]
     call json_parse
     test rax, rax
@@ -145,8 +165,20 @@ PRIV do_request
     jz .no_cancel
     mov [remaining], rax
 .no_cancel:
+    JGET rbx, "chunk"
+    mov rdi, rax
+    call json_i64
+    test edx, edx
+    jz .no_chunk
+    mov [chunk], rax
+.no_chunk:
     lea rax, [on_event]
     mov [req + PROVREQ.cb], rax
+    cmp qword [parsing], 0
+    je .send
+    call do_parse
+    LEAVE
+.send:
     lea rdi, [req]
     call prov_start
     mov [handle], rax
@@ -167,6 +199,61 @@ PRIV do_request
 .bad:
     ERRLN "bad input"
     mov eax, 2
+    LEAVE
+
+; the decoder alone: no transfer
+PRIV do_parse
+    ENTER
+    JGET [req + PROVREQ.model], "api"
+    mov rdi, rax
+    call json_str
+    mov r12, rax
+    mov r13, rdx
+    mov r14d, PA_CHAT
+    STREQ r12, r13, "openai-responses"
+    jz .not_responses
+    mov r14d, PA_RESPONSES
+.not_responses:
+    STREQ r12, r13, "anthropic-messages"
+    jz .make
+    mov r14d, PA_ANTHROPIC
+.make:
+    lea rdi, [req]
+    mov rsi, r14
+    mov rdx, r12
+    mov rcx, r13
+    call ps_new
+    mov r15, rax
+    mov r12, [stream + STR.ptr]
+    mov r13, [stream + STR.len]
+.piece:
+    test r13, r13
+    jz .end
+    mov r14, [chunk]
+    test r14, r14
+    jz .all
+    cmp r14, r13
+    jbe .feed
+.all:
+    mov r14, r13
+.feed:
+    mov rdi, r15
+    mov rsi, r12
+    mov rdx, r14
+    call ps_feed
+    test eax, eax
+    jnz .end
+    add r12, r14
+    sub r13, r14
+    jmp .piece
+.end:
+    mov rdi, r15
+    call ps_end_stream
+    mov rdi, r15
+    call prov_message
+    mov rdi, rax
+    call put_line
+    xor eax, eax
     LEAVE
 
 PRIV do_partial                     ; one tolerant parse per input line
@@ -213,6 +300,11 @@ FUNC main_dispatch
     call fd_read_all
     test rax, rax
     js .bad
+    mov rdi, r12
+    mov rsi, r13
+    LSTR rdx, rcx, "parse"
+    call str_eq
+    mov [parsing], rax
     mov rdi, r12
     mov rsi, r13
     LSTR rdx, rcx, "partial"

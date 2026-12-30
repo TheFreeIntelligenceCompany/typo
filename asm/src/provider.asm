@@ -3014,7 +3014,7 @@ PRIV ps_finish_stream
 .out:
     LEAVE
 
-; ps_finish_test is used by tests/provider.asm
+; ps_end_stream is used by tests/provider.asm
 FUNC ps_end_stream
     ENTER
     mov rbx, rdi

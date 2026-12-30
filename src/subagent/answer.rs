@@ -816,6 +816,13 @@ mod tests {
         assert!(ask("write", object! { path: "src/new\n.rs", content: "x" }).is_some(), "a line break in a path");
         assert!(bash(&cwd, "ls\tsrc").is_some(), "a tab in a command is not shown as one");
         assert!(bash(&cwd, "echo 'a\nb'").is_some(), "a line break in a command");
+        for lines in ["echo a\necho b", "echo a\r\necho b", "ls\tsrc", "echo 'a\nb'"] {
+            assert!(bash(&cwd, lines).unwrap().contains("several lines"), "{lines:?}");
+        }
+        for hidden in ["echo a\necho \u{202e}b", "echo a\rb", "echo \u{200b}"] {
+            assert!(bash(&cwd, hidden).unwrap().contains("invisible"), "{hidden:?}");
+        }
+        assert!(ask("bash", object! { command: "echo a\necho b", description: "a\u{200b}" }).unwrap().contains("invisible"));
     }
 
     /// L8: a long file is judged on its own size and shown as its start and end.

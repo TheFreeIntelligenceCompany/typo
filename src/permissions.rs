@@ -504,6 +504,49 @@ fn unusable_restriction(file: &Value) -> Option<String> {
     None
 }
 
+/// What a rules file says that Typo does not follow: a key it does not know, a condition it
+/// cannot read, an `allow` entry it leaves out. Nothing is blocked for these; the person is told.
+/// A project's `allow` list never applies, so `own` says whether to look at it.
+fn not_followed(file: &Value, own: bool) -> Vec<String> {
+    let note = |key: &str| matches!(key, "reason" | "description" | "comment") || key.starts_with(['$', '_', '/']);
+    let mut said = Vec::new();
+    for (key, _) in file.entries() {
+        if !note(key)
+            && !matches!(key, "mode" | "permissionMode" | "allow" | "ask" | "deny" | "classifierModel" | "classifierThreshold")
+        {
+            said.push(format!("Typo does not know \"{key}\", so it is ignored. Rules go in \"deny\", \"ask\" and \"allow\"."));
+        }
+    }
+    for list in ["deny", "ask", "allow"].into_iter().filter(|list| own || *list != "allow") {
+        for rule in file[list].members() {
+            let wrong = rule.entries().find_map(|(key, value)| match key {
+                "tool" | "path" | "command" if value.as_str().is_none_or(|s| s.trim().is_empty()) => {
+                    Some(format!("\"{key}\" must be a text"))
+                }
+                "tool" | "path" | "command" => None,
+                key if note(key) && (list != "allow" || !key.starts_with(['$', '_', '/'])) => None,
+                key => Some(format!("Typo does not know \"{key}\"")),
+            });
+            let effect = if list == "allow" {
+                if PermissionRule::from_allow_json(rule).is_some() {
+                    continue;
+                }
+                "is ignored"
+            } else if wrong.is_some() {
+                "covers more than it says"
+            } else {
+                continue;
+            };
+            let why = wrong.unwrap_or_else(|| "it names no tool, path or command".to_owned());
+            said.push(format!(
+                "the \"{list}\" rule {} {effect}, because {why}. A rule can have \"tool\", \"path\", \"command\" and \"reason\".",
+                crate::subagent::answer::short(&rule.dump(), 100)
+            ));
+        }
+    }
+    said
+}
+
 /// The rules that keep files out of a `grep` call's results: every `deny` rule, and each `ask`
 /// rule that did not already raise a question about this call.
 pub(crate) fn kept_from_grep(deny: &[PermissionRule], ask: &[PermissionRule], arguments: &Value, cwd: &Path) -> Vec<PermissionRule> {
@@ -720,8 +763,6 @@ pub struct PermissionPolicy {
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,
-    /// `allow` entries left out because part of them was not understood.
-    pub skipped_allow: usize,
     pub classifier_model: Option<String>,
     pub classifier_threshold: f64,
     pub deny: Vec<PermissionRule>,
@@ -743,7 +784,6 @@ impl Default for PermissionPolicy {
             warnings: Vec::new(),
             mode: PermissionMode::Unrestricted,
             mode_configured: false,
-            skipped_allow: 0,
             classifier_model: None,
             classifier_threshold: DEFAULT_CLASSIFIER_THRESHOLD,
             deny: Vec::new(),
@@ -1618,11 +1658,103 @@ fn walks_folders(segments: &[Vec<String>]) -> bool {
             match word.rsplit(SEPARATORS).next().unwrap_or(word) {
                 "tar" | "zip" | "rsync" | "rg" => true,
                 "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
-                "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
+                "grep" | "egrep" | "fgrep" | "zgrep" | "ggrep" => {
+                    flag(&['r', 'R'], &["--recursive", "--dereference-recursive"])
+                        // `-d recurse`, `--directories=recurse`
+                        || after.iter().any(|w| w.starts_with("--d") && w.contains("=rec"))
+                        || after.windows(2).any(|w| w[1].starts_with("rec") && (w[0].starts_with("--d") || w[0].starts_with('-') && w[0].ends_with('d')))
+                }
+                "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
                 _ => false,
             }
         })
     })
+}
+
+/// The folders named to tools that show what a folder holds and whose names are also everyday
+/// words or subcommands: `diff`, `git diff`, `ag`, `ditto`, `find -exec` and others. Unlike in
+/// [`walks_folders`], the tool must stand where a command starts, and only its own words count
+/// (with the values of variables in them), so `git diff && ls ..` is left alone.
+fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
+    // Programs and shell words after which another program may stand.
+    const BEFORE: &[&str] = &[
+        "sudo", "doas", "env", "nice", "nohup", "time", "timeout", "gtimeout", "stdbuf", "command", "exec", "xargs", "eval", "git",
+        "bash", "sh", "zsh", "busybox", "if", "then", "else", "elif", "while", "until", "do", "!", "{",
+    ];
+    const SHOWS: &[&str] = &[
+        "diff", "colordiff", "gdiff", "difft", "ditto", "pax", "7z", "7za", "7zz", "gtar", "bsdtar", "ag", "ack", "ug", "ugrep", "rga",
+        "grep", "gzip", "pigz", "zstd", "find", "gfind",
+    ];
+    // Programs that show only names, sizes or counts of the files they are given.
+    const NAMES_ONLY: &[&str] = &["ls", "stat", "du", "echo", "printf", "basename", "dirname", "file", "test", "wc", "touch"];
+    let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
+    let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
+    let shows = |program: Option<&String>| program.is_some_and(|p| !NAMES_ONLY.contains(&name(p).as_str()));
+    let mut shown: Vec<Vec<String>> = Vec::new();
+    for (n, segment) in segments.iter().enumerate() {
+        let Some(at) = segment.iter().enumerate().position(|(i, w)| {
+            let time = |c: char| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm';
+            !(BEFORE.contains(&name(w).as_str()) || is_flag(w) || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(time)
+                // The value of a flag: `sudo -u me`, `git -C folder`.
+                || i > 0 && is_flag(&segment[i - 1]) && !SHOWS.contains(&name(w).as_str()))
+        }) else { continue };
+        let after = &segment[at + 1..];
+        let after_git = segment[..at].iter().any(|w| name(w) == "git");
+        match name(&segment[at]).as_str() {
+            "diff" | "colordiff" | "gdiff" | "difft" | "ditto" | "pax" | "7z" | "7za" | "7zz" | "gtar" | "bsdtar" => shown.push(after.to_vec()),
+            // These search the current folder when none is named, so a `cd` counts too.
+            tool if matches!(tool, "ag" | "ack" | "ug" | "ugrep" | "rga") || tool == "grep" && after_git && after.iter().any(|w| w == "--no-index") => {
+                shown.push(after.to_vec());
+                shown.push(segments.iter().flat_map(|s| cd_targets(s, false)).map(|(target, _)| target).collect());
+            }
+            "gzip" | "pigz" | "zstd" if after.iter().any(|w| w == "--recursive" || is_flag(w) && !w.starts_with("--") && w.contains('r')) => {
+                shown.push(after.to_vec());
+            }
+            "find" | "gfind" => {
+                let run = after.iter().position(|w| matches!(w.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
+                // `find x | xargs cat`: the program is the first word that is not an option or its value.
+                let piped = segments[n + 1..].iter().find_map(|s| {
+                    let x = s.iter().position(|w| name(w) == "xargs")?;
+                    s[x + 1..].iter().find(|w| !is_flag(w) && !w.contains(['{', '%']) && !w.starts_with(|c: char| c.is_ascii_digit()))
+                });
+                // `-name '*.md'` and `-type d` find no credential file.
+                let mut names = after.windows(3).filter(|w| matches!(w[1].as_str(), "-name" | "-iname") && !matches!(w[0].as_str(), "!" | "-not")).map(|w| &w[2]).peekable();
+                let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
+                let harmless = after.windows(2).any(|w| w[0] == "-type" && w[1] == "d")
+                    || names.peek().is_some()
+                        && names.all(|pattern| glob::Pattern::new(pattern).is_ok_and(|p| {
+                            !CREDENTIAL_FILES.iter().chain(WALLET_FILES).chain(&["agent-drive-0.json"]).any(|file| p.matches_with(file, options))
+                        }));
+                if !harmless && (shows(run.and_then(|i| after.get(i + 1))) || shows(piped)) {
+                    // The folders stand before the first test; `-L` and `-H` may come before them.
+                    let start = after.iter().position(|w| !matches!(w.as_str(), "-L" | "-H" | "-P" | "-E" | "-X" | "-x" | "-s")).unwrap_or(after.len());
+                    shown.push(after[start..].iter().take_while(|w| !w.starts_with(['-', '!', '('])).cloned().collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut known = std::collections::HashSet::new();
+    let mut next = 0;
+    while next < shown.len() {
+        let names: Vec<String> = shown[next].iter().flat_map(|w| w.split('$').skip(1))
+            .map(|v| v.trim_start_matches('{').chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
+            .collect();
+        for variable in names {
+            // Each variable reads the whole command.
+            if known.len() >= 64 || variable.is_empty() || !known.insert(variable.clone()) {
+                continue;
+            }
+            shown.push(segments.iter().flatten().filter_map(|w| w.strip_prefix(&variable)?.strip_prefix('=')).map(str::to_owned).collect());
+            for segment in segments {
+                if let Some(at) = segment.windows(2).position(|w| w[0] == "for" && w[1] == variable) {
+                    shown.push(segment[at + 2..].to_vec());
+                }
+            }
+        }
+        next += 1;
+    }
+    shell_words(&shown).into_iter().collect()
 }
 
 /// The words `rm -r`, `chmod -R` and `chown -R` can act on, when they are the only tools in the
@@ -1846,7 +1978,13 @@ impl<'a> ShellCheck<'a> {
 
     fn scan(&mut self, command: &str, powershell: bool, cwd: &Path) -> Scan {
         let mut segments = shell_segments(command, powershell, true);
+        let whole = segments.len();
         segments.extend(shell_segments(command, powershell, false));
+        // Quoted text runs only after `-c` or `eval` and in a substitution; elsewhere it is a
+        // message or a pattern.
+        let runs_text = command.contains("$(") || command.contains('`')
+            || segments.iter().flatten().any(|w| w == "eval" || w.starts_with('-') && !w.starts_with("--") && w.ends_with('c'));
+        let shown = shown_folders(if runs_text { &segments } else { &segments[..whole] });
 
         // Every folder the command might run in: the tool's cwd and each `cd`/`pushd` target.
         // The union is used for every word, which ignores ordering and subshell scope but errs
@@ -1927,7 +2065,7 @@ impl<'a> ShellCheck<'a> {
                 variable_hint |= hint || word.contains(['*', '?', '[']);
                 continue;
             }
-            let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word));
+            let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word)) || shown.contains(word);
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
                 if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word)
@@ -2072,7 +2210,7 @@ impl PermissionPolicy {
 
         // Global user permissions.json (full authority: mode, allow, ask, deny, classifier)
         let global = crate::resources::config(agent_dir, "permissions.json");
-        policy.check_file(&agent_dir.join("permissions.json"), &global);
+        policy.check_file(&agent_dir.join("permissions.json"), &global, true);
         if let Ok(global) = global
             && global.is_object()
         {
@@ -2106,11 +2244,8 @@ impl PermissionPolicy {
             for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members() {
-                match PermissionRule::from_allow_json(rule) {
-                    Some(rule) => policy.allow.push(rule),
-                    None => policy.skipped_allow += 1,
-                }
+            for rule in global["allow"].members().filter_map(PermissionRule::from_allow_json) {
+                policy.allow.push(rule);
             }
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
                 policy.ask.push(rule);
@@ -2132,7 +2267,7 @@ impl PermissionPolicy {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
                 Err(error) => Err(error.into()),
             };
-            policy.check_file(&project_path, &project);
+            policy.check_file(&project_path, &project, false);
             if let Ok(project) = project
                 && project.is_object()
             {
@@ -2185,8 +2320,8 @@ impl PermissionPolicy {
     }
 
     /// A rules file that cannot be understood may hold deny rules, so every
-    /// tool is refused until it is fixed.
-    fn check_file(&mut self, path: &Path, parsed: &Result<Value, Error>) {
+    /// tool is refused until it is fixed. Smaller slips are only reported. `own`: not a project's.
+    fn check_file(&mut self, path: &Path, parsed: &Result<Value, Error>, own: bool) {
         let problem = match parsed {
             Err(error) => Some(error.to_string()),
             // A missing file reads as null or an empty object.
@@ -2216,6 +2351,8 @@ impl PermissionPolicy {
                 path.display(),
                 problem.trim_start_matches(&format!("{}: ", path.display()))
             ));
+        } else if let Ok(value) = parsed {
+            self.warnings.extend(not_followed(value, own).into_iter().map(|what| format!("{}: {what}", path.display())));
         }
     }
 
@@ -2453,16 +2590,12 @@ impl PermissionPolicy {
             (None, false) => format!("none connected. {NO_CLASSIFIER}"),
         };
         format!(
-            "{}Permission mode: {}\nClassifier model: {classifier}\nRules: {} deny, {} allow, {} ask{}\n{}",
+            "{}Permission mode: {}\nClassifier model: {classifier}\nRules: {} deny, {} allow, {} ask\n{}",
             self.problems().map(|why| format!("{why}\n")).collect::<String>(),
             self.mode.named(),
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
-            match self.skipped_allow {
-                0 => String::new(),
-                n => format!("\n{n} allow rule{} skipped: use only tool, path, command and reason.", if n == 1 { "" } else { "s" }),
-            },
             self.approvals_text()
         )
     }
@@ -3543,12 +3676,27 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
-            assert!(policy.format_summary(true).contains("1 allow rule skipped"));
+            assert!(policy.broken.is_none() && policy.warnings.len() == 1, "{rule}: {:?}", policy.warnings);
+            assert!(policy.format_summary(true).contains("is ignored, because"), "{rule}");
         }
         std::fs::write(dir.join("permissions.json"), r#"{"mode":"ask","allow":[{"tool":"bash","command":"git *","description":"git"}]}"#).unwrap();
         let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
         assert!(matches!(policy.evaluate_static("bash", &json::object! {command:"git status"}), super::PolicyVerdict::Allow { .. }));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_misspelled_key_in_a_rules_file_is_reported_and_blocks_nothing() {
+        let said = |file: &str, own| super::not_followed(&json::parse(file).unwrap(), own);
+        let file = r#"{"deny":[{"tool":"write","pth":"secrets/*"}],"ask":[{"tool":"bash","command":["x"]}],"allow":[{"tool":"bash","comand":"git *"}],"denied":["bash"]}"#;
+        let warnings = said(file, true).join("\n");
+        for part in ["\"denied\", so it is ignored", "know \"pth\"", "covers more than it says", "\"command\" must be a text", "know \"comand\"", "\"allow\" rule"] {
+            assert!(warnings.contains(part), "{part}: {warnings}");
+        }
+        assert!(!said(file, false).join("\n").contains("\"allow\" rule"), "a project's allow list never applies");
+        let accepted = r#"{"$schema":"x","mode":"ask","permissionMode":"ask","reason":"r","description":"d","comment":"c","classifierModel":"m","classifierThreshold":0.9,
+            "deny":["bash",{"tool":"read","path":"a","reason":"r","description":"d","comment":"c"}],"ask":[{"command":"x"}],"allow":["read",{"tool":"bash","command":"git *","comment":"c"}]}"#;
+        assert_eq!(said(accepted, true), Vec::<String>::new());
     }
 
     #[test]
@@ -4775,6 +4923,36 @@ mod tests {
         std::fs::write(curly.join("auth.json"), "{}").unwrap();
         let alias = format!("{s}/bob's agent/auth.json");
         assert!(credential_violation_in("read", &object! { path: alias.as_str() }, &work, Some(&curly)).is_some());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tools_that_show_a_folder_are_refused_on_the_agent_folder_and_only_there() {
+        let (root, agent, work) = credential_sandbox("shown");
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        for command in [
+            "diff -rN ../agent /var/empty", "diff ../agent src", "git diff --no-index /var/empty ../agent", "git -C src diff /var/empty ../../agent",
+            "git --no-pager diff --no-index .. src", "sudo -u me diff -r .. src", "if ! diff -r src ..; then echo x; fi",
+            "D=../agent; diff -r $D src", "for d in src ../agent; do diff -r \"$d\" x; done", "bash -c \"diff -r ../agent src\"", "echo $(diff -r .. src)",
+            "cd ../agent && diff -r . /var/empty",
+            "grep -d recurse key ..", "grep -nd recurse key ../agent", "grep --directories=recurse key ..", "grep --dereference-recursive key ..",
+            "git grep --no-index key ../agent", "ag key ..", "cd .. && ag key", "timeout 10 ack key ../agent",
+            "ditto ../agent copy", "7z a x.7z ../agent", "bsdtar cf - ..", "gzip -rc ../agent", "pax -w ../agent",
+            "find ../agent -type f -exec cat {} +", "find -L .. -name '*.json' -exec cat {} \\;", "find .. -type f | xargs cat", "find .. -type f -print0 | xargs -0 -n 1 cat",
+        ] {
+            assert!(shell(command).is_some(), "should block: {command}");
+        }
+        for command in [
+            "diff -r src d", "git diff", "git diff HEAD~1 -- src", "git diff && ls ..", "cd .. && diff work/a work/b", "diff a b; ls /", "npm run diff && ls ..",
+            "git commit -m 'explain the diff / patch view and ag / ack'", "git log --grep diff; ls ..", "ls .. | diff - list.txt",
+            "cat > notes.md <<'EOF'\n- diff / patch\nThe find / replace box\nEOF",
+            "grep -d skip key src; ls ..", "ag key src", "git grep key; ls ..", "gzip -k a.txt; ls ..", "7z x a.7z; ls ..", "ditto src copy; ls ..",
+            "find . -type f -exec cat {} +", "find .. -name '*.md' -exec grep -l key {} +", "find .. -maxdepth 1 -type d | xargs ls", "find .. -type f -exec ls -l {} +",
+            "find .. -name node_modules -prune -o -name '*.ts' -print | xargs grep key", "find src -name a.rs -exec cp {} .. \\;", "find .. -name notes.txt",
+        ] {
+            assert_eq!(shell(command), None, "should allow: {command}");
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

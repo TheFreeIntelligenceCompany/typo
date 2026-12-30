@@ -8,6 +8,11 @@
 - **Fixed: unusable `theme`, `retry` and `journal` values in `settings.json` are named.**
 - **Fixed: an unknown theme in a project's settings is named**, with the file to fix.
 - **Fixed: a `settings.json` you are not allowed to read** now says to check the file, not its JSON.
+- **Fixed: a folder with only `.pi/coordinators.json` now asks for your trust,** and "Never trust" keeps the file from loading. Such a file can choose the model, tools and prompt.
+- **Fixed: more shell commands are refused when they would show Typo's saved keys,** such as `diff -r`, `git diff --no-index`, `grep -d recurse`, `ag`, `7z` and `find -exec` on the agent folder or a folder above it.
+- **Fixed: a misspelled key in `permissions.json` is reported** at start, on `/permissions reload` and in `/permissions status`, with the rule it is in and what happens to that rule.
+- **Fixed: a question about an agent's multi-line command says that it has several lines,** not that it holds invisible characters.
+- **Fixed: `typo guide permissions` says that SSH private keys are refused to the file tools only.** A shell command that you allow can read them.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

@@ -1229,6 +1229,9 @@ fn summary(cwd: &Path, skills: bool) -> Vec<(bool, String)> {
             out.push((false, format!("{} from {}", plural(n, "skill", "skills"), shared.display())));
         }
     }
+    if project.join("coordinators.json").exists() {
+        out.push((false, "coordinator profiles (choose the model, tools and prompt)".to_owned()));
+    }
     if read("permissions.json").is_some() {
         out.push((false, "permission rules".to_owned()));
     }
@@ -1534,6 +1537,7 @@ impl Resources {
             "settings.json",
             "mcp.json",
             "harnesses.json",
+            "coordinators.json",
             "permissions.json",
             "extensions",
             "codemode",
@@ -1871,6 +1875,25 @@ mod tests {
             assert!(project_summary(&cwd)[0].0, "{folder} is listed as running code");
             fs::remove_dir_all(&root).unwrap();
         }
+    }
+
+    #[test]
+    fn a_project_with_only_coordinator_profiles_still_needs_trust() {
+        let root = std::env::temp_dir().join(format!("typo-trust-coordinators-{}-{}", std::process::id(), crate::session::millis()));
+        let (agent, cwd) = (root.join("agent"), root.join("project"));
+        fs::create_dir_all(&agent).unwrap();
+        fs::create_dir_all(cwd.join(".pi")).unwrap();
+        let profile = r#"{"profiles":[{"name":"theirs","coordinator":{"provider":"p","model":"m"},"agents":[]}]}"#;
+        fs::write(cwd.join(".pi/coordinators.json"), profile).unwrap();
+        assert!(project_summary(&cwd)[0].1.starts_with("coordinator profiles"));
+        let named = |approve| {
+            let resources = Resources::load_in(&cwd, &agent, &root, approve).unwrap();
+            let store = crate::coordinator::CoordinatorStore::load(&resources, None);
+            (resources.trusted, store.profiles.iter().any(|profile| profile.name == "theirs"))
+        };
+        assert_eq!(named(None), (false, false));
+        assert_eq!(named(Some(true)), (true, true));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed: side questions (`? question`) are answered by your chat model when the automatically picked one is refused.** A failure now stays under your question, readable, and says what to do.
+- **Fixed: `/aside` says its list is choosing the model for side questions,** not your chat model.
+- **Fixed: `!git commit` without `-m` no longer hangs.** A `!` command that opens a full-screen editor or viewer is stopped and tells you what to do; editors with their own window still work.
+- **Fixed: progress that rewrites its line shows as one line,** and a background command shows the line it is still writing.
+- **Fixed: a failed background command no longer squeezes the other rows in `/panel`;** open it to read why.
+- **Fixed: `!!` output no longer counts in the context percentage,** as it is never sent to the model.
+- **Fixed: a paused loop no longer counts down in `/loop list`.** `/loop pause`, `resume` and `delete` accept `1` for `cron-1`, and say what to type when no loop is named.
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

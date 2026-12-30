@@ -787,17 +787,17 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let only = only.map(|path| strip_ansi_and_controls(path, false));
     let missing: Vec<_> = result.missing.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
     // Until it is settled, /undo back goes on meaning the undo that was cut off.
-    let then = match result.settled {
+    let then = match result.settled || !cut_off {
         true => "/undo back brings back what this replaced.",
         false => "/undo back still goes back to before the undo that was cut off.",
     };
-    let done = if !missing.is_empty() && only.is_none() && seq == checkpoints::BEFORE_LAST_UNDO {
+    let done = if cut_off && !missing.is_empty() && only.is_none() && seq == checkpoints::BEFORE_LAST_UNDO {
         format!(
             "The undo that was cut off is only partly taken back. Not put back: {}. Move what is in the way, then type /undo back again.",
             checkpoints::named(&missing)
         )
     } else if let Some(only) = only.as_ref().filter(|_| only_removes) {
-        format!("Removed {only}. {}", if result.settled { "/undo back brings it back." } else { then })
+        format!("Removed {only}. {}", if result.settled || !cut_off { "/undo back brings it back." } else { then })
     } else if let Some(only) = only {
         let also = match result.removed.len() {
             0 => String::new(),
@@ -820,6 +820,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         },
         if missing.is_empty() { String::new() } else { format!(" Not restored: {}.", checkpoints::named(&missing)) },
     ) };
+    let left: Vec<_> = result.left.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    let done = done + &checkpoints::told_left(&left);
     // Without this the model goes on believing its changes are still on disk.
     let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed), details: object! {said: done.as_str()}};
     Ok(match agent.receive_custom_message(note, &object! {}, false) {

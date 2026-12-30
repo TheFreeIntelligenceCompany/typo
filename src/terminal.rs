@@ -77,6 +77,7 @@ pub(crate) fn install_signal_handler(
     if include_sigint {
         registered.push(SIGINT);
     }
+    crate::oauth_http::signals::handle(&registered);
     let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {
@@ -90,7 +91,7 @@ pub(crate) fn install_signal_handler(
                 // SIGINT after SIGTERM/SIGHUP still lets that shutdown finish.
                 crate::proc::kill_running();
                 crate::background_shells::manager().stop_all_reporting();
-                std::process::exit(130);
+                crate::exit(130);
             }
         }
     });

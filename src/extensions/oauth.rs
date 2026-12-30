@@ -2,7 +2,11 @@
 use super::Host;
 use crate::{Error, catalog::ProviderRegistrations, provider::Cancellation, resources};
 use json::{JsonValue as Value, object};
-use std::path::Path;
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 pub fn supported(provider: &str, registration: &Value) -> bool {
     matches!(
@@ -105,6 +109,7 @@ pub(crate) fn refresh_credential(
     cancel: &Cancellation,
 ) -> Result<Value, Error> {
     validate(credential)?;
+    let _renewal = crate::resources::agent_dir().ok().map(|dir| crate::oauth_http::Renewal::begin(&dir));
     let next = match provider {
         "radius" => crate::radius_oauth::refresh(
             gateway.unwrap_or("https://radius.pi.dev"),
@@ -298,7 +303,7 @@ pub(crate) fn credential_with_validity(
     let chatgpt = provider == "openai" && !registrations.has_extension_oauth(provider);
     let codex = provider == "openai-codex" && !registrations.has_extension_oauth(provider);
     let host = registrations.host.upgrade();
-    let operation = |op: &str, credential: &Value| {
+    let operation = |op: &str, credential: &Value, cancel: &Cancellation| {
         host.as_ref()
             .ok_or("OAuth extension host exited".into())
             .and_then(|host| {
@@ -331,10 +336,7 @@ pub(crate) fn credential_with_validity(
         }
         None => crate::account_records::in_use(&doc, provider),
     };
-    let mut credential = match &account {
-        Some(id) => crate::account_records::record(&doc, provider, id).clone(),
-        None => doc[provider].clone(),
-    };
+    let mut credential = stored(&doc, provider, account.as_deref()).clone();
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials
@@ -344,10 +346,12 @@ pub(crate) fn credential_with_validity(
         // its time limit (curl `--max-time`) whatever the request does meanwhile, and its new token
         // is saved before a cancellation counts (`oauth_http::until_sent`). Before every further
         // attempt, retry, delay or discovery request the request's cancellation counts. An
-        // extension's refresh runs as it did.
+        // extension's refresh gets `PATIENCE` to end once the request is stopped. `Renewal` keeps
+        // Typo itself from ending, or being ended by another Typo, before the save.
         if cancel.aborted() {
             return Err(CANCELLED.into());
         }
+        let renewal = crate::oauth_http::Renewal::begin(dir);
         let refreshed = if let Some(gateway) = gateway {
             crate::radius_oauth::refresh(gateway, &credential, cancel)
         } else if openrouter {
@@ -365,17 +369,26 @@ pub(crate) fn credential_with_validity(
         } else if codex {
             crate::codex_oauth::refresh(&credential, cancel)
         } else {
-            operation("oauth_refresh", &credential)
+            with_patience(cancel, PATIENCE, |cancel| operation("oauth_refresh", &credential, cancel))
         };
-        let next = match refreshed {
+        credential = match refreshed {
             Err(_) if cancel.aborted() => return Err(CANCELLED.into()),
-            refreshed => refreshed.map_err(|error| sign_in_again(error, provider))?,
+            Err(error) if refused(&error.to_string()) => {
+                // Another process may have renewed it: with the lock if this one lost it, such as
+                // while the computer slept.
+                let _lock = lock.ensure_owned().err().and_then(|_| resources::lock_auth_json(dir, || cancel.aborted()).ok());
+                match newer_sign_in(dir, provider, account.as_deref(), &credential, validity) {
+                    Some(newer) => newer,
+                    None => return Err(sign_in_again(error, provider)),
+                }
+            }
+            Err(error) => return Err(error),
+            Ok(next) => {
+                let latest = save_surely(dir, path, lock, provider, account.as_deref(), &credential, next)?;
+                stored(&latest, provider, account.as_deref()).clone()
+            }
         };
-        let latest = save_refreshed(dir, &path, &lock, provider, account.as_deref(), &credential, next)?;
-        credential = match &account {
-            Some(id) => crate::account_records::record(&latest, provider, id).clone(),
-            None => latest[provider].clone(),
-        };
+        drop(renewal);
         if cancel.aborted() {
             return Err(CANCELLED.into());
         }
@@ -387,6 +400,65 @@ pub(crate) fn credential_with_validity(
         }
     }
     Ok(credential)
+}
+
+/// How long an extension's refresh goes on once its request was stopped. It may have used up the
+/// old token already.
+const PATIENCE: Duration = Duration::from_secs(15);
+
+fn with_patience<T>(cancel: &Cancellation, patience: Duration, run: impl FnOnce(&Cancellation) -> T) -> T {
+    let own = &Cancellation::default();
+    let (running, ended) = mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let mut stopped = None;
+            while ended.recv_timeout(Duration::from_millis(50)) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if cancel.aborted() && stopped.get_or_insert_with(Instant::now).elapsed() >= patience {
+                    return own.abort();
+                }
+            }
+        });
+        let result = run(own);
+        drop(running);
+        result
+    })
+}
+
+fn stored<'a>(doc: &'a Value, provider: &str, account: Option<&str>) -> &'a Value {
+    match account {
+        Some(id) => crate::account_records::record(doc, provider, id),
+        None => &doc[provider],
+    }
+}
+
+/// A sign-in saved since `credential` was read that need not be renewed.
+fn newer_sign_in(dir: &Path, provider: &str, account: Option<&str>, credential: &Value, validity: Validity) -> Option<Value> {
+    let mut doc = resources::auth_config(dir).ok()?;
+    if provider == crate::plan_usage::CODEX {
+        crate::account_records::reconcile(&mut doc, provider);
+    }
+    let now = stored(&doc, provider, account);
+    (now != credential && now["type"] == "oauth" && !expires_soon(now, validity.trigger())).then(|| now.clone())
+}
+
+/// `save_refreshed`, once more under a new lock if that fails: the old token may be used up, and
+/// the lock can be lost while the computer sleeps.
+fn save_surely(
+    dir: &Path,
+    path: PathBuf,
+    lock: resources::JsonLock,
+    provider: &str,
+    account: Option<&str>,
+    credential: &Value,
+    next: Value,
+) -> Result<Value, Error> {
+    let first = match save_refreshed(dir, &path, &lock, provider, account, credential, next.clone()) {
+        Err(error) => error,
+        saved => return saved,
+    };
+    drop(lock);
+    let (path, lock) = resources::lock_auth_json(dir, || false).map_err(|_| first)?;
+    save_refreshed(dir, &path, &lock, provider, account, credential, next)
 }
 
 /// Saves the answer of a refresh that was sent, under the auth lock the refresh holds: only the
@@ -461,12 +533,16 @@ pub(crate) fn token_with_validity(
     .ok_or_else(|| "OAuth provider returned an empty API key".into())
 }
 
+/// Whether the server turned a refresh down.
+fn refused(text: &str) -> bool {
+    text.starts_with("401 ") || text.starts_with("403 ")
+        || ["(400)", "(401)", "(403)", "status 400", "status 401", "status 403", "invalid_grant"].iter().any(|sign| text.contains(sign))
+}
+
 /// A refresh the server turned down will not succeed until the next sign-in.
 fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
     let text = error.to_string();
-    let refused = text.starts_with("401 ") || text.starts_with("403 ")
-        || ["(400)", "(401)", "(403)", "status 400", "status 401", "status 403", "invalid_grant"].iter().any(|sign| text.contains(sign));
-    if refused && !text.contains("/login") {
+    if refused(&text) && !text.contains("/login") {
         format!("{}. Run /login {provider} to sign in again.", text.trim_end_matches('.')).into()
     } else {
         error
@@ -475,7 +551,52 @@ fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
 
 #[cfg(test)]
 mod refresh_hint_tests {
-    use crate::provider::Cancellation;
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("typo-oauth-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_new_token_is_saved_also_when_the_lock_was_lost_meanwhile() {
+        let dir = folder("lost-lock");
+        let old = object! {"type":"oauth",access:"old",refresh:"used-up",expires:1};
+        let new = object! {"type":"oauth",access:"new",refresh:"rotated",expires:9_999_999_999_999u64};
+        let write = |record: &Value| std::fs::write(dir.join("auth.json"), object! {xai: record.clone()}.dump()).unwrap();
+        write(&old);
+        assert!(newer_sign_in(&dir, "xai", None, &old, Validity::new(0)).is_none());
+        let (path, lock) = resources::lock_auth_json(&dir, || false).unwrap();
+        // As when the computer slept, and another Typo took the lock for one left behind.
+        std::fs::remove_dir(dir.join("auth.json.lock")).unwrap();
+        assert!(save_refreshed(&dir, &path, &lock, "xai", None, &old, new.clone()).is_err());
+        save_surely(&dir, path, lock, "xai", None, &old, new.clone()).unwrap();
+        assert_eq!(resources::auth_config(&dir).unwrap()["xai"], new);
+        // The other Typo, whose refresh of the old one is turned down, finds it.
+        assert_eq!(newer_sign_in(&dir, "xai", None, &old, Validity::new(0)), Some(new.clone()));
+        // A new sign-in is not overwritten.
+        let (path, lock) = resources::lock_auth_json(&dir, || false).unwrap();
+        save_surely(&dir, path, lock, "xai", None, &old, old.clone()).unwrap();
+        assert_eq!(resources::auth_config(&dir).unwrap()["xai"], new);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stopped_request_gives_an_extensions_refresh_time_to_end() {
+        let stopped = Cancellation::default();
+        stopped.abort();
+        let wait = |cancel: &Cancellation, most: u64| {
+            let started = Instant::now();
+            while !cancel.aborted() && started.elapsed() < Duration::from_millis(most) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            cancel.aborted()
+        };
+        assert!(!with_patience(&stopped, Duration::from_secs(60), |cancel| wait(cancel, 200)), "it can end");
+        assert!(with_patience(&stopped, Duration::from_millis(100), |cancel| wait(cancel, 30_000)), "but not go on for ever");
+    }
 
     #[test]
     fn another_providers_sign_in_is_read_and_written_back_as_one_record() {

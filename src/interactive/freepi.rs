@@ -540,7 +540,53 @@ fn tell_skipped(agent: &Agent, fullscreen: bool, result: Result<(), String>) {
 /// Why the last checkpoint could not be made, empty once one was.
 static SKIPPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Run a part of `/undo`. The working line says how far it is, and Esc stops it. Keys pressed
+/// meanwhile are dropped: they must not answer the question that follows, nor close Typo.
+fn watched<T>(label: &str, work: impl FnOnce(checkpoints::Watch) -> T) -> T {
+    use crate::terminal::{Key, Mode, Terminal};
+    let cancel = crate::provider::Cancellation::default();
+    let watch = |what: &str, done: usize, all: usize| {
+        if all > 0 {
+            crate::working_indicator::swap_message(&progress(what, done, all));
+        }
+        // A closed terminal stops it like Esc: the files are put back before Typo ends.
+        !cancel.aborted() && crate::terminal::process_signal() == 0
+    };
+    crate::modal::blank_closed();
+    let label = format!("{label} · Esc to stop");
+    let before = crate::working_indicator::swap_message(&label);
+    let result = super::run_extension(&label, &cancel, || work(&watch));
+    crate::working_indicator::swap_message(&before);
+    if let Ok(mut terminal) = Terminal::open(Mode::InlineEditor) {
+        // A press while files were put back says nothing about Typo itself.
+        while let Ok(Some((key, _))) = terminal.component_input() {
+            if key == Key::Eof {
+                break;
+            }
+        }
+    }
+    result
+}
+
+fn progress(what: &str, done: usize, all: usize) -> String {
+    let count = |n: usize| crate::freepi::credits::format_number(n as i64);
+    let files = if all == 1 { "file" } else { "files" };
+    let stop = match what {
+        checkpoints::PUTTING_BACK => "",
+        checkpoints::RESTORING => " · Esc stops and puts them back",
+        _ => " · Esc to stop",
+    };
+    format!("{what} {} of {} {files}{stop}", count(done), count(all))
+}
+
 pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
+    match run_undo(agent, arg) {
+        Err(error) if error.to_string() == checkpoints::STOPPED => Ok(checkpoints::STOPPED.into()),
+        ended => ended,
+    }
+}
+
+fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     checkpoints::settle();
     // One message, not two: the note after a change stays quiet once /undo has answered.
     if missing_for_undo(agent).is_some() {
@@ -580,30 +626,33 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     }
     shown.append(&mut earlier);
     let submodules = checkpoints::submodules(cwd);
-    let counts = checkpoints::change_counts(cwd, &shown);
-    let labels: Vec<_> = shown
-        .iter()
-        .zip(counts)
-        .map(|(entry, count)| {
-            let changes = match count {
-                Some(0) if !submodules.is_empty() => "  no changes outside submodules".to_owned(),
-                Some(0) => "  no changes".to_owned(),
-                Some(1) => "  1 file".to_owned(),
-                Some(n) => format!("  {n} files"),
-                None => String::new(),
-            };
-            match entry.seq {
-                checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
-                seq if seq > checkpoints::BEFORE_LAST_UNDO => {
-                    format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
+    // Only the list shows them, and counting takes time.
+    let labels = || -> Result<Vec<String>, Error> {
+        let counts = watched("Counting changed files", |watch| checkpoints::change_counts(cwd, &shown, watch))?;
+        Ok(shown
+            .iter()
+            .zip(counts)
+            .map(|(entry, count)| {
+                let changes = match count {
+                    Some(0) if !submodules.is_empty() => "  no changes outside submodules".to_owned(),
+                    Some(0) => "  no changes".to_owned(),
+                    Some(1) => "  1 file".to_owned(),
+                    Some(n) => format!("  {n} files"),
+                    None => String::new(),
+                };
+                match entry.seq {
+                    checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
+                    seq if seq > checkpoints::BEFORE_LAST_UNDO => {
+                        format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
+                    }
+                    seq => match sent_after(agent, entry.created_at) {
+                        Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
+                        None => format!("#{seq}  {}{changes}", time(entry)),
+                    },
                 }
-                seq => match sent_after(agent, entry.created_at) {
-                    Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
-                    None => format!("#{seq}  {}{changes}", time(entry)),
-                },
-            }
-        })
-        .collect();
+            })
+            .collect())
+    };
     let uncovered = (!submodules.is_empty()).then(|| {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         format!("Not covered by undo (submodules): {}", names.join(", "))
@@ -616,11 +665,12 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         "list" => {
             return Ok(format!(
                 "File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
-                labels.join("\n"),
+                labels()?.join("\n"),
                 uncovered.map(|line| format!("{line}\n")).unwrap_or_default()
             ));
         }
         "" => {
+            let labels = labels()?;
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
             let selected = {
                 // Said here once; the next screen calls it a checkpoint.
@@ -652,7 +702,7 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             .filter(|&n| n < checkpoints::BEFORE_LAST_UNDO)
             .ok_or("Usage: /undo [list|back [N]|N]")?,
     };
-    let Some(confirmation) = checkpoints::preview(cwd, session, seq)? else {
+    let Some(confirmation) = watched("Comparing files", |watch| checkpoints::preview(cwd, session, seq, watch))? else {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         return Ok(match names.is_empty() {
             true => "Project files already match that checkpoint.".into(),
@@ -685,15 +735,14 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         None,
         false,
     )?;
-    let only = match chosen.as_deref() {
-        Some("Restore files") => None,
-        Some(choice) => match names.iter().position(|name| choice.strip_prefix("Restore only ") == Some(name)) {
-            Some(index) => Some(confirmation.files[index].as_str()),
-            None => return Ok("Undo cancelled.".into()),
-        },
-        None => return Ok("Undo cancelled.".into()),
+    let only = match chosen.and_then(|chosen| choices.iter().position(|choice| *choice == chosen)) {
+        None | Some(0) => return Ok("Undo cancelled.".into()),
+        Some(1) => None,
+        Some(index) => Some(confirmation.files[index - 2].as_str()),
     };
-    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
+    let result = watched("Checking files", |watch| {
+        checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only, watch)
+    })?;
     let only = only.map(|path| strip_ansi_and_controls(path, false));
     let done = if let Some(only) = only {
         let also = match result.removed.len() {
@@ -840,6 +889,14 @@ mod undo_needs_tests {
             super::undo_needs(Some("Undo is off.".into()), false, true).unwrap(),
             "Undo is off. Undo needs your trust in this folder (run /trust)."
         );
+    }
+
+    #[test]
+    fn the_working_line_counts_files_and_promises_only_what_esc_does() {
+        use crate::freepi::checkpoints::{PUTTING_BACK, RESTORING};
+        assert_eq!(super::progress(RESTORING, 1200, 3000), "Restoring 1,200 of 3,000 files · Esc stops and puts them back");
+        assert_eq!(super::progress("Reading", 0, 1), "Reading 0 of 1 file · Esc to stop");
+        assert_eq!(super::progress(PUTTING_BACK, 3, 40), "Putting back 3 of 40 files");
     }
 
     #[test]

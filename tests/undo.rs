@@ -149,6 +149,50 @@ fn undo_works_in_a_folder_without_git() {
     drive(PLAIN);
 }
 
+/// Thousands of files, so the keys arrive while they are being put back.
+const LARGE: &str = r##"
+with tempfile.TemporaryDirectory() as temp:
+    root = pathlib.Path(temp).resolve()
+    agent, work = root / "agent", root / "work"
+    agent.mkdir(); work.mkdir()
+    (agent / "settings.json").write_text('{"theme":"obsidian","retry":{"enabled":false}}')
+    (agent / "models.json").write_text(json.dumps({"providers": {"local": {"baseUrl": "http://127.0.0.1:9/v1", "api": "openai-completions", "apiKey": "none", "models": [{"id": "m"}]}}}))
+    env = dict(os.environ, HOME=str(root), TYPO_AGENT_DIR=str(agent), TYPO_SKIP_ONBOARDING="1", TERM="xterm-256color", COLORTERM="truecolor")
+    files = [work / f"{n}.txt" for n in range(6000)]
+    def write(text):
+        for file in files: file.write_text(text)
+    write("one\n")
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=A", "-c", "user.email=a@example.com", "commit", "-qm", "first"]):
+        subprocess.run(["git", *args], cwd=work, env=env, check=True)
+    start()
+    try:
+        wait("/help commands")
+        run("change them", "Could not reach")
+        time.sleep(0.5)
+        write("two\n")
+        send("/undo 1", "/undo"); time.sleep(0.3)
+        buf.clear(); os.write(m, b"\r"); wait("Restore project files to checkpoint #1?", "Esc cancel", timeout=90)
+        buf.clear(); os.write(m, b"\x1b[B\r"); time.sleep(0.3)
+        os.write(m, b"\x03\x03never sent\r\x03\x03")
+        wait("Undo stopped. Your files are as they were.", timeout=90)
+        time.sleep(1)
+        assert p.poll() is None, plain()[-3000:]
+        assert all(file.read_text() == "two\n" for file in files)
+        said = "".join(f.read_text() for f in (agent / "sessions").rglob("*.jsonl"))
+        assert "never sent" not in said, said
+        send("/undo 1", "/undo"); time.sleep(0.3)
+        buf.clear(); os.write(m, b"\r"); wait("Restore project files to checkpoint #1?", "Esc cancel", timeout=90)
+        buf.clear(); os.write(m, b"\x1b[B\r"); wait("Restored checkpoint #1.", timeout=90)
+        assert all(file.read_text() == "one\n" for file in files)
+    finally:
+        stop()
+"##;
+
+#[test]
+fn keys_pressed_during_a_large_undo_stop_it_and_do_nothing_else() {
+    drive(LARGE);
+}
+
 const TRUST_LATER: &str = r##"
 with tempfile.TemporaryDirectory() as temp:
     root = pathlib.Path(temp).resolve()

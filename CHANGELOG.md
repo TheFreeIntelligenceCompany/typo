@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed: a large `/undo` no longer looks frozen.** It shows how many files are done, Esc stops it with every file as it was, and Ctrl+C pressed meanwhile no longer closes Typo.
+- **Fixed: `/undo` and checkpoints are much faster with many changed files.** Restoring 3,000 files takes seconds, not minutes.
+- **Fixed: an `/undo` that fails or is stopped also leaves folders as they were,** with their permissions and the empty ones.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

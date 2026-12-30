@@ -8,12 +8,13 @@ use crate::Error;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::{self, BufRead, Read, Write},
     path::{Component, Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         LazyLock, Mutex, OnceLock,
         atomic::{AtomicU64, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -39,6 +40,20 @@ const PRIVATE_KEEP: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const HEAVY: &[&str] = &["node_modules", "target", ".venv", "venv", "__pycache__", ".cache", ".next", "dist"];
 /// Folders that use a private repository, set by `repo_root`, read by `run_git_limited`.
 static PRIVATE: LazyLock<Mutex<HashMap<PathBuf, PathBuf>>> = LazyLock::new(Default::default);
+
+/// Told before each file what is being done to it, how many are done, and of how many.
+/// Answers whether to go on.
+pub(crate) type Watch<'a> = &'a dyn Fn(&str, usize, usize) -> bool;
+/// Files being written, which stopping puts back.
+pub(crate) const RESTORING: &str = "Restoring";
+/// After a stop or a failure. This part runs to its end.
+pub(crate) const PUTTING_BACK: &str = "Putting back";
+/// Said when `Watch` ended an undo, once that is true.
+pub(crate) const STOPPED: &str = "Undo stopped. Your files are as they were.";
+
+fn step(watch: Watch, what: &str, done: usize, all: usize) -> Result<(), Error> {
+    if watch(what, done, all) { Ok(()) } else { Err(STOPPED.into()) }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Checkpoint {
@@ -133,7 +148,7 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
         remember(earlier.clone());
         return Err(earlier.message.clone().into());
     }
-    let snapshot = match snapshot_tree(&root, CAPTURE_TIMEOUT) {
+    let snapshot = match snapshot_tree(&root, CAPTURE_TIMEOUT, &|_, _, _| true) {
         Ok(snapshot) => snapshot,
         Err(error) => {
             let message = error.to_string();
@@ -183,7 +198,8 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
 
 /// Size and times of a converted file, to see that it is the one already saved.
 type Stamp = (u64, Option<SystemTime>, i64);
-/// Objects already holding the bytes of clean converted files, so each is read once a run.
+/// Objects already holding the bytes of a file, so a clean converted file is read once a run and
+/// a restore does not read again what its preview read.
 static RAW: LazyLock<Mutex<HashMap<PathBuf, (Stamp, String)>>> = LazyLock::new(Default::default);
 
 fn stamp(metadata: &fs::Metadata) -> Stamp {
@@ -419,11 +435,12 @@ pub(crate) fn preview(
     cwd: &Path,
     session_id: &str,
     seq: u32,
+    watch: Watch,
 ) -> Result<Option<RestorePreview>, Error> {
     let root = repo_root(cwd)?;
     let checkpoint = find(&root, session_id, seq)?;
     // The user asked and is waiting: a large turn must not time out here.
-    let current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint)?;
+    let current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint, false, watch)?;
     let plan = plan(&root, &checkpoint, &current)?;
     if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() {
         return Ok(None);
@@ -501,28 +518,30 @@ pub(crate) fn submodules(cwd: &Path) -> Vec<String> {
 
 /// How many files restoring each checkpoint would write or remove, for the list to say.
 /// One snapshot serves every row. A row the time does not reach says nothing.
-pub(crate) fn change_counts(cwd: &Path, checkpoints: &[Checkpoint]) -> Vec<Option<usize>> {
+pub(crate) fn change_counts(cwd: &Path, checkpoints: &[Checkpoint], watch: Watch) -> Result<Vec<Option<usize>>, Error> {
     let deadline = Instant::now() + COUNT_BUDGET;
     let mut counts = vec![None; checkpoints.len()];
     let Ok((root, current)) = repo_root(cwd).and_then(|root| {
-        let current = snapshot_tree(&root, COUNT_BUDGET)?;
+        let current = snapshot_tree(&root, COUNT_BUDGET, watch)?;
         Ok((root, current))
     }) else {
-        return counts;
+        step(watch, "Comparing", 0, 0)?;
+        return Ok(counts);
     };
     for (checkpoint, count) in checkpoints.iter().zip(&mut counts) {
+        step(watch, "Comparing", 0, 0)?;
         if Instant::now() >= deadline {
             break;
         }
         // Taking back an undo that created files has to read them, ignored or not.
         let created = checkpoint.seq >= BEFORE_LAST_UNDO
             && read_record(&root, &checkpoint.commit_sha).ok().flatten().is_some_and(|r| !r.created.is_empty());
-        let own = created.then(|| snapshot_against(&root, COUNT_BUDGET, checkpoint).ok()).flatten();
+        let own = created.then(|| snapshot_against(&root, COUNT_BUDGET, checkpoint, false, watch).ok()).flatten();
         *count = plan(&root, checkpoint, own.as_ref().unwrap_or(&current))
             .ok()
             .map(|plan| plan.writes.len() + plan.removals.len());
     }
-    counts
+    Ok(counts)
 }
 
 struct Plan {
@@ -675,10 +694,13 @@ pub(crate) fn restore(
     seq: u32,
     expected_current_tree: &str,
     only: Option<&str>,
+    watch: Watch,
 ) -> Result<RestoreResult, Error> {
     let root = repo_root(cwd)?;
     let checkpoint = find(&root, session_id, seq)?;
-    let mut current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint)?;
+    // A file with the size and times it had at the preview is not read again here: each one that
+    // will change is compared with what was saved, byte for byte, before it does.
+    let mut current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint, true, watch)?;
     if current.tree_sha != expected_current_tree {
         return Err(
             "Files changed after the undo preview. Review the changes again before undoing.".into(),
@@ -696,12 +718,18 @@ pub(crate) fn restore(
         plan.removals.retain(|path| related(path));
     }
     // Check everything up front so an unsafe path stops the undo untouched.
-    for path in plan.removals.iter().chain(plan.writes.keys()) {
-        if let Some(expected) = plan.expected.get(path) {
-            verify_unchanged_since_preview(&root, path, Some(expected))
-                .map_err(|error| format!("Undo changed nothing. {error}"))?;
+    let mut blobs = Blobs { root: &root, running: None };
+    let changes = plan.removals.len() + plan.writes.len();
+    crate::permissions::sharing_credential_store(|| -> Result<(), Error> {
+        for (done, path) in plan.removals.iter().chain(plan.writes.keys()).enumerate() {
+            step(watch, "Checking", done, changes)?;
+            if let Some(expected) = plan.expected.get(path) {
+                verify_unchanged_since_preview(&root, path, Some(expected), &mut blobs)
+                    .map_err(|error| format!("Undo changed nothing. {error}"))?;
+            }
         }
-    }
+        Ok(())
+    })?;
     // Saved only once nothing stands in the way: the newest such ref is what
     // `/undo back` restores, and a refused undo must not take that over.
     current.record.created = plan.writes.keys().filter(|path| !plan.expected.contains_key(*path)).cloned().collect();
@@ -713,28 +741,32 @@ pub(crate) fn restore(
         TEMP_ID.fetch_add(1, Ordering::Relaxed) as u32
     );
     update_ref(&root, &pre_ref, &pre_commit)?;
-    prune_recovery_refs(&root, &safe_session(session_id))?;
     let modes: BTreeMap<String, u32> = plan
         .expected
         .keys()
         .filter_map(|path| Some((path.clone(), file_mode(&root.join(path))?)))
         .collect();
+    let folders = folders_now(&root, &plan);
     let mut touched = Vec::new();
-    let removed = match apply(&root, &plan, &mut touched) {
+    let removed = match apply(&root, &plan, &mut touched, &mut blobs, watch) {
         Ok(removed) => removed,
         Err(error) => {
-            return Err(match roll_back(&root, &plan.expected, &modes, &touched) {
+            let error = error.to_string();
+            return Err(match roll_back(&root, &plan.expected, &modes, &folders, &touched, &mut blobs, watch) {
                 Ok(()) => {
                     delete_ref(&root, &pre_ref, &pre_commit);
-                    format!("Undo changed nothing. {error}")
+                    if error == STOPPED { error } else { format!("Undo changed nothing. {error}") }
                 }
                 Err(failed) => format!(
-                    "Undo stopped part way: {error} Putting files back also failed: {failed} Every earlier file is in {pre_ref}"
+                    "Undo stopped part way: {} Putting files back also failed: {failed} Every earlier file is in {pre_ref}",
+                    if error == STOPPED { "you stopped it." } else { &error }
                 ),
             }
             .into());
         }
     };
+    // Only now: an undo that was taken back must not cost the oldest recovery point its place.
+    let _ = prune_recovery_refs(&root, &safe_session(session_id));
     Ok(RestoreResult {
         restored: checkpoint,
         pre_undo_ref: pre_ref,
@@ -743,53 +775,108 @@ pub(crate) fn restore(
     })
 }
 
-fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>) -> Result<Vec<String>, Error> {
+/// Make the changes, stopping only between files. A file joins `touched` once it is changed;
+/// one that fails is as it was.
+fn apply(root: &Path, plan: &Plan, touched: &mut Vec<String>, blobs: &mut Blobs, watch: Watch) -> Result<Vec<String>, Error> {
     let mut removed = Vec::new();
-    for path in &plan.removals {
+    let all = plan.removals.len() + plan.writes.len();
+    for (done, path) in plan.removals.iter().enumerate() {
+        step(watch, RESTORING, done, all)?;
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
-        verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
+        verify_unchanged_since_preview(root, path, plan.expected.get(path), blobs)?;
         if remove_regular_file(root, Path::new(path)).map_err(|error| format!("{path}: {error}"))? {
             touched.push(path.clone());
             removed.push(path.clone());
             remove_empty_parents(root, path);
         }
     }
-    for (path, entry) in &plan.writes {
+    for (done, (path, entry)) in plan.writes.iter().enumerate() {
+        step(watch, RESTORING, plan.removals.len() + done, all)?;
         let reservation = crate::file_mutation::reserve(&root.join(path))?;
         reservation.wait();
-        verify_unchanged_since_preview(root, path, plan.expected.get(path))?;
+        verify_unchanged_since_preview(root, path, plan.expected.get(path), blobs)?;
         let target = root.join(path);
         // A folder left empty where the file was, such as after a module became a package.
         remove_empty_folders(&target);
         // A file that is there keeps its own permissions; one that is gone gets the saved ones.
         let mode = file_mode(&target).map_or_else(|| plan.modes.get(path).copied(), |_| None);
-        restore_blob(root, path, entry, mode).map_err(|error| format!("{path}: {error}"))?;
+        restore_blob(root, path, entry, mode, blobs).map_err(|error| format!("{path}: {error}"))?;
         touched.push(path.clone());
-        verify_unchanged_since_preview(root, path, Some(entry))?;
+        verify_unchanged_since_preview(root, path, Some(entry), blobs)?;
     }
     Ok(removed)
 }
 
-/// Return every file `apply` touched to its recovery commit content.
+/// The folders, inside `root`, that `apply` can make or remove: their permissions, or `None` for
+/// one that is not there.
+type Folders = BTreeMap<PathBuf, Option<fs::Permissions>>;
+
+fn folders_now(root: &Path, plan: &Plan) -> Folders {
+    fn permissions(path: &Path) -> Option<fs::Permissions> {
+        fs::symlink_metadata(path).ok().filter(|meta| meta.is_dir()).map(|meta| meta.permissions())
+    }
+    fn within(root: &Path, folder: &Path, found: &mut Folders) {
+        let Some(now) = permissions(&root.join(folder)) else { return };
+        found.insert(folder.to_owned(), Some(now));
+        for entry in fs::read_dir(root.join(folder)).into_iter().flatten().flatten() {
+            within(root, &folder.join(entry.file_name()), found);
+        }
+    }
+    let mut found = Folders::new();
+    for path in plan.removals.iter().chain(plan.writes.keys()) {
+        for folder in Path::new(path).ancestors().skip(1) {
+            if folder.as_os_str().is_empty() || found.contains_key(folder) {
+                break;
+            }
+            found.insert(folder.to_owned(), permissions(&root.join(folder)));
+        }
+    }
+    for path in plan.writes.keys() {
+        within(root, Path::new(path), &mut found);
+    }
+    found
+}
+
+/// Return every file `apply` touched to its recovery commit content, and the folders around them
+/// to what they were.
 fn roll_back(
     root: &Path,
     expected: &BTreeMap<String, TreeFile>,
     modes: &BTreeMap<String, u32>,
+    folders: &Folders,
     touched: &[String],
+    blobs: &mut Blobs,
+    watch: Watch,
 ) -> Result<(), Error> {
     // Newest change first, so that what was written makes room for what was removed, and
     // on past a failure, so that one file does not keep the others from coming back.
     let mut failed = Ok(());
     for path in touched.iter().filter(|path| !expected.contains_key(*path)) {
-        match remove_regular_file(root, Path::new(path)) {
-            Ok(_) => remove_empty_parents(root, path),
-            Err(error) => failed = failed.and(Err(error)),
+        if let Err(error) = remove_regular_file(root, Path::new(path)) {
+            failed = failed.and(Err(error));
         }
     }
-    for path in touched.iter().rev() {
+    // Inner folders come after the ones that hold them.
+    for (folder, _) in folders.iter().rev().filter(|(_, was)| was.is_none()) {
+        // Refuses one that holds anything, and one that was never made is not there.
+        let _ = fs::remove_dir(root.join(folder));
+    }
+    for (folder, _) in folders.iter().filter(|(_, was)| was.is_some()) {
+        failed = failed.and(ensure_safe_parent(root, &folder.join("file")).map(drop));
+    }
+    for (done, path) in touched.iter().rev().enumerate() {
+        watch(PUTTING_BACK, done, touched.len());
         if let Some(entry) = expected.get(path) {
-            failed = failed.and(restore_blob(root, path, entry, modes.get(path).copied()));
+            failed = failed.and(restore_blob(root, path, entry, modes.get(path).copied(), blobs));
+        }
+    }
+    for (folder, was) in folders.iter().rev() {
+        let folder = root.join(folder);
+        if let Some(was) = was
+            && fs::symlink_metadata(&folder).is_ok_and(|now| now.is_dir() && now.permissions() != *was)
+        {
+            failed = failed.and(fs::set_permissions(&folder, was.clone()).map_err(Into::into));
         }
     }
     failed
@@ -809,16 +896,135 @@ fn restore_blob(
     path: &str,
     entry: &TreeFile,
     mode: Option<u32>,
+    blobs: &mut Blobs,
 ) -> Result<(), Error> {
-    let bytes = run_git_limited(
-        root,
-        &["cat-file".into(), "blob".into(), entry.oid.clone().into()],
-        &[],
-        None,
-        Duration::from_secs(15),
-        MAX_FILE_BYTES as usize,
-    )?;
-    write_project_file(root, Path::new(path), &bytes, entry.executable, mode)
+    write_project_file(root, Path::new(path), entry, mode, blobs)
+}
+
+/// Saved file contents, read through one `git cat-file --batch` however many files there are.
+/// They come piece by piece: a big file is never held whole.
+struct Blobs<'a> {
+    root: &'a Path,
+    running: Option<Batch>,
+}
+
+struct Batch {
+    child: Child,
+    asks: ChildStdin,
+    answers: Pieces,
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// What Git writes, handed over by a thread so that a Git that hangs is noticed.
+struct Pieces {
+    from: mpsc::Receiver<Vec<u8>>,
+    piece: Vec<u8>,
+    at: usize,
+}
+
+impl BufRead for Pieces {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
+        if self.at == self.piece.len() {
+            self.at = 0;
+            self.piece = match self.from.recv_timeout(Duration::from_secs(15)) {
+                Ok(piece) => piece,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    self.piece.clear();
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "Git checkpoint command timed out."));
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => Vec::new(),
+            };
+        }
+        Ok(&self.piece[self.at..])
+    }
+    fn consume(&mut self, count: usize) {
+        self.at += count;
+    }
+}
+
+impl Read for Pieces {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        let count = self.fill_buf()?.read(into)?;
+        self.consume(count);
+        Ok(count)
+    }
+}
+
+impl Blobs<'_> {
+    fn start(&self) -> Result<Batch, Error> {
+        let mut child = git_command(self.root, &["cat-file".into(), "--batch".into()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            // Never read, so it must not be able to fill up.
+            .stderr(Stdio::null())
+            .spawn()?;
+        let asks = child.stdin.take().ok_or("Could not ask Git")?;
+        let mut output = child.stdout.take().ok_or("Could not read Git output")?;
+        let (send, from) = mpsc::sync_channel(4);
+        thread::spawn(move || {
+            loop {
+                let mut piece = vec![0; 32 * 1024];
+                match output.read(&mut piece) {
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                    Ok(count) if count > 0 => {
+                        piece.truncate(count);
+                        if send.send(piece).is_err() {
+                            break;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        });
+        Ok(Batch { child, asks, answers: Pieces { from, piece: Vec::new(), at: 0 } })
+    }
+
+    /// Give the content of `oid` to `each`, in order. One question is asked at a time and its
+    /// answer read to the end, so neither side can wait for the other.
+    fn read(&mut self, oid: &str, mut each: impl FnMut(&[u8]) -> Result<(), Error>) -> Result<(), Error> {
+        // Left out after any trouble with Git: the next read then starts a new one.
+        let mut batch = match self.running.take() {
+            Some(batch) => batch,
+            None => self.start()?,
+        };
+        batch.asks.write_all(format!("{oid}\n").as_bytes())?;
+        let mut header = Vec::new();
+        batch.answers.by_ref().take(200).read_until(b'\n', &mut header)?;
+        let header = String::from_utf8_lossy(&header);
+        let size = match header.split_whitespace().collect::<Vec<_>>()[..] {
+            [name, "blob", size] if name == oid => size.parse::<u64>().ok(),
+            _ => None,
+        };
+        let mut left = size
+            .filter(|size| *size <= MAX_FILE_BYTES)
+            .ok_or("Git could not read a saved file.")?;
+        let mut result = Ok(());
+        while left > 0 {
+            let piece = batch.answers.fill_buf()?;
+            if piece.is_empty() {
+                return Err("Git stopped while reading a saved file.".into());
+            }
+            let count = piece.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+            if result.is_ok() {
+                result = each(&piece[..count]);
+            }
+            batch.answers.consume(count);
+            left -= count as u64;
+        }
+        let mut end = [0];
+        batch.answers.read_exact(&mut end)?;
+        if end != [b'\n'] {
+            return Err("Git returned an invalid saved file.".into());
+        }
+        self.running = Some(batch);
+        result
+    }
 }
 
 struct Snapshot {
@@ -1022,25 +1228,28 @@ fn expire_private(root: &Path) {
     let _ = run_git(root, &prune, &[], None, Duration::from_secs(2));
 }
 
-fn snapshot_tree(root: &Path, budget: Duration) -> Result<Snapshot, Error> {
-    snapshot_reading(root, budget, budget / 3, &BTreeSet::new())
+fn snapshot_tree(root: &Path, budget: Duration, watch: Watch) -> Result<Snapshot, Error> {
+    snapshot_reading(root, budget, budget / 3, &BTreeSet::new(), false, watch)
 }
 
 /// The files as they are, for going back to `target`: what an undo created is read too.
-fn snapshot_against(root: &Path, budget: Duration, target: &Checkpoint) -> Result<Snapshot, Error> {
+fn snapshot_against(root: &Path, budget: Duration, target: &Checkpoint, previewed: bool, watch: Watch) -> Result<Snapshot, Error> {
     let also = match target.seq >= BEFORE_LAST_UNDO {
         true => read_record(root, &target.commit_sha)?.map(|record| record.created),
         false => None,
     };
-    snapshot_reading(root, budget, budget / 3, &also.unwrap_or_default())
+    snapshot_reading(root, budget, budget / 3, &also.unwrap_or_default(), previewed, watch)
 }
 
 /// `converted_time` is how much of `budget` may pass while clean converted files are still read.
+/// `previewed` also takes changed files as already read when their size and times are the same.
 fn snapshot_reading(
     root: &Path,
     budget: Duration,
     converted_time: Duration,
     also: &BTreeSet<String>,
+    previewed: bool,
+    watch: Watch,
 ) -> Result<Snapshot, Error> {
     let index = temp_index()?;
     let start = Instant::now();
@@ -1049,7 +1258,7 @@ fn snapshot_reading(
         "GIT_INDEX_FILE".into(),
         index.path.to_string_lossy().into_owned(),
     )];
-    let result = (|| {
+    crate::permissions::sharing_credential_store(|| {
         reject_configured_content_filters(root, deadline)?;
         let head = match run_git_before(
             root,
@@ -1138,8 +1347,7 @@ fn snapshot_reading(
         let mut updates = Vec::new();
         // Accepted bytes wait in the private directory to be hashed in one go,
         // so Git stores exactly what was checked.
-        let mut staged: Vec<(&str, String, Option<Stamp>)> = Vec::new();
-        let mut staged_list = Vec::new();
+        let mut staged: Vec<(&str, String, Stamp)> = Vec::new();
         let mut staged_bytes = 0u64;
         for (path, entry) in &index_entries {
             if protected_path(path)
@@ -1166,7 +1374,9 @@ fn snapshot_reading(
             }
         }
         let clean = converted.iter().map(|path| (path, true));
-        for (relative, clean) in dirty.iter().map(|path| (path, false)).chain(clean) {
+        let to_read = dirty.len() + converted.len();
+        for (done, (relative, clean)) in dirty.iter().map(|path| (path, false)).chain(clean).enumerate() {
+            step(watch, "Reading", done, to_read)?;
             if Instant::now() >= deadline {
                 return Err("Checkpoint operation exceeded its time limit.".into());
             }
@@ -1233,7 +1443,7 @@ fn snapshot_reading(
                 continue;
             }
             let stamp = stamp(&metadata);
-            if clean {
+            if clean || previewed {
                 let saved = RAW.lock().ok().and_then(|all| {
                     all.get(&path).filter(|(seen, _)| *seen == stamp).map(|(_, oid)| oid.clone())
                 });
@@ -1244,7 +1454,7 @@ fn snapshot_reading(
                 }
                 // A checkout where Git converted everything is too much to read at once.
                 // What is left is named, and read before a later message.
-                if start.elapsed() >= converted_time {
+                if clean && start.elapsed() >= converted_time {
                     record.skipped.insert(relative.to_owned());
                     if let Some(entry) = previous {
                         append_index_remove(&mut updates, relative, &entry.oid);
@@ -1278,12 +1488,17 @@ fn snapshot_reading(
             };
             let copy = index.dir.join(staged.len().to_string());
             fs::write(&copy, &bytes)?;
-            staged_list.extend_from_slice(copy.to_string_lossy().as_bytes());
-            staged_list.push(b'\n');
-            staged.push((mode, relative.to_owned(), clean.then_some(stamp)));
+            staged.push((mode, relative.to_owned(), stamp));
         }
-        if !staged.is_empty() {
-            // One Git process for all files, allowed the whole remaining budget.
+        // One Git process for many files, allowed the whole remaining budget. Not one for all:
+        // between them the user can see how far it is, and stop it.
+        const AT_ONCE: usize = 500;
+        for (batch, files) in staged.chunks(AT_ONCE).enumerate() {
+            let first = batch * AT_ONCE;
+            step(watch, "Saving", first, staged.len())?;
+            let copies = (first..first + files.len())
+                .flat_map(|at| format!("{}\n", index.dir.join(at.to_string()).to_string_lossy()).into_bytes())
+                .collect();
             let oids = run_git_limited(
                 root,
                 &[
@@ -1293,18 +1508,18 @@ fn snapshot_reading(
                     "--stdin-paths".into(),
                 ],
                 &[],
-                Some(staged_list),
+                Some(copies),
                 deadline.saturating_duration_since(Instant::now()),
                 MAX_GIT_OUTPUT,
             )?;
             let oids = String::from_utf8_lossy(&oids);
             let oids: Vec<_> = oids.lines().collect();
-            if oids.len() != staged.len() || !oids.iter().all(|oid| valid_oid(oid)) {
+            if oids.len() != files.len() || !oids.iter().all(|oid| valid_oid(oid)) {
                 return Err("Git returned an invalid checkpoint object id.".into());
             }
             let mut saved = RAW.lock().ok();
-            for ((mode, relative, stamp), oid) in staged.iter().zip(oids) {
-                if let (Some(stamp), Some(saved)) = (stamp, saved.as_mut()) {
+            for ((mode, relative, stamp), oid) in files.iter().zip(oids) {
+                if let Some(saved) = saved.as_mut() {
                     saved.insert(root.join(relative), (*stamp, oid.to_owned()));
                 }
                 append_index_update(&mut updates, mode, oid, relative);
@@ -1383,8 +1598,7 @@ fn snapshot_reading(
             return Err("Git returned an invalid checkpoint tree.".into());
         }
         Ok(Snapshot { tree_sha, record })
-    })();
-    result
+    })
 }
 
 #[derive(Clone)]
@@ -1769,10 +1983,31 @@ fn read_tree_files_from_tree(root: &Path, oid: &str) -> Result<BTreeMap<String, 
     Ok(result)
 }
 
+/// Open a file to compare it with its saved copy. The full check for credential files is slow and
+/// is made once: where the content is saved, or here for a file no snapshot had to read.
+fn open_to_compare(root: &Path, relative: &str) -> Result<fs::File, Error> {
+    let path = root.join(relative);
+    if !RAW.lock().is_ok_and(|read| read.contains_key(&path)) {
+        return Ok(crate::media_file::open(root, relative, MAX_FILE_BYTES)?.1);
+    }
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        fs::File::from(open(&path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOFOLLOW, Mode::empty())?)
+    };
+    #[cfg(not(unix))]
+    let file = fs::File::open(&path)?;
+    if !file.metadata()?.is_file() || has_symlink_parent(root, Path::new(relative)) || !crate::permissions::same_open_file(&file, &path) {
+        return Err(format!("Restore refused a linked or changed path: {relative}").into());
+    }
+    Ok(file)
+}
+
 fn verify_unchanged_since_preview(
     root: &Path,
     relative: &str,
     expected: Option<&TreeFile>,
+    blobs: &mut Blobs,
 ) -> Result<(), Error> {
     let target = root.join(relative);
     if expected.is_some() && has_symlink_parent(root, Path::new(relative)) {
@@ -1781,18 +2016,24 @@ fn verify_unchanged_since_preview(
     match expected {
         Some(expected) => {
             let before = fs::symlink_metadata(&target)?;
-            let bytes = read_file(root, relative)?;
-            if before.len() != bytes.len() as u64 || (cfg!(unix) && is_executable(&before) != expected.executable) {
-                return Err(format!("File changed after undo preview: {relative}").into());
-            }
-            let oid = run_git(
-                root,
-                &["hash-object".into(), "--stdin".into()],
-                &[],
-                Some(bytes),
-                Duration::from_secs(15),
-            )?;
-            if String::from_utf8_lossy(&oid).trim() != expected.oid.as_str() {
+            let mut same = !cfg!(unix) || is_executable(&before) == expected.executable;
+            // The shared media reader refuses empty files.
+            let mut file: Box<dyn Read> = match before.len() {
+                0 => Box::new(io::empty()),
+                _ => Box::new(open_to_compare(root, relative)?),
+            };
+            let mut found = Vec::new();
+            blobs.read(&expected.oid, |saved| {
+                if same {
+                    found.resize(saved.len(), 0);
+                    match file.read_exact(&mut found) {
+                        Err(error) if error.kind() != io::ErrorKind::UnexpectedEof => return Err(error.into()),
+                        read => same = read.is_ok() && found == saved,
+                    }
+                }
+                Ok(())
+            })?;
+            if !same || file.read(&mut [0])? != 0 {
                 return Err(format!("File changed after undo preview: {relative}").into());
             }
         }
@@ -1928,10 +2169,11 @@ fn ensure_safe_parent(root: &Path, relative: &Path) -> Result<PathBuf, Error> {
 fn write_project_file(
     root: &Path,
     relative: &Path,
-    bytes: &[u8],
-    executable: bool,
+    entry: &TreeFile,
     previous_mode: Option<u32>,
+    blobs: &mut Blobs,
 ) -> Result<(), Error> {
+    let executable = entry.executable;
     let target = ensure_safe_parent(root, relative)?;
     if fs::symlink_metadata(&target)
         .is_ok_and(|meta| !meta.is_file() || meta.file_type().is_symlink())
@@ -1963,14 +2205,24 @@ fn write_project_file(
         options.mode(mode);
     }
     let mut file = options.open(&temp)?;
-    if let Err(error) = file.write_all(bytes) {
-        drop(file);
+    let written = blobs.read(&entry.oid, |piece| Ok(file.write_all(piece)?));
+    // The umask narrowed the mode at creation. Set before the file takes its place: once it
+    // has, nothing can fail any more.
+    #[cfg(unix)]
+    let written = written.and_then(|()| {
+        use std::os::unix::fs::PermissionsExt;
+        Ok(file.set_permissions(fs::Permissions::from_mode(mode))?)
+    });
+    drop(file);
+    if let Err(error) = written {
+        let _ = fs::remove_file(temp);
+        return Err(error);
+    }
+    #[cfg(not(windows))]
+    if let Err(error) = fs::rename(&temp, &target) {
         let _ = fs::remove_file(temp);
         return Err(error.into());
     }
-    drop(file);
-    #[cfg(not(windows))]
-    fs::rename(&temp, &target)?;
     #[cfg(windows)]
     {
         let backup = parent.join(format!(
@@ -1989,15 +2241,12 @@ fn write_project_file(
             let _ = fs::remove_file(&temp);
             return Err(error.into());
         }
-        if had_target {
-            fs::remove_file(backup)?;
+        if had_target
+            && let Err(error) = fs::remove_file(&backup)
+        {
+            let _ = fs::rename(&backup, &target);
+            return Err(error.into());
         }
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        // The umask narrowed the mode at creation.
-        fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
     }
     Ok(())
 }
@@ -2150,14 +2399,8 @@ fn user_excludes(root: &Path) -> Option<String> {
         .clone()
 }
 
-fn run_git_limited(
-    root: &Path,
-    args: &[String],
-    extra_env: &[(String, String)],
-    input: Option<Vec<u8>>,
-    timeout: Duration,
-    output_limit: usize,
-) -> Result<Vec<u8>, Error> {
+/// Git in `root`, kept from the user's settings, hooks and environment.
+fn git_command(root: &Path, args: &[String]) -> Command {
     let mut command = Command::new("git");
     command.args([
         "-c",
@@ -2212,6 +2455,18 @@ fn run_git_limited(
     ] {
         command.env_remove(name);
     }
+    command
+}
+
+fn run_git_limited(
+    root: &Path,
+    args: &[String],
+    extra_env: &[(String, String)],
+    input: Option<Vec<u8>>,
+    timeout: Duration,
+    output_limit: usize,
+) -> Result<Vec<u8>, Error> {
+    let mut command = git_command(root, args);
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -2307,6 +2562,7 @@ mod tests {
     };
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    const GO: Watch<'static> = &|_, _, _| true;
 
     fn temp_repo() -> PathBuf {
         let path = std::env::temp_dir().join(format!(
@@ -2372,8 +2628,8 @@ mod tests {
         assert!(checkpoint.tree_sha.len() >= 40);
         fs::write(root.join("tracked.txt"), "later change\n").unwrap();
         fs::write(root.join("later.txt"), "later addition\n").unwrap();
-        let preview = preview(&root, "session-1", 1).unwrap().unwrap();
-        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha, None).unwrap();
+        let preview = preview(&root, "session-1", 1, GO).unwrap().unwrap();
+        let restored = restore(&root, "session-1", 1, &preview.current_tree_sha, None, GO).unwrap();
         assert_eq!(
             fs::read_to_string(root.join("tracked.txt")).unwrap(),
             "first turn\n"
@@ -2418,13 +2674,13 @@ mod tests {
         assert!(!listing.contains("private.pem"));
         assert!(!listing.contains("vault/"));
         // Nothing to write or remove, but the files undo cannot cover are named.
-        let unchanged = preview(&root, "session-2", 1).unwrap().unwrap().summary;
+        let unchanged = preview(&root, "session-2", 1, GO).unwrap().unwrap().summary;
         assert!(!unchanged.contains("Restore:") && !unchanged.contains("Remove:"), "{unchanged}");
         assert!(unchanged.contains(".typo/agent/credentials.json"), "{unchanged}");
         fs::write(root.join("tracked.txt"), "second turn\n").unwrap();
-        let confirmation = preview(&root, "session-2", 1).unwrap().unwrap();
+        let confirmation = preview(&root, "session-2", 1, GO).unwrap().unwrap();
         fs::write(root.join("tracked.txt"), "changed after confirmation\n").unwrap();
-        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha, None).is_err());
+        assert!(restore(&root, "session-2", 1, &confirmation.current_tree_sha, None, GO).is_err());
         assert_eq!(
             fs::read_to_string(root.join("ignored.txt")).unwrap(),
             "ignored secret\n"
@@ -2450,9 +2706,9 @@ mod tests {
         fs::write(root.join("mod.py/__init__.py"), "package\n").unwrap();
         fs::write(root.join("data/ignored.txt"), "kept\n").unwrap();
         fs::write(root.join("tracked.txt"), "later\n").unwrap();
-        let preview = preview(&root, "package", 1).unwrap().unwrap();
+        let preview = preview(&root, "package", 1, GO).unwrap().unwrap();
         assert!(preview.summary.contains("in the way (move it, then /undo again): data"), "{}", preview.summary);
-        restore(&root, "package", 1, &preview.current_tree_sha, None).unwrap();
+        restore(&root, "package", 1, &preview.current_tree_sha, None, GO).unwrap();
         assert_eq!(fs::read_to_string(root.join("mod.py")).unwrap(), "module\n");
         assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
         assert_eq!(fs::read_to_string(root.join("data/ignored.txt")).unwrap(), "kept\n");
@@ -2468,11 +2724,11 @@ mod tests {
         capture(&root, "odd", 1).unwrap().unwrap();
         std::os::unix::fs::symlink("later", root.join("later")).unwrap();
         fs::write(root.join("tracked.txt"), "later\n").unwrap();
-        let preview = preview(&root, "odd", 1).unwrap().unwrap();
+        let preview = preview(&root, "odd", 1, GO).unwrap().unwrap();
         for name in ["odd\\name.txt", "loop", "later"] {
             assert!(preview.summary.contains(name), "{}", preview.summary);
         }
-        restore(&root, "odd", 1, &preview.current_tree_sha, None).unwrap();
+        restore(&root, "odd", 1, &preview.current_tree_sha, None, GO).unwrap();
         assert_eq!(fs::read_to_string(root.join("tracked.txt")).unwrap(), "base\n");
         assert!(root.join("later").is_symlink() && root.join("odd\\name.txt").exists());
         fs::remove_dir_all(root).unwrap();
@@ -2488,8 +2744,8 @@ mod tests {
         fs::set_permissions(&private, fs::Permissions::from_mode(0o600)).unwrap();
         capture(&root, "private", 1).unwrap().unwrap();
         fs::remove_file(&private).unwrap();
-        let preview = preview(&root, "private", 1).unwrap().unwrap();
-        restore(&root, "private", 1, &preview.current_tree_sha, None).unwrap();
+        let preview = preview(&root, "private", 1, GO).unwrap().unwrap();
+        restore(&root, "private", 1, &preview.current_tree_sha, None, GO).unwrap();
         assert_eq!(fs::metadata(&private).unwrap().permissions().mode() & 0o777, 0o600);
         fs::remove_dir_all(root).unwrap();
     }
@@ -2651,15 +2907,15 @@ mod tests {
         capture(&root, "s", 2).unwrap();
         fs::write(root.join("b.txt"), "new").unwrap();
         let entries = list(&root, "s").unwrap();
-        assert_eq!(change_counts(&root, &entries), [Some(2), Some(1)]);
-        let listed = preview(&root, "s", 1).unwrap().unwrap();
+        assert_eq!(change_counts(&root, &entries, GO).unwrap(), [Some(2), Some(1)]);
+        let listed = preview(&root, "s", 1, GO).unwrap().unwrap();
         assert_eq!(listed.files.len(), 2);
         fs::remove_dir_all(root).unwrap();
     }
 
     fn undo_to(root: &Path, session: &str, seq: u32) -> Result<(String, RestoreResult), Error> {
-        let preview = preview(root, session, seq)?.ok_or("nothing to undo")?;
-        let result = restore(root, session, seq, &preview.current_tree_sha, None)?;
+        let preview = preview(root, session, seq, GO)?.ok_or("nothing to undo")?;
+        let result = restore(root, session, seq, &preview.current_tree_sha, None, GO)?;
         Ok((preview.summary, result))
     }
 
@@ -2746,7 +3002,7 @@ mod tests {
         assert!(recoveries(&root, "s").unwrap().is_empty());
         fs::write(root.join("notes.txt"), "written by hand\n").unwrap();
         fs::write(root.join("new.txt"), "new\n").unwrap();
-        let summary = preview(&root, "s", 1).unwrap().unwrap().summary;
+        let summary = preview(&root, "s", 1, GO).unwrap().unwrap().summary;
         assert!(summary.contains("Restore: notes.txt") && summary.contains("Remove: new.txt"), "{summary}");
         undo_to(&root, "s", 1).unwrap();
         assert_eq!(read(&root, "notes.txt"), "base\n");
@@ -2754,9 +3010,9 @@ mod tests {
         assert_eq!(read(&root, "notes.txt"), "written by hand\n");
         assert_eq!(read(&root, "new.txt"), "new\n");
         // One file alone: the other keeps what it has.
-        let preview = preview(&root, "s", 1).unwrap().unwrap();
+        let preview = preview(&root, "s", 1, GO).unwrap().unwrap();
         assert_eq!(preview.files, ["notes.txt", "new.txt"]);
-        restore(&root, "s", 1, &preview.current_tree_sha, Some("new.txt")).unwrap();
+        restore(&root, "s", 1, &preview.current_tree_sha, Some("new.txt"), GO).unwrap();
         assert!(!root.join("new.txt").exists());
         assert_eq!(read(&root, "notes.txt"), "written by hand\n");
     }
@@ -2783,6 +3039,81 @@ mod tests {
         assert_eq!(read(&root, "a.txt"), "after\n");
         assert_eq!(read(&root, "new.txt"), "turn\n");
         assert_eq!(read(&root, "z/locked.txt"), "after\n");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A turn's changes to a few hundred files, with folders a restore clears away.
+    #[cfg(unix)]
+    fn large_turn(root: &Path) -> BTreeMap<PathBuf, (u32, Option<Vec<u8>>)> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir(root.join("many")).unwrap();
+        fs::create_dir(root.join("z")).unwrap();
+        fs::write(root.join("place"), "a file\n").unwrap();
+        fs::write(root.join("z/last.txt"), "before\n").unwrap();
+        for n in 0..600 {
+            fs::write(root.join(format!("many/{n}.txt")), format!("before {n}\n")).unwrap();
+        }
+        capture(root, "large", 1).unwrap().unwrap();
+        for n in 0..600 {
+            fs::write(root.join(format!("many/{n}.txt")), format!("after {n}\n")).unwrap();
+        }
+        // More than a pipe holds.
+        fs::write(root.join("many/7.txt"), "after\n".repeat(200_000)).unwrap();
+        fs::remove_file(root.join("many/8.txt")).unwrap();
+        fs::write(root.join("z/last.txt"), "after\n").unwrap();
+        fs::remove_file(root.join("place")).unwrap();
+        fs::create_dir_all(root.join("place/empty")).unwrap();
+        fs::create_dir(root.join("added")).unwrap();
+        fs::write(root.join("added/new.txt"), "new\n").unwrap();
+        fs::set_permissions(root.join("added"), fs::Permissions::from_mode(0o700)).unwrap();
+        everything(root)
+    }
+
+    #[cfg(unix)]
+    fn everything(root: &Path) -> BTreeMap<PathBuf, (u32, Option<Vec<u8>>)> {
+        let mut found = BTreeMap::new();
+        let mut folders = vec![root.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap().flatten().filter(|entry| entry.file_name() != ".git") {
+                let path = entry.path();
+                let folder = path.is_dir();
+                found.insert(path.clone(), (file_mode(&path).unwrap(), (!folder).then(|| fs::read(&path).unwrap())));
+                if folder {
+                    folders.push(path);
+                }
+            }
+        }
+        found
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_large_undo_ends_complete_or_with_everything_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_repo();
+        let before = large_turn(&root);
+        let listed = preview(&root, "large", 1, GO).unwrap().unwrap();
+        let undo = |watch: Watch| restore(&root, "large", 1, &listed.current_tree_sha, None, watch).map(|_| ()).map_err(|e| e.to_string());
+        // Stopped before the first change, and at every kind of place among them.
+        for (what, at) in [("Reading", 5), ("Checking", 5), (RESTORING, 0), (RESTORING, 1), (RESTORING, 300), (RESTORING, 602)] {
+            let stopped = undo(&|now, done, _| (now, done) != (what, at));
+            assert_eq!(stopped, Err(STOPPED.to_owned()), "{what} {at}");
+            assert!(everything(&root) == before, "{what} {at}");
+        }
+        // One of the last files cannot be written.
+        fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o555)).unwrap();
+        let error = undo(GO).unwrap_err();
+        fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(error.starts_with("Undo changed nothing. z/last.txt: "), "{error}");
+        assert!(everything(&root) == before);
+        assert!(recoveries(&root, "large").unwrap().is_empty());
+        undo(GO).unwrap();
+        assert_eq!(read(&root, "many/599.txt"), "before 599\n");
+        assert_eq!((read(&root, "many/7.txt"), read(&root, "many/8.txt")), ("before 7\n".into(), "before 8\n".into()));
+        assert_eq!(read(&root, "place"), "a file\n");
+        assert!(!root.join("added").exists());
+        undo_to(&root, "large", BEFORE_LAST_UNDO).unwrap();
+        assert_eq!(read(&root, "many/7.txt").len(), 1_200_000);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -2972,7 +3303,7 @@ mod tests {
         fs::write(root.join("one.txt"), "two\n").unwrap();
         fs::write(root.join("added.txt"), "new\n").unwrap();
         fs::write(root.join(".env"), "KEY=after\n").unwrap();
-        let said = preview(&root, "s", 1).unwrap().unwrap().summary;
+        let said = preview(&root, "s", 1, GO).unwrap().unwrap().summary;
         assert!(said.contains("Not covered by undo, left as they are: .env"), "{said}");
         let (_, result) = undo_to(&root, "s", 1).unwrap();
         assert_eq!(result.written, ["one.txt"]);
@@ -3028,7 +3359,7 @@ mod tests {
         for name in ["a.txt", "sub/x.txt", "node_modules/x.txt"] {
             fs::write(root.join(name), "after\n").unwrap();
         }
-        let said = preview(&root, "s", 1).unwrap().unwrap().summary;
+        let said = preview(&root, "s", 1, GO).unwrap().unwrap().summary;
         assert!(said.contains("left as they are: node_modules/, sub/"), "{said}");
         undo_to(&root, "s", 1).unwrap();
         assert_eq!(read(&root, "a.txt"), "a\n");
@@ -3144,7 +3475,7 @@ mod tests {
         fs::write(root.join("win.txt"), "a\r\n").unwrap();
         commit_all(&root);
         let minute = Duration::from_secs(60);
-        let skipped = |time| snapshot_reading(&root, minute, time, &BTreeSet::new()).unwrap().record.skipped;
+        let skipped = |time| snapshot_reading(&root, minute, time, &BTreeSet::new(), false, GO).unwrap().record.skipped;
         assert!(skipped(Duration::ZERO).contains("win.txt"));
         assert!(skipped(minute).is_empty());
         // Saved once, it is not read again, so no time is needed.
@@ -3215,7 +3546,7 @@ mod tests {
         // Something now stands where one of them goes.
         fs::create_dir_all(root.join("b.txt/full")).unwrap();
         let touched = ["a.txt", "b.txt", "c.txt"].map(str::to_owned);
-        assert!(roll_back(&root, &expected, &BTreeMap::new(), &touched).is_err());
+        assert!(roll_back(&root, &expected, &BTreeMap::new(), &Folders::new(), &touched, &mut Blobs { root: &root, running: None }, GO).is_err());
         assert_eq!((read(&root, "a.txt"), read(&root, "c.txt")), ("a\n".into(), "c\n".into()));
         fs::remove_dir_all(root).unwrap();
     }
@@ -3293,7 +3624,7 @@ mod tests {
         capture(&root, "uncover", 1).unwrap().unwrap();
         fs::write(root.join("local.cfg"), "new\n").unwrap();
         fs::write(root.join(".gitignore"), "ignored.txt\nlocal.cfg\n").unwrap();
-        let listed = preview(&root, "uncover", 1).unwrap().unwrap().summary;
+        let listed = preview(&root, "uncover", 1, GO).unwrap().unwrap().summary;
         assert!(listed.contains("local.cfg"), "{listed}");
         fs::remove_dir_all(root).unwrap();
     }
@@ -3307,8 +3638,8 @@ mod tests {
         fs::create_dir(root.join("d")).unwrap();
         fs::write(root.join("d/x"), "inside\n").unwrap();
         fs::write(root.join("tracked.txt"), "later\n").unwrap();
-        let listed = preview(&root, "one", 1).unwrap().unwrap();
-        restore(&root, "one", 1, &listed.current_tree_sha, Some("d")).unwrap();
+        let listed = preview(&root, "one", 1, GO).unwrap().unwrap();
+        restore(&root, "one", 1, &listed.current_tree_sha, Some("d"), GO).unwrap();
         assert_eq!(read(&root, "d"), "file\n");
         assert_eq!(read(&root, "tracked.txt"), "later\n");
         fs::remove_dir_all(root).unwrap();

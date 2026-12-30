@@ -1985,8 +1985,6 @@ pub(crate) fn shell_script(line: &str) -> Option<(&str, bool)> {
 
 pub(crate) const SHELL_USAGE: &str = "Usage: !<command> (or !!<command> to exclude output from context)";
 
-/// The working line of a command that takes long and runs like a turn: the message box stays
-/// live, lines entered meanwhile are queued, and Esc stops it.
 /// Lines that still wait move into the turn about to run, which shows them, stops them on Esc
 /// and hands back what is left.
 #[cfg(any(unix, windows))]
@@ -1996,6 +1994,8 @@ fn wait_in_turn(editor: &mut crate::editor::Editor, pending: &mut std::collectio
     editor.waiting_lines = pending.drain(..).collect();
 }
 
+/// The working line of a command that takes long and runs like a turn: the message box stays
+/// live, lines entered meanwhile are queued, and Esc stops it.
 pub(crate) fn long_command(line: &str) -> Option<&'static str> {
     let (name, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
     match name {

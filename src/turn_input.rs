@@ -526,7 +526,7 @@ impl LiveTurn {
             mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:crate::session_message::extension_projection(&session.transcript,leaf,window),
             labels:crate::session::resolved_labels(&session.transcript),
-            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:active.journal.whole(&session).name(),
+            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:active.journal.name(&session),
             thinkingLevel:active.thinking(),model:active.model_description(),
             systemPrompt:self.system_prompt.clone(),busy:!self.hooks.finished(),
             pending:self.queue.lock().map(|queue|queue.has_messages()).unwrap_or(false),
@@ -736,7 +736,7 @@ impl LiveTurn {
             if name.is_empty() {
                 let active = self.active.lock().unwrap();
                 let writer = active.journal.writer.lock().unwrap();
-                match active.journal.whole(&writer).name() {
+                match active.journal.name(&writer) {
                     Some(name) => self.write(&format!(
                         "Session name: {}",
                         crate::interactive::printable(name)

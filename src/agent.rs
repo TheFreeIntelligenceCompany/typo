@@ -12599,14 +12599,14 @@ impl Agent {
     }
 }
 
-/// A stopped run still keeps the message, for a run that continues it, but no model
-/// reads it now: `unread` says so to the parent.
 /// Whether what is queued goes on to the model. After a failed reply in the chat, the
 /// person's messages do not: the live editor puts them back in the message box.
 fn sends_queued(failed: bool, mode: &str, queue: &crate::rpc::Queues) -> bool {
     queue.has_messages() && !(failed && mode == "tui" && queue.pending_message_count() > 0)
 }
 
+/// A stopped run still keeps the message, for a run that continues it, but no model
+/// reads it now: `unread` says so to the parent.
 pub(crate) fn agent_message_event(rec: &crate::subagent::BusMessageRecord, stopped: bool) -> Value {
     let mut event = object! {"type":"agent_message","message":rec.to_json()};
     if stopped {

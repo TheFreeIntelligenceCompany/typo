@@ -644,6 +644,15 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
     Ok(result)
 }
 
+/// The name an entry list gives the conversation, newest entry first.
+fn last_name<'a>(mut newest_first: impl Iterator<Item = &'a Value>) -> Option<&'a str> {
+    newest_first
+        .find(|entry| entry["type"] == "session_info")
+        .and_then(|entry| entry["name"].as_str())
+        .map(trim_name)
+        .filter(|name| !name.is_empty())
+}
+
 /// The worker retains its projected transcript while RPC commands share the append position
 /// and the file writer. Only entries produced during this run are retained in the journal.
 #[derive(Clone)]
@@ -655,6 +664,11 @@ pub(crate) struct RunJournal {
 }
 
 impl RunJournal {
+    /// The conversation's name, without copying the conversation.
+    pub(crate) fn name<'a>(&'a self, writer: &'a Session) -> Option<&'a str> {
+        last_name(writer.transcript.iter().rev().chain(self.before.iter().rev()))
+    }
+
     /// The conversation so far, to read from: the entries from before the run and the run's own.
     pub(crate) fn whole(&self, writer: &Session) -> Session {
         let mut transcript = if writer.complete_transcript { Vec::new() } else { self.before.to_vec() };
@@ -1034,13 +1048,7 @@ impl Session {
         crate::session_list::headline(&text)
     }
     pub fn name(&self) -> Option<&str> {
-        self.transcript
-            .iter()
-            .rev()
-            .find(|entry| entry["type"] == "session_info")
-            .and_then(|entry| entry["name"].as_str())
-            .map(trim_name)
-            .filter(|name| !name.is_empty())
+        last_name(self.transcript.iter().rev())
     }
     pub fn branch_entries(&self) -> impl Iterator<Item = &Value> {
         branch_entries_value(&self.transcript, Some(self.leaf.clone()))
@@ -2100,7 +2108,7 @@ mod discovery_tests {
         let mut writer = journal.writer.lock().unwrap();
         writer.record(&object! {role:"assistant",content:"during"}).unwrap();
         let whole = journal.whole(&writer);
-        assert_eq!(whole.name(), Some("mine"));
+        assert_eq!((whole.name(), journal.name(&writer)), (Some("mine"), Some("mine")));
         assert_eq!(whole.transcript.len(), 3);
     }
 

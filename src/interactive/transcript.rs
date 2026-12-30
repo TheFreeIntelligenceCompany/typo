@@ -456,8 +456,6 @@ fn how_to_resend(text: String) -> String {
 }
 
 fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free: bool) -> Option<String> {
-    let endpoint = sent_to(message, endpoint);
-    let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
         "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
@@ -470,7 +468,9 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free
         )),
         "error" => {
             let detail = detail.unwrap_or("Unknown error");
-            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
+            // Only here: naming the provider reads `models.json`, too slow to do for every reply.
+            let endpoint = sent_to(message, endpoint);
+            Some(wrapped(&plain_saved_error(message, endpoint.as_ref()).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
                 |text| printable(&if box_free { how_to_resend(text) } else { text }),
             )))

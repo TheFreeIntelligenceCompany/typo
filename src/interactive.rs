@@ -5572,6 +5572,15 @@ fn show_history(agent: &Agent, fullscreen: bool) {
     }
 }
 
+/// What the drawn conversation depends on while a list such as `/tree` is open: the session,
+/// the place in it and the window. When none of it changed, the rows drawn before still hold,
+/// and laying out a long conversation again would only take time.
+#[cfg(any(unix, windows))]
+fn drawn_state(agent: &Agent) -> (Option<(Value, Value, usize)>, (usize, usize)) {
+    let session = agent.session.as_ref().map(|s| (s.header["id"].clone(), s.leaf_id().clone(), s.transcript.len()));
+    (session, terminal_dimensions())
+}
+
 #[cfg(any(unix, windows))]
 fn populate_history(editor: &mut crate::editor::Editor, agent: &Agent) {
     if let Some(session) = &agent.session {
@@ -6335,6 +6344,7 @@ pub fn run(
                                 };
                                 let previous_id =
                                     agent.session.as_ref().map(|s| s.header["id"].clone());
+                                let drawn_before = drawn_state(&agent);
                                 let result = if name == "/tree" {
                                     let cursor = sink.editor_context();
                                     let has_draft = ["before", "after"].iter().any(|k| {
@@ -6359,7 +6369,11 @@ pub fn run(
                                         eprintln!("{}", printable(&error.to_string()));
                                     }
                                 } else if fullscreen {
-                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    if matches!(name, "/resume" | "/tree") && drawn_state(&agent) == drawn_before {
+                                        editor.mark_viewport_dirty();
+                                    } else {
+                                        let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    }
                                     flush_notices(editor);
                                 }
                                 if agent.session.as_ref().map(|s| &s.header["id"])
@@ -6666,6 +6680,8 @@ pub fn run(
                 #[cfg(any(unix, windows))]
                 let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
                 #[cfg(any(unix, windows))]
+                let drawn_before = drawn_state(&agent);
+                #[cfg(any(unix, windows))]
                 let theme_before = agent.settings.theme.clone();
                 #[cfg(any(unix, windows))]
                 let dialogs_before = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
@@ -6823,7 +6839,9 @@ pub fn run(
                                     cmd_name,
                                     "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
-                                if !same_transcript {
+                                if matches!(cmd_name, "/resume" | "/tree") && drawn_state(&agent) == drawn_before {
+                                    editor.mark_viewport_dirty();
+                                } else if !same_transcript {
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                                 } else if theme_before == agent.settings.theme {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;

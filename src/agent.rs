@@ -832,7 +832,7 @@ impl PromptResources {
             .zip(resources.setting("defaultModel").as_str());
         let coordinators = crate::coordinator::CoordinatorStore::load(resources, coord_fallback);
         let mut definitions = tools::definitions(&enabled);
-        crate::freepi::tools::set_switched_off(&resources.setting("defaultTools"));
+        crate::freepi::tools::set_switched_off(&crate::resources::tool_list(resources.setting("defaultTools")));
         crate::freepi::tools::set_active_for_skills(&mut definitions, args, freepi_active, skills.freepi_mode());
         let initialization = crate::extensions::Extensions::initialize(
             resources,

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a long progress line that rewrites itself no longer pushes earlier output out of a `!` result,** and such output is not called truncated.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

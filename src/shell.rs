@@ -134,7 +134,11 @@ fn capture_with_snapshots(
 ) -> io::Result<Value> {
     let tool = tool_name.is_some();
     let mut buffer = [0; 8192];
+    // For a user command `tail` ends with the last whole line and `line` is the one still being
+    // written: a carriage return starts it again without costing the lines before it.
     let mut tail = Vec::new();
+    let mut line = Vec::new();
+    let mut returned = false;
     let mut carry = Vec::new();
     let mut escapes = AnsiState::default();
     // The full-output log is a convenience: failing to create or write it (no space,
@@ -144,7 +148,7 @@ fn capture_with_snapshots(
     let mut newlines = 0;
     let mut total_bytes = 0;
     let mut raw_bytes = 0;
-    let mut raw_prefix = Vec::new();
+    let mut prefix = Vec::new();
     let mut last_line_bytes = 0;
     let mut ended_with_newline = false;
     let mut initial = true;
@@ -192,16 +196,39 @@ fn capture_with_snapshots(
         } else {
             escapes.strip(&decoded)
         };
-        if tool && log.is_none() && !log_failed {
-            raw_prefix.extend_from_slice(&buffer[..len]);
+        let logged = if tool { &buffer[..len] } else { text.as_bytes() };
+        if log.is_none() && !log_failed {
+            prefix.extend_from_slice(logged);
         }
-        if tool {
-            log_failed |= !append(&mut log, &buffer[..len]);
-        }
+        log_failed |= !append(&mut log, logged);
         if !text.is_empty() || (!tool && len > 0) {
             callback(&text);
         }
-        if !text.is_empty() {
+        if !tool {
+            for piece in text.split_inclusive(['\r', '\n']) {
+                let body = piece.trim_end_matches(['\r', '\n']);
+                if returned && !body.is_empty() {
+                    total_bytes -= last_line_bytes;
+                    last_line_bytes = 0;
+                    line.clear();
+                }
+                line.extend_from_slice(body.as_bytes());
+                keep_tail(&mut line);
+                total_bytes += body.len();
+                last_line_bytes += body.len();
+                returned = piece.ends_with('\r') || returned && body.is_empty();
+                if piece.ends_with('\n') {
+                    line.push(b'\n');
+                    tail.append(&mut line);
+                    keep_tail(&mut tail);
+                    total_bytes += 1;
+                    newlines += 1;
+                    last_line_bytes = 0;
+                    returned = false;
+                }
+            }
+            ended_with_newline = newlines > 0 && last_line_bytes == 0;
+        } else if !text.is_empty() {
             total_bytes += text.len();
             newlines += text.bytes().filter(|&b| b == b'\n').count();
             // A final newline ends the last line; it does not start an empty one.
@@ -219,25 +246,18 @@ fn capture_with_snapshots(
             && (total_bytes > MAX_BYTES || lines > MAX_LINES || (!tool && raw_bytes > MAX_BYTES))
         {
             log = output_file(tool_name.unwrap_or("bash")).ok();
-            let prefix = if tool { &raw_prefix } else { &tail };
-            log_failed = !append(&mut log, prefix) || log.is_none();
-            raw_prefix = Vec::new();
+            log_failed = !append(&mut log, &prefix) || log.is_none();
+            prefix = Vec::new();
         }
-        if !text.is_empty() {
-            if !tool {
-                log_failed |= !append(&mut log, text.as_bytes());
-            }
+        if tool {
             tail.extend_from_slice(text.as_bytes());
-            // Keep the byte before the window and an optional trailing newline.
-            if tail.len() > MAX_BYTES + 2 {
-                tail.drain(..tail.len() - MAX_BYTES - 2);
-            }
+            keep_tail(&mut tail);
         }
         if !text.is_empty()
             && let Some(sender) = &snapshots
         {
             let _ = sender.send(capture_snapshot(
-                &tail,
+                &[tail.as_slice(), &line].concat(),
                 total_bytes,
                 newlines,
                 ended_with_newline,
@@ -250,6 +270,7 @@ fn capture_with_snapshots(
             break;
         }
     }
+    tail.append(&mut line);
     Ok(capture_snapshot(
         &tail,
         total_bytes,
@@ -259,6 +280,13 @@ fn capture_with_snapshots(
         log.as_ref().map(|(path, _)| path.as_path()),
         tool,
     ))
+}
+
+/// Keep what the result can show, the byte before it and an optional trailing newline.
+fn keep_tail(text: &mut Vec<u8>) {
+    if text.len() > MAX_BYTES + 2 {
+        text.drain(..text.len() - MAX_BYTES - 2);
+    }
 }
 
 /// Add to the full-output log, if there is one. False, and no log any more, when
@@ -282,13 +310,6 @@ fn capture_snapshot(
     log: Option<&Path>,
     tool: bool,
 ) -> Value {
-    let folded;
-    let tail = if tool {
-        tail
-    } else {
-        folded = fold_cr(&String::from_utf8_lossy(tail)).trim_end_matches('\r').to_owned();
-        folded.as_bytes()
-    };
     let truncated =
         total_bytes > MAX_BYTES || newlines + usize::from(!ended_with_newline) > MAX_LINES;
     let mut partial = false;
@@ -2095,6 +2116,23 @@ mod tests {
         let data = b"\rdownloading 10%\rdownloading 50%\ndone\r\n100%\r";
         let user = capture(&mut Fragmented(data), None, |_| {}).unwrap();
         assert_eq!(user["output"], "downloading 50%\ndone\n100%");
+    }
+
+    #[test]
+    fn rewritten_progress_costs_no_earlier_output() {
+        // More rewritten text than a result holds, and one rewritten line longer than that.
+        let mut data = "first\r\n".to_owned();
+        (1..=6000).for_each(|n| data.push_str(&format!("\rdownloading {n}")));
+        data.push_str(&format!("\n{}\rshort\ndone\r\n", "x".repeat(MAX_BYTES * 2)));
+        // One byte a read splits every `\r\n`.
+        for pipe in [&mut Fragmented(data.as_bytes()) as &mut dyn Read, &mut data.as_bytes()] {
+            let result = capture(&mut { pipe }, None, |_| {}).unwrap();
+            assert_eq!(result["output"], "first\ndownloading 6000\nshort\ndone\n");
+            assert_eq!(result["truncated"], false);
+            let path = result["fullOutputPath"].as_str().unwrap();
+            assert_eq!(std::fs::read_to_string(path).unwrap(), data);
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]

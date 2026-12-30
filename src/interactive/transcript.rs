@@ -455,7 +455,7 @@ fn how_to_resend(text: String) -> String {
     }
 }
 
-fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free: bool) -> Option<String> {
     let endpoint = sent_to(message, endpoint);
     let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
@@ -472,7 +472,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
             let detail = detail.unwrap_or("Unknown error");
             Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
-                |text| printable(&how_to_resend(text)),
+                |text| printable(&if box_free { how_to_resend(text) } else { text }),
             )))
         }
         _ => None,
@@ -2655,7 +2655,7 @@ fn saved_with_tool_mode(
                 }
             }
             // Pi paints the status in the error colour after a blank row.
-            lines.extend(message_status(message, display.endpoint.as_ref()).map(|status| {
+            lines.extend(message_status(message, display.endpoint.as_ref(), true).map(|status| {
                 format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
             }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
@@ -3039,6 +3039,10 @@ pub(crate) struct Live {
     retries: u32,
     /// Why it is being tried again.
     retry_error: String,
+    /// The message box is not empty, so a failure does not point at ↑.
+    pub(crate) box_taken: bool,
+    /// A failure just said that ↑ brings the message back.
+    pub(crate) resend_offered: bool,
 }
 
 impl Live {
@@ -3318,10 +3322,15 @@ impl Live {
                 .unwrap_or("Unknown error");
             // Esc while waiting to try again is not a failure to report.
             let cancelled = detail == "Retry cancelled";
-            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
-            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(how_to_resend)).unwrap_or_else(|| {
+            let box_free = !self.box_taken;
+            let stopped = cancelled.then(|| {
+                if box_free { "Stopped trying. Press ↑ to send your message again." } else { "Stopped trying." }.to_owned()
+            });
+            let resend = |text| if box_free { how_to_resend(text) } else { text };
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(resend)).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
+            self.resend_offered |= text.contains('↑');
             let clean = printable(&text);
             writeln!(
                 out,
@@ -3544,7 +3553,8 @@ impl Live {
                 let retrying = message["stopReason"] == "error"
                     && self.retries < display.attempts
                     && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""));
-                if let Some(status) = message_status(message, display.endpoint.as_ref()).filter(|_| !retrying) {
+                if let Some(status) = message_status(message, display.endpoint.as_ref(), !self.box_taken).filter(|_| !retrying) {
+                    self.resend_offered |= status.contains('↑');
                     writeln!(
                         out,
                         "\n{}",
@@ -4995,7 +5005,7 @@ mod saved_blocks_tests {
         assert_eq!(plain_error("400: boom", Some(&groq)), None);
         let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
         assert_eq!(
-            super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
+            super::message_status(&refused, Some(&local), true).unwrap().replace('\n', " "),
             "Could not reach OpenAI. Check its address in /provider. Press ↑ to send your message again."
         );
         assert_eq!(
@@ -5007,6 +5017,8 @@ mod saved_blocks_tests {
         assert!(!super::retried(&refused, None));
         assert_eq!(plain_error("401: expired", None), None);
         assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+        // With something else in the box, ↑ would only move the cursor.
+        assert!(!super::message_status(&refused, Some(&local), false).unwrap().contains('↑'));
     }
 
     #[test]

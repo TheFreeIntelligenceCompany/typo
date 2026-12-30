@@ -2990,6 +2990,14 @@ impl Editor {
         self.history.push_back(text.to_owned());
     }
 
+    /// Make `text` the entry the next ↑ finds, also for a box already open over a reply.
+    pub(crate) fn recall_next(&mut self, text: &str) {
+        self.add_history(text);
+        if let Some(state) = &mut self.continued_input {
+            state.history_index = self.history.len();
+        }
+    }
+
     pub fn read(
         &mut self,
         changes: Vec<EditorChange>,

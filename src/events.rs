@@ -674,6 +674,10 @@ impl Events {
                     );
                 }
                 if let Some(renderer) = &self.transcript {
+                    if matches!(v["type"].as_str(), Some("message_end" | "auto_retry_end")) {
+                        let busy = self.something_waits();
+                        renderer.lock().unwrap().box_taken = busy;
+                    }
                     let display = self.transcript_display.lock().unwrap().clone();
                     let hide_thinking = self
                         .hide_thinking_live
@@ -718,6 +722,23 @@ impl Events {
             args:args.clone(),partialResult:Self::codemode_progress(calls)
         })
     }
+    /// Something is in the message box, or on its way back to it, so ↑ would not reach history.
+    fn something_waits(&self) -> bool {
+        let queued = self.queue.as_ref().is_some_and(|queue| {
+            let (steering, follow_up) = queue.lock().unwrap().previews();
+            !steering.is_empty() || !follow_up.is_empty()
+        });
+        let draft = self.draft.lock().unwrap();
+        queued || !draft.declined_prompts.is_empty() || !draft.before.is_empty() || !draft.after.is_empty()
+    }
+
+    /// Whether the chat has said, since the last call, that ↑ brings the message back.
+    pub(crate) fn take_resend_offer(&self) -> bool {
+        self.transcript
+            .as_ref()
+            .is_some_and(|live| std::mem::take(&mut live.lock().unwrap().resend_offered))
+    }
+
     pub(crate) fn dequeue(&self, allow_follow: bool) -> Result<Vec<crate::rpc::TurnInput>, Error> {
         let Some(queue) = &self.queue else {
             return Ok(vec![]);

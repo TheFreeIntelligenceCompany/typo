@@ -905,12 +905,20 @@ pub fn generate_and_save(
     ) {
         match summarize_with_model(&conn, &label, window_label, stats.clone(), cancel) {
             Ok(s) => s,
-            Err(_) => deterministic_summary(window_label, stats),
+            Err(_) => {
+                let mut local = deterministic_summary(window_label, stats);
+                local.model_used = format!("local (summary by {label} failed)");
+                local
+            }
         }
     } else {
         deterministic_summary(window_label, stats)
     };
 
+    // Stopped by the person: the local fallback is not what they asked for, so nothing is saved.
+    if cancel.aborted() {
+        return Err("Journal stopped. Nothing was saved.".into());
+    }
     let md_path = save_journal(&summary)?;
     Ok((summary, md_path))
 }
@@ -1336,6 +1344,23 @@ mod tests {
         for text in ["résumé", "10м", "1д", "é"] {
             assert!(parse_window(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_stopped_journal_saves_nothing() {
+        let cancel = Cancellation::default();
+        cancel.abort();
+        let result = generate_and_save(
+            ActivityStats::default(),
+            "15m",
+            None,
+            &JournalConfig::default(),
+            None,
+            None,
+            &ProviderRegistrations::default(),
+            &cancel,
+        );
+        assert_eq!(result.err().map(|e| e.to_string()).as_deref(), Some("Journal stopped. Nothing was saved."));
     }
 
     #[test]

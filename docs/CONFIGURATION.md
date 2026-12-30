@@ -134,7 +134,7 @@ Long shell output is cut to its last 2000 lines or 50 KB and saved whole to a lo
 
 ### Journals
 
-Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. This is separate from the automatic local checkpoint below.
+Periodic model-generated journals are off by default. Use `/journal on` to enable them, or `/journal off` to stop. They may incur charges. The terminal uses only the current saved session and the active provider for these summaries. If the model's summary fails, the journal is written on your computer and labelled with the model that failed. Stopping `/journal now` with `Esc` saves nothing. This is separate from the automatic local checkpoint below.
 
 The standalone journal command covers all saved sessions in the requested time window. It runs locally by default. Supplying a personal model with `--model` can send excerpts from those sessions to that provider. If that model cannot be used or its request fails, the command reports the error instead of writing a local summary. A reply that is empty or cut off counts as a failed request.
 

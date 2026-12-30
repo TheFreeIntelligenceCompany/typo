@@ -9802,6 +9802,7 @@ impl Agent {
         {
             return Err(crate::editor_completion::terminal_only(name, false).into());
         }
+        let original = text.clone();
         let outcome = self.run_config_hooks(
             crate::hooks::Event::UserPromptSubmit,
             None,
@@ -9809,7 +9810,13 @@ impl Agent {
             sink,
         );
         if let Some(reason) = outcome.block {
-            Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            // Stopped by the person, not refused: the message goes back into the box.
+            if sink.cancel.aborted() && source != "extension" {
+                Self::warn_user(sink, "Stopped before sending. Your message was not sent.");
+                sink.draft_handle().lock().unwrap().declined_prompts.push(original);
+            } else {
+                Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            }
             self.prompt_blocked |= source != "extension";
             return Ok(None);
         }
@@ -12845,6 +12852,25 @@ mod tool_guard_tests {
             .parallel_tool_batch(&calls, "", &Events::new(false), false)
             .unwrap()
             .unwrap()
+    }
+
+    #[test]
+    fn a_prompt_stopped_during_its_hook_goes_back_into_the_box() {
+        let dir = temp("stopped-prompt-hook");
+        let mut agent = agent(&dir);
+        let settings = object! {hooks:{UserPromptSubmit:[{hooks:[{command:"sleep 30"}]}]}};
+        std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+        let mut sink = Events::new(false);
+        let cancel = sink.cancel.clone();
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            cancel.abort();
+        });
+        let sent = agent.prepare_user_input(("keep me".into(), Vec::new()), "interactive", true, false, &mut sink).unwrap();
+        stop.join().unwrap();
+        assert!(sent.is_none());
+        assert_eq!(sink.draft_handle().lock().unwrap().declined_prompts, ["keep me"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

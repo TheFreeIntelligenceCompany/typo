@@ -291,6 +291,14 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
     work()
 }
 
+/// Change sessions with a working line, so slow session hooks do not look like a freeze.
+/// Esc stops a SessionStart hook; SessionEnd hooks always run to the end.
+fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<(), Error> {
+    run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
+        agent.replace_session(next, reason, sink)
+    })
+}
+
 /// Read the keyboard until `done`. Other keys are handed back to the editor.
 #[cfg(any(unix, windows))]
 fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::atomic::AtomicBool) {
@@ -1186,7 +1194,7 @@ fn confirm_and_switch_to_freepi(
                         Some(s) => s,
                         None => Session::memory(None)?,
                     };
-                    agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
+                    replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
                     crate::freepi::refresh_session_async(args.offline);
                     crate::freepi::bump_ui_revision();
                     emit_notice(
@@ -2676,7 +2684,7 @@ fn command(
             let directory = Session::directory(args, &cwd.to_string_lossy())?;
             let (session, left_out) = import::import(&histories[index], &cwd, &directory)?;
             if let Some((imported, _)) = reopen(startup_args, session, decisions)? {
-                agent.replace_session(imported, "resume", sink)?;
+                replace_shown(agent, imported, "resume", sink)?;
                 if !fullscreen { show_document(agent); }
                 let older = match left_out {
                     0 => String::new(),
@@ -2735,7 +2743,7 @@ fn command(
                 emit_notice(fullscreen, "Import cancelled.");
                 return Ok(true);
             };
-            agent.replace_session(imported, "resume", sink)?;
+            replace_shown(agent, imported, "resume", sink)?;
             keep_mode(agent, fullscreen);
             if !fullscreen {
                 show_document(agent);
@@ -2889,7 +2897,12 @@ fn command(
             }
         }
         "/journal" => {
-            journal_command(agent, arg, fullscreen, &sink.cancel)?;
+            if let Err(error) = journal_command(agent, arg, fullscreen, &sink.cancel) {
+                if !sink.cancel.aborted() {
+                    return Err(error);
+                }
+                emit_notice(fullscreen, "Journal stopped. Nothing was saved.");
+            }
         }
         "/sound" => {
             sound_command(agent, arg, fullscreen)?;
@@ -2923,7 +2936,7 @@ fn command(
                     return Ok(true);
                 };
                 let before = continues_with(agent);
-                agent.replace_session(resumed, "resume", sink)?;
+                replace_shown(agent, resumed, "resume", sink)?;
                 if !fullscreen {
                     show_document(agent);
                 }
@@ -3327,7 +3340,18 @@ fn command(
                 });
                 return Ok(true);
             }
-            agent.reload(args, sink).map_err(|error| -> Error {
+            // Loading extensions can take up to 30 seconds with the keyboard not read.
+            #[cfg(any(unix, windows))]
+            let before = crate::working_indicator::swap_message("Reloading…");
+            #[cfg(any(unix, windows))]
+            crate::working_indicator::active(true)?;
+            let reloaded = agent.reload(args, sink);
+            #[cfg(any(unix, windows))]
+            {
+                crate::working_indicator::active(false)?;
+                crate::working_indicator::swap_message(&before);
+            }
+            reloaded.map_err(|error| -> Error {
                 let error = error.to_string();
                 if error.contains("Failed to load extension") {
                     let error = error.replace("\": Failed to load extension: ", "\": ");
@@ -3366,7 +3390,7 @@ fn command(
                 forked.model = None;
                 forked.thinking = None;
                 let before = continues_with(agent);
-                agent.replace_session(Agent::load(&forked, Some(branch))?, "fork", sink)?;
+                replace_shown(agent, Agent::load(&forked, Some(branch))?, "fork", sink)?;
                 let mut draft = text
                     .replace("\r\n", "\n")
                     .replace('\r', "\n")
@@ -3389,7 +3413,7 @@ fn command(
                 cloned.provider = None;
                 cloned.model = None;
                 cloned.thinking = None;
-                agent.replace_session(Agent::load(&cloned, Some(branch))?, "fork", sink)?;
+                replace_shown(agent, Agent::load(&cloned, Some(branch))?, "fork", sink)?;
                 emit_notice(fullscreen, "Cloned to a new session.");
             } else {
                 emit_notice(fullscreen, "Nothing to clone yet");
@@ -3430,7 +3454,7 @@ fn command(
             };
             let had_running =
                 agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-            agent.replace_session(Agent::load(&new_args, Some(session))?, "new", sink)?;
+            replace_shown(agent, Agent::load(&new_args, Some(session))?, "new", sink)?;
             if had_running {
                 emit_notice(fullscreen, "New session started. Running agents were stopped.");
             } else {
@@ -4395,7 +4419,7 @@ fn agent_command(
         next_agent.hook_context.push(brief.clone());
     }
     let activated = next_agent.active_agent.clone();
-    agent.replace_session(next_agent, "new", sink)?;
+    replace_shown(agent, next_agent, "new", sink)?;
 
     let ctx_note = if handoff.is_some() {
         " · fresh session + factual context carried over"
@@ -4457,7 +4481,7 @@ fn journal_command(
         if account.is_none() {
             config.model = None;
         }
-        cancellable(cancel, || {
+        run_extension("Writing the journal · Esc to stop", cancel, || {
             crate::journal::generate_and_save(
                 stats,
                 &window_label,

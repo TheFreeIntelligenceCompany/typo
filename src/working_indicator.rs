@@ -794,6 +794,17 @@ fn format_wait_tip(elapsed_secs: u64, width: usize) -> String {
     }
 }
 
+/// Put the indicator in the middle of a framed reply's reasoning, or back to idle.
+#[cfg(test)]
+pub(crate) fn test_thinking(tail: Option<&str>) {
+    let mut s = INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner());
+    *s = State::default();
+    if let Some(tail) = tail {
+        (s.active, s.framed, s.thinking) = (true, true, true);
+        s.thought_tail = tail.into();
+    }
+}
+
 /// Up to 3 compact rolling lines of the model's live reasoning stream, shown
 /// directly above the working line while the model is thinking and cleared as
 /// soon as thinking ends.

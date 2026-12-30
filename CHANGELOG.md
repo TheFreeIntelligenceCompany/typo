@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: in full screen, live reasoning appears once,** in the chat, not again above the message box.
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

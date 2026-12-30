@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed: `/doc save` no longer replaces your unsaved edit with text the model wrote.** It says that your edit is set aside and that `/doc <file>` shows it, to be saved then.
+- **Fixed: two `/doc` comments sent one after the other both take effect,** also when Typo changes the document while a comment is being answered. The second answer used to undo the first.
+- **Fixed: leaving Typo asks before an unsaved `/doc` edit is lost,** in one question together with running work. This also covers `Ctrl+D` and `Ctrl+C` twice; when everything is saved, nothing is asked.
+- **Fixed: the line about an unsaved `/doc` edit stays while the edit is out of sight,** also after `/doc close` and `/doc`.
+- **Fixed: `/doc` comments and edits are kept when you open the same or another file, start or resume a session, or reload.** `/doc <file>` shows them again, `/doc <title>` a document that came from no file. A comment you were still typing is kept too.
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

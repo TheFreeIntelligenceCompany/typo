@@ -1454,18 +1454,16 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                 }
                 if !follow_up && crate::interactive::exit_word(&text) {
-                    // With agents or background commands running, leaving asks first, and
+                    // With agents or background commands running, or an edit not saved, leaving asks first, and
                     // nothing stops until the answer: stopping the reply would end its agents.
                     let work = crate::interactive::running_work(
                         hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
                         crate::background_shells::manager().running_count(),
                     );
-                    if work.is_some() && !asked {
+                    let unsaved = hooks.doc_panel.as_ref().and_then(|d| d.leaving_loses());
+                    if !asked && let Some(warning) = crate::interactive::leave_warning(work.is_some(), unsaved) {
                         asked_to_leave = true;
-                        // No count: it would be wrong as soon as one of them finishes.
-                        crate::editor::pin_notice(
-                            "Exiting now stops the agents and commands still running. Enter /quit again to exit, or keep working.",
-                        );
+                        crate::editor::pin_notice(&warning);
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;

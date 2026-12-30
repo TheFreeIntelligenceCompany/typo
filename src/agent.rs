@@ -3009,6 +3009,9 @@ impl Agent {
             Default::default()
         };
         let was_freehand = self.freehand.enabled;
+        // Comments and unsaved edits in the document panel outlive the conversation.
+        self.doc_panel.for_next_session(&next.settings.shell.cwd);
+        next.doc_panel = self.doc_panel.clone();
         *self = next;
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
             crate::freepi::set_session_id(id);

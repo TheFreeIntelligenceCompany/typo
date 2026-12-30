@@ -1589,7 +1589,7 @@ mod shell_line_tests {
         let rows = hooks.rows_for(80, 20, false);
         let shown = rows.join("\n");
         assert!(rows.len() <= 10, "{shown}");
-        for text in ["message 1", "+11 more waiting", "edit all queued", "!echo 1", "+3 more waiting", "Your own command"] {
+        for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "Your own command"] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
     }

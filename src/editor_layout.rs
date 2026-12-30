@@ -572,6 +572,24 @@ pub(crate) fn drawable(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+/// Erase from the start of the row the cursor is on to the end of the screen, and stay there.
+/// tmux saves the whole screen to its scrollback on `ESC[J` in the top left corner, so a frame
+/// that fills a small window left a copy on every redraw. This erases the row, then the rest
+/// from its second column.
+pub(crate) const ERASE_BELOW: &[u8] = b"\x1b[K\x1b[C\x1b[J\r";
+
+/// Add a turn's output to `paint`. A long reply drawn again returns to the top of the screen
+/// and erases with `\r ... ESC[J`, so that erase becomes `ERASE_BELOW` as well.
+pub(crate) fn push_output(paint: &mut Vec<u8>, bytes: &[u8]) {
+    let mut rest = bytes;
+    while let Some(at) = rest.windows(3).position(|sequence| sequence == b"\x1b[J") {
+        paint.extend_from_slice(&rest[..at]);
+        paint.extend_from_slice(ERASE_BELOW);
+        rest = &rest[at + 3..];
+    }
+    paint.extend_from_slice(rest);
+}
+
 #[derive(Default)]
 pub struct Frame {
     cursor_row: usize,
@@ -601,7 +619,7 @@ impl Frame {
 
     pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
         self.move_to_top(out)?;
-        write!(out, "\x1b[J")
+        out.write_all(ERASE_BELOW)
     }
     /// Return the cursor to the frame's first row without erasing anything.
     pub fn move_to_top(&self, out: &mut impl Write) -> io::Result<()> {
@@ -683,6 +701,22 @@ mod tests {
         // The 100-cell border now wraps onto three rows of 45.
         frame.narrowed(45);
         assert_eq!(frame.cursor_row, 3);
+    }
+
+    #[test]
+    fn a_redraw_never_erases_from_the_top_left_corner() {
+        // tmux keeps a copy of the whole screen in its scrollback each time that happens.
+        let mut frame = Frame::default();
+        for up in ["\r", "\r\x1b[2A"] {
+            let mut out = Vec::new();
+            frame.clear(&mut out).unwrap();
+            let out = String::from_utf8(out).unwrap();
+            assert_eq!(out, format!("{up}\x1b[K\x1b[C\x1b[J\r"));
+            frame.cursor_row = 2;
+        }
+        let mut paint = Vec::new();
+        push_output(&mut paint, "é\r\x1b[9A\x1b[Jnew\r\x1b[Jend".as_bytes());
+        assert_eq!(String::from_utf8(paint).unwrap(), "é\r\x1b[9A\x1b[K\x1b[C\x1b[J\rnew\r\x1b[K\x1b[C\x1b[J\rend");
     }
 
     #[test]

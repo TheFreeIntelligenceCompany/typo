@@ -35,7 +35,7 @@ def editor_rows(screen):
 
 
 def open_tui(case, columns=80, rows=24, arguments="--tui-mode regular", env=""):
-    pane = case.terminal(f"{env} {TUI} {arguments}; echo EXIT=$?", columns, rows)
+    pane = case.terminal(f"{env} {TYPO} {arguments}; echo EXIT=$?", columns, rows)
     case.wait_screen(pane, "Welcome to Typo!")
     return pane
 
@@ -121,7 +121,7 @@ def rust_and_asm(case, columns, send):
     with open(f"{case.home}/.typo/agent/settings.json", "w") as file:
         json.dump(SETTINGS, file)
     screens = []
-    for program in (RUST, TUI):
+    for program in (RUST, TYPO):
         pane = case.terminal(f"{program} --offline --tui-mode regular", columns, 40)
         case.wait_screen(pane, "ask me first", 20)
         time.sleep(0.5)
@@ -250,7 +250,7 @@ def test_terminal_is_restored(case):
                       ("fullscreen", signal.SIGHUP), ("fullscreen", signal.SIGINT)]:
         name = f"{case.root}/{mode}-{int(how != 'keys') and int(how)}"
         pane = case.terminal(
-            f"stty -g >{name}.0; {TUI} --tui-mode {mode}; echo EXIT=$?; stty -g >{name}.1; echo END", 80, 24)
+            f"stty -g >{name}.0; {TYPO} --tui-mode {mode}; echo EXIT=$?; stty -g >{name}.1; echo END", 80, 24)
         case.wait_screen(pane, "Welcome to Typo!")
         if how == "keys":
             keys(case, pane, "C-d")
@@ -291,7 +291,7 @@ class Pty:
     def __init__(self, case, arguments, columns=80, rows=24):
         self.master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, columns, 0, 0))
-        self.process = case.start(TUI, *arguments, stdin=slave, stdout=slave, stderr=slave)
+        self.process = case.start(TYPO, *arguments, stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         self.output = b""
 
@@ -344,7 +344,7 @@ def test_hostile_input(case):
         os.close(program.master)
 
 
-def test_needs_a_terminal(case):
-    result = case.run(TUI)
-    same(result.code, 1, repr(result))
-    assert b"needs a terminal" in result.err, result
+def test_without_a_terminal(case):
+    """Without a terminal there is no interface: what is piped in is the prompt."""
+    ours, theirs = case.run(TYPO), case.rust()
+    same((ours.code, ours.out, ours.err), (theirs.code, theirs.out, theirs.err), "no terminal")

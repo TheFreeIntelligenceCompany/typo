@@ -3574,6 +3574,15 @@ PRIV login_help
     add rsp, 8
     ret
 
+; cfg_models_error: why models.json could not be used.  out rax, rdx = text; 0, 0 when it could
+FUNC cfg_models_error
+    sub rsp, 8
+    call load_config
+    add rsp, 8
+    mov rax, [m_config_err]
+    mov rdx, [m_config_err + 8]
+    ret
+
 ; warnings: what --list-models says about models.json.
 PRIV list_warnings
     ENTER BUF_size + 8
@@ -5373,7 +5382,9 @@ FUNC cfg_model_pick
     mov qword [rsp + 16], 0
     mov rdi, rsp
     call login_help
-    ERRF "No models available. %s", qword [rsp], qword [rsp + 8]
+    mov rcx, [rsp + BUF.ptr]
+    mov rdx, [rsp + BUF.len]
+    ERRF "No API key found for the selected model.%c%c%s", 10, 10, rcx, rdx
     mov rbx, rax
     mov rdi, rsp
     call buf_free

@@ -709,6 +709,21 @@ FUNC tui_run
     LSTR rdi, rsi, "The agent is not part of this build yet: prompts cannot be sent. ! runs shell commands."
     call tui_notice
 .loaded:
+    call cfg_models_error
+    test rax, rax
+    jz .no_problem
+    cmp qword [tui_full], 0
+    jne .problem_row
+    ERRLN "models.json error: %s", rax, rdx
+    jmp .no_problem
+.problem_row:
+    mov qword [tmp + BUF.len], 0
+    lea r12, [tmp]
+    BFMT r12, "models.json error: %s", rax, rdx
+    mov rdi, [tmp + BUF.ptr]
+    mov rsi, [tmp + BUF.len]
+    call tui_notice
+.no_problem:
     call tui_load_session
     cmp qword [rbx + ARGS.file_args + BUF.len], 0
     je .enter

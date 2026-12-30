@@ -1,19 +1,17 @@
 """The agent module against the Rust executable.
 
-build/agent (tests/agent.asm) calls the module without the session startup, so these tests
-do not depend on the session, provider or tool modules. The system prompt is compared with
-the one the Rust executable writes into its session file; the request that file belongs to
-goes to a closed local port, so no provider is involved. Turns with a model are not tested
-here.
+The system prompt is compared as both programs write it into the session file; the request
+that file belongs to goes to a closed local port, so no provider is involved. Turns with a
+model are in test_turns.py.
 """
 import glob
 import json
 import os
+import signal
 import time
 
-from support import ASM, Skip, same
+from support import RUST, TYPO, Skip, same
 
-AGENT = f"{ASM}/build/agent"
 # Rust writes the session, then fails to connect. Nothing listens on port 1.
 CLOSED = {"providers": {"closed": {"baseUrl": "http://127.0.0.1:1/v1", "apiKey": "none",
                                    "api": "openai-completions", "models": [{"id": "m1"}]}}}
@@ -30,24 +28,27 @@ def configure(c):
     return agent_dir
 
 
-def rust_system(c, options, cwd=None):
-    c.rust("--mode", "json", *options, "hi", env=NO_PROXY, cwd=cwd)
-    files = glob.glob(f"{c.home}/.typo/agent/sessions/**/*.jsonl", recursive=True)
+def system_message(c, program, options, cwd=None):
+    """The system message in the session file that one failed request leaves behind."""
+    pattern = f"{c.home}/.typo/agent/sessions/**/*.jsonl"
+    before = set(glob.glob(pattern, recursive=True))
+    c.run(program, "--mode", "json", *options, "hi", env=NO_PROXY, cwd=cwd)
+    files = set(glob.glob(pattern, recursive=True)) - before
     assert len(files) == 1, files
-    with open(files[0]) as file:
+    with open(files.pop()) as file:
         for line in file:
             message = json.loads(line).get("message", {})
             if message.get("role") == "system":
                 return message
-    raise AssertionError("the Rust session has no system message")
+    raise AssertionError("the session has no system message")
 
 
 def compare_prompt(c, *options, skills=False, cwd=None):
     """The skills section needs the packages module, so only test_prompt_skills asks for it."""
-    expected = rust_system(c, options, cwd)["sections"]
-    done = c.run(AGENT, "sections", *options, cwd=cwd)
-    assert done.code == 0, done
-    actual = json.loads(done.out)
+    if not os.path.exists(RUST):
+        raise Skip(f"no Rust reference at {RUST}")
+    expected = system_message(c, RUST, options, cwd)["sections"]
+    actual = system_message(c, TYPO, options, cwd)["sections"]
     if not skills:
         expected.pop("skills", None)
         actual.pop("skills", None)
@@ -145,8 +146,8 @@ def rpc(c, program, commands):
 
 def compare_rpc(c, commands):
     configure(c)
-    expected = rpc(c, [os.environ.get("TYPO_RUST", f"{ASM}/../target/release/typo"), "--mode", "rpc"], commands)
-    actual = rpc(c, [AGENT, "rpc"], commands)
+    expected = rpc(c, [RUST, "--mode", "rpc"], commands)
+    actual = rpc(c, [TYPO, "--mode", "rpc"], commands)
     same(actual, expected, "rpc output")
 
 
@@ -184,7 +185,7 @@ def test_rpc_terminal_command(c):
 
 
 def test_rpc_parse_error(c):
-    lines = rpc(c, [AGENT, "rpc"], ["not json"])
+    lines = rpc(c, [TYPO, "--mode", "rpc"], ["not json"])
     assert len(lines) == 1 and lines[0]["command"] == "parse" and lines[0]["success"] is False, lines
     assert lines[0]["error"].startswith("Failed to parse command: "), lines
 
@@ -208,12 +209,11 @@ def test_rpc_shell_command(c):
         assert process.returncode == 0, process.returncode
         return output, line
 
-    rust = os.environ.get("TYPO_RUST", f"{ASM}/../target/release/typo")
-    same(one(AGENT, "rpc"), one(rust, "--mode", "rpc"), "bash")
+    same(one(TYPO, "--mode", "rpc"), one(RUST, "--mode", "rpc"), "bash")
 
 
 def test_rpc_abort_shell_command(c):
-    process = c.start(AGENT, "rpc")
+    process = c.start(TYPO, "--mode", "rpc")
     started = time.monotonic()
     process.stdin.write(b'{"type":"bash","command":"echo up; sleep 30","id":1}\n')
     process.stdin.flush()

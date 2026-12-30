@@ -116,6 +116,7 @@ API cfg_models                   ; in rdi = ARENA*, esi = 1 for usable ones only
                                     ; out rax = array node of model nodes
 API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = id or
                                     ; pattern. out rax = model node or 0
+API cfg_models_error             ; out rax, rdx = why models.json was not used, or 0, 0
 API cfg_model_level              ; out rax, rdx = level written with the chosen model or 0, 0
 API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest
 API cfg_model_pick               ; in rdi = ARGS*: flags, session, default, then first

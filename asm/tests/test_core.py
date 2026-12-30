@@ -12,7 +12,7 @@ import sys
 import time
 from decimal import ROUND_HALF_EVEN, Decimal
 
-from support import CORE, same
+from support import ASM, CORE, same
 
 
 def lines(result):
@@ -266,3 +266,13 @@ def test_closed_output(case):
     process.stdin.close()
     same(process.wait(timeout=10), 0, "exit code")
     assert process.returncode != -signal.SIGPIPE
+
+
+def test_formatting_arguments_do_not_use_rsp(case):
+    """ERRF, ERRLN and BFMT push their arguments, so one addressed from rsp reads another."""
+    import glob
+    import re
+    wrong = [f"{os.path.basename(path)}:{number}" for path in sorted(glob.glob(f"{ASM}/src/*.asm"))
+             for number, line in enumerate(open(path), 1)
+             if re.match(r"\s*(ERRF|ERRLN|BFMT)\b.*\[\s*rsp", line)]
+    same(wrong, [], "lines")

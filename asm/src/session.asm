@@ -1281,10 +1281,19 @@ FUNC session_main
     JERR .error
     LSTR rdi, rsi, "rpc"
     call mode_is
+    mov r13d, eax
     test eax, eax
-    jnz .rpc
+    jnz .problems
     test r12d, r12d
-    jnz .tui
+    jnz .tui                        ; it shows them itself
+.problems:
+    call cfg_models_error
+    test rax, rax
+    jz .no_problems
+    ERRLN "Warning: models.json error: %s", rax, rdx
+.no_problems:
+    test r13d, r13d
+    jnz .rpc
     mov rdi, rbx
     call agent_run_print
     jmp .code

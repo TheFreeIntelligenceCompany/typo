@@ -1,5 +1,6 @@
 """The model catalog, models.json and auth.json against the Rust executable."""
 import json
+import os
 
 from support import TYPO, RUST, same
 
@@ -139,3 +140,18 @@ def test_project_settings_need_trust(case):
 def test_broken_settings(case):
     agent(case, "settings.json", "{ nope")
     both(case, "--list-models", "gpt-5.5", env={"OPENAI_API_KEY": "x"})
+
+
+def test_no_model_and_broken_models_json(case):
+    """Without a usable model, and with a models.json that cannot be read, in every mode."""
+    os.makedirs(f"{case.home}/.typo/agent")
+    for text in (None, "{}", "{bad", '{"providers":{}}'):
+        if text is not None:
+            with open(f"{case.home}/.typo/agent/models.json", "w") as file:
+                file.write(text)
+        for arguments, typed in ((["-p", "hi"], b""), (["--mode", "json", "hi"], b""),
+                                 (["--mode", "rpc", "--no-session"], b'{"type":"prompt","message":"x"}\n')):
+            ours, theirs = case.typo(*arguments, input=typed), case.rust(*arguments, input=typed)
+            same((ours.code, ours.err), (theirs.code, theirs.err), f"{text} {arguments}")
+            if "json" not in arguments:
+                same(ours.out, theirs.out, f"{text} {arguments}")

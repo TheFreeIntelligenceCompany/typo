@@ -30,3 +30,25 @@ jobs:
       - run: make -C asm test
       - if: ${{ !cancelled() }}
         run: make -C asm bench
+  live:
+    # Real model calls. The asm-live environment holds the key and accepts only this branch.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: asm-live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ci
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          # A reviewed commit, never a branch: this code runs with the key.
+          ref: a0e316e94388da71569b7f00154bda9f41144544
+          path: typo
+          persist-credentials: false
+      - run: git -C typo log -1 --format='%H %s'
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nasm binutils make ripgrep fd-find
+      - run: make -C typo/asm build
+      - run: python3 ci/.github/asm_live.py typo/asm/build/typo
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

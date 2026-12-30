@@ -4,6 +4,8 @@
 
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
+- **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.
+- **Fixed: `/workflow run` names the word it refused** and shows how to quote a value with spaces.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

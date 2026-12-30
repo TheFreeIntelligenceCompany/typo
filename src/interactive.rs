@@ -4017,8 +4017,8 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 };
             };
             if !is_resume && target == crate::workflows::BUILD {
-                let goal = crate::workflows::parse_inputs(&parts[2..])
-                    .ok_or_else(|| "Usage: /workflow run build goal=\"...\"".into())
+                let goal = crate::workflows::parse_inputs(&parts[2..], "goal")
+                    .map_err(crate::Error::from)
                     .and_then(|inputs| crate::workflows::build_goal(&inputs));
                 let run = goal.and_then(|goal| {
                     agent.run_build(&goal, cancel)
@@ -4046,12 +4046,10 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 Ok(wf) => wf,
                 Err(e) => return format!("Error: {e}"),
             };
-            let Some(inputs) = crate::workflows::parse_inputs(kv_slice) else {
-                return if is_resume {
-                    "Usage: /workflow resume <run-id> [key=value ...]".to_owned()
-                } else {
-                    "Usage: /workflow run <name> [key=value ...]".to_owned()
-                };
+            let key = saved.spec.inputs.first().map_or("name", |input| input.name.as_str());
+            let inputs = match crate::workflows::parse_inputs(kv_slice, key) {
+                Ok(inputs) => inputs,
+                Err(refused) => return format!("Workflow error: {refused}"),
             };
             let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
             match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {

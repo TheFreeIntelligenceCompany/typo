@@ -199,3 +199,18 @@ def test_background_bash_turn(case):
         seen.append((text, [e["message"]["usage"]["input"] + e["message"]["usage"]["cacheRead"] for e in entries
                             if e.get("message", {}).get("role") == "assistant"][:2]))
     same(seen[0], seen[1], "the result and the size of both requests")
+
+
+def test_slash_commands(case):
+    pane = case.terminal(f"{TYPO} --no-session -a", rows=40)
+    case.wait_screen(pane, "Welcome to Typo")
+    for command, answer in (("/shells start sleep 40", "Started background command 1: sleep 40."),
+                            ("/shells", "1  [running]"),
+                            ("/shells stop sh-1", "Stopped background command 1."),
+                            ("/shells stop zz", "No background command zz is running."),
+                            ("/workflow show build", "Workflow: build (built-in)")):
+        case.tmux("send-keys", "-t", pane, "-l", command)
+        case.tmux("send-keys", "-t", pane, "Escape")        # close the suggestions
+        time.sleep(0.2)
+        case.tmux("send-keys", "-t", pane, "Enter")
+        case.wait_screen(pane, answer, 30)

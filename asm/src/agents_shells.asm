@@ -1380,10 +1380,23 @@ FUNC sh_command
     jne .none
     mov edi, SH_STOPPED
     call sh_kill
-    BFMT r12, "Stopped background command %s.", r13, r14
-    jmp .ok
+    LSTR r15, rbx, "Stopped background command %s."
+    jmp .say
 .none:
-    BFMT r12, "No background command %s is running.", r13, r14
+    LSTR r15, rbx, "No background command %s is running."
+.say:                               ; the arguments may lie in the answer's own buffer
+    mov qword [sh_out + BUF.len], 0
+    push r14
+    push r13
+    lea rdi, [sh_out]
+    mov rsi, r15
+    mov rdx, rsp
+    call buf_fmt
+    add rsp, 16
+    mov rdi, r12
+    mov rsi, [sh_out + BUF.ptr]
+    mov rdx, [sh_out + BUF.len]
+    call buf_append
 .ok:
     xor eax, eax
 .out:

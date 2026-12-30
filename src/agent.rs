@@ -12075,11 +12075,8 @@ impl Agent {
                         }
                         None => error.into(),
                     };
-                    if let Some(ms) = asked_wait_ms.filter(|ms| *ms >= 1000.)
-                        && let Some(said) = assistant["errorMessage"].as_str().filter(|said| crate::retry::retryable(said))
-                    {
-                        assistant["errorMessage"] = format!("{said}\n{}", self.settings.retry.wait_line(ms)).into();
-                    }
+                    let said = assistant["errorMessage"].take_string().unwrap_or_default();
+                    assistant["errorMessage"] = self.settings.retry.with_wait(said, asked_wait_ms).into();
                     Value::Null
                 }
             };

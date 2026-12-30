@@ -636,6 +636,17 @@ impl Events {
                         ),
                     )?
                 }
+                // `/tree` shows its own countdown, with no working line.
+                Some("summarization_retry_scheduled") if crate::working_indicator::on() => crate::working_indicator::retry_start(
+                    v["attempt"].as_u64().unwrap_or(0),
+                    v["maxAttempts"].as_u64().unwrap_or(0),
+                    &self.interrupt_key,
+                    &crate::interactive::transcript::retry_reason(
+                        v["errorMessage"].as_str().unwrap_or(""),
+                        self.transcript_display.lock().unwrap().endpoint.as_ref(),
+                    ),
+                )?,
+                Some("summarization_retry_attempt_start" | "summarization_retry_finished") => crate::working_indicator::retry_end(true)?,
                 Some("auto_retry_end") => {
                     crate::working_indicator::retry_end(v["success"] == true)?
                 }

@@ -104,12 +104,13 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
             let mut events = Events::new(false);
             events.cancel = cancel.clone();
             loop {
+                let mut stream = Default::default();
                 let outcome = provider::complete(
                     connection,
                     &request,
                     &Value::new_array(),
                     &options,
-                    &mut Default::default(),
+                    &mut stream,
                     &mut events,
                 );
                 match outcome {
@@ -131,7 +132,7 @@ fn summary(agent: &Agent, hint: Option<&str>, name: &str) -> Result<Option<Strin
                             .ok_or_else(|| "Bug report summary was empty".into());
                     }
                     Err(error) => {
-                        let detail = error.to_string();
+                        let detail = retry.with_wait(error.to_string(), stream.retry_after_ms);
                         let Some(delay) = retry.delay(attempt, &detail) else {
                             return Err(detail);
                         };

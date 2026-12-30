@@ -417,6 +417,9 @@ pub(crate) fn active(active: bool) -> io::Result<()> {
     wake.notify_all();
     paint(&mut s, &mut io::stdout().lock())
 }
+pub(crate) fn on() -> bool {
+    INDICATOR.0.lock().unwrap_or_else(|e| e.into_inner()).active
+}
 /// Show upstream Pi's retry countdown in place of the working spinner.
 pub(crate) fn retry_start(
     attempt: u64,

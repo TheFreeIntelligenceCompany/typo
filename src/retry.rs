@@ -7,7 +7,7 @@ static PERMANENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient_quota|out of budget|quota exceeded|billing|subscription_sharing_usage_limit_exceeded|context length|context window|too many input tokens|prompt is too long").unwrap()
 });
 static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|too many requests|(?:^|[^0-9])(?:429|500|502|503|504|520|524)(?:[^0-9]|$)|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|18|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
+    Regex::new(r"(?i)overloaded|currently experiencing high demand|rate.?limit|throttling error|too many requests|(?:^|[^0-9])(?:429|500|502|503|504|520|524)(?:[^0-9]|$)|service.?unavailable|server.?error|internal.?error|provider.?returned.?error|exceeded request buffer limit while retrying upstream|network.?error|connection.?error|connection.?refused|connection.?lost|curl: \((?:5|6|7|16|18|28|35|52|55|56|92)\)|other side closed|fetch failed|getaddrinfo|ENOTFOUND|EAI_AGAIN|upstream.?connect|reset before headers|socket hang up|socket connection was closed|timed? out|timeout|terminated|websocket.?closed|websocket.?error|ended without|stream ended before message_stop|stream ended before a terminal response event|http2 request did not get a response|retry delay|you can retry your request|try your request again|please retry your request|ResourceExhausted|subscription_sharing_usage_unavailable|subscription_sharing_user_unavailable").unwrap()
 });
 
 /// Tries when told to slow down while agents share one account's limit.
@@ -74,6 +74,14 @@ impl Retry {
         format!("{ASKED}{} seconds{end}", (ms / 1000.).ceil())
     }
 
+    /// The error with the wait its server asked for (`Stream::retry_after_ms`), where trying again helps.
+    pub(crate) fn with_wait(&self, error: String, asked_ms: Option<f64>) -> String {
+        match asked_ms.filter(|ms| *ms >= 1000.) {
+            Some(ms) if retryable(&error) => format!("{error}\n{}", self.wait_line(ms)),
+            _ => error,
+        }
+    }
+
     fn crowded(&self, error: &str) -> bool {
         (self.in_subagent || self.agents_running) && self.attempts() > 0 && SLOW_DOWN.is_match(error)
     }
@@ -127,6 +135,17 @@ mod tests {
         assert_eq!(policy.delay(0, &short), Some(5_000));
         let long = format!("429: slow down\n{}", policy.wait_line(3_600_000.));
         assert_eq!((policy.delay(0, &long), asked_wait(&long)), (None, Some(3600)));
+    }
+
+    /// The summary of a compaction, a bug report and Bedrock keep the wait as a reply does.
+    #[test]
+    fn an_error_keeps_the_wait_only_where_trying_again_helps() {
+        let policy = Retry::load(&object! {baseDelayMs:10,maxRetries:3}, crate::resources::EnabledSetting::new("retry", &Value::Null, &Value::Null));
+        let aws = "Throttling error: Too many tokens, please wait before trying again.";
+        assert_eq!(policy.delay(0, &policy.with_wait(aws.into(), Some(9_000.))), Some(9_000));
+        assert_eq!(policy.delay(0, &policy.with_wait(aws.into(), Some(3_600_000.))), None);
+        assert_eq!(policy.with_wait("503".into(), Some(20.)), "503");
+        assert_eq!(policy.with_wait("invalid API key".into(), Some(9_000.)), "invalid API key");
     }
 
     #[test]

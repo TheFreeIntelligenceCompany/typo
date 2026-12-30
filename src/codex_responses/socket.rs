@@ -334,10 +334,11 @@ impl Socket {
         } else {
             transport
         };
-        let (ws, _) = tungstenite::client(request, transport).map_err(|err| match err {
-            tungstenite::HandshakeError::Failure(error) => error.to_string(),
-            tungstenite::HandshakeError::Interrupted(_) => {
-                "WebSocket handshake interrupted".to_owned()
+        let (ws, _) = tungstenite::client(request, transport).map_err(|err| -> Error {
+            match err {
+                tungstenite::HandshakeError::Failure(tungstenite::Error::Http(answer)) => Refused::new(&answer).into(),
+                tungstenite::HandshakeError::Failure(error) => error.to_string().into(),
+                tungstenite::HandshakeError::Interrupted(_) => "WebSocket handshake interrupted".into(),
             }
         })?;
         Ok(Self { ws, timeout })
@@ -414,6 +415,45 @@ impl Socket {
     }
 }
 
+/// The server answered the upgrade with an ordinary HTTP response.
+#[derive(Debug)]
+pub(super) struct Refused {
+    pub(super) status: tungstenite::http::StatusCode,
+    pub(super) body: String,
+    /// Its `Retry-After`, in milliseconds.
+    pub(super) wait_ms: Option<f64>,
+}
+
+impl Refused {
+    fn new(answer: &tungstenite::http::Response<Option<Vec<u8>>>) -> Self {
+        let mut headers = json::JsonValue::new_object();
+        for (name, value) in answer.headers() {
+            headers[name.as_str()] = value.to_str().unwrap_or_default().into();
+        }
+        Self {
+            status: answer.status(),
+            body: String::from_utf8_lossy(answer.body().as_deref().unwrap_or_default()).into_owned(),
+            wait_ms: crate::provider::classifier_http::server_delay(&headers),
+        }
+    }
+    /// What to say, and that the wait is to be kept. Nothing when another transport may still
+    /// answer, or explains the refusal better, as for a used-up plan.
+    pub(super) fn wait_and_retry(&self) -> Option<(String, f64)> {
+        let wait = self.wait_ms.filter(|ms| *ms >= 1000.)?;
+        let reason = self.status.canonical_reason().unwrap_or_default();
+        let text = super::http_error(self.status.as_u16(), reason, &self.body).to_string();
+        let said = format!("{}: {text}", self.status.as_u16());
+        (!crate::account_records::codex_limit(&text) && crate::retry::retryable(&said)).then_some((said, wait))
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(out, "HTTP error: {}", self.status)
+    }
+}
+impl std::error::Error for Refused {}
+
 impl Drop for Socket {
     fn drop(&mut self) {
         // A dropped session never waits for a close reply from its peer.
@@ -447,6 +487,20 @@ mod tests {
             let error = client.next_text(TIMEOUT, &Cancellation::default()).unwrap_err().to_string();
             assert!(crate::retry::retryable(&error), "{error}");
         }
+    }
+    #[test]
+    fn a_refused_upgrade_names_the_wait_the_server_asked_for() {
+        let refused = |status: u16, wait: &str, body: &str| {
+            let answer = tungstenite::http::Response::builder().status(status).header("Retry-After", wait);
+            Refused::new(&answer.body(Some(body.as_bytes().to_vec())).unwrap())
+        };
+        assert_eq!(refused(429, "7", "slow down").wait_and_retry(), Some(("429: slow down".into(), 7000.)));
+        assert_eq!(refused(503, "2", "").wait_and_retry(), Some(("503: Service Unavailable".into(), 2000.)));
+        // Without a wait, or when waiting does not help, the other transport is tried at once.
+        assert_eq!(refused(429, "0", "").wait_and_retry(), None);
+        assert_eq!(refused(403, "7", "no").wait_and_retry(), None);
+        assert_eq!(refused(429, "7", r#"{"error":{"code":"usage_limit_reached"}}"#).wait_and_retry(), None);
+        assert_eq!(refused(426, "0", "").to_string(), "HTTP error: 426 Upgrade Required");
     }
     #[test]
     fn idle_ping_keeps_the_socket_reusable_and_receives_a_pong() {

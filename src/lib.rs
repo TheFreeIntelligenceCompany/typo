@@ -772,8 +772,9 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
-    // The chat shows this at startup; a script's run says it on stderr.
-    if let Some(message) = &agent.model_fallback_message {
+    // The chat shows this at startup; a script's run says it on stderr. A resumed conversation
+    // whose model is gone goes on quietly here, as in Pi.
+    if let Some(message) = agent.model_fallback_message.as_ref().filter(|message| message.starts_with("Your default model")) {
         eprintln!("Warning: {message}");
     }
     if json_mode {

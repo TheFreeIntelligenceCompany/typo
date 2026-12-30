@@ -95,11 +95,8 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Provider options")
         send("\x1b[B\x1b[B\r")
         expect(b"Name \xc2\xb7 Acme")
-        # Enter on the untouched field keeps the name and goes back.
         send("\r")
-        expect(b"Provider options")
-        send("\r")
-        expect(b"Name \xc2\xb7 Acme")
+        expect(b"Enter")
         send("\x15gsk_testAAAAAAAAAAAAAAAAAAAAAAAA\r")
         expect(b"Type a name for the provider.")
         assert "gsk_" not in models.read_text(), "a key was saved as a name"

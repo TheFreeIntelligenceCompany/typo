@@ -132,9 +132,9 @@ struct ExtensionNestedReply {
 impl NestedReply {
     /// A PreToolUse hook changed the call. A script gets the plain result as a value it may parse,
     /// so its output tells the model instead. False when the result must say it.
-    fn changed(&mut self, input: &Value, note: String) -> bool {
+    fn changed(&mut self, input: &Value, note: &str) -> bool {
         let Self::CodeMode(reply) = self else { return false };
-        reply.changed = Some((input.clone(), note));
+        reply.changed = Some((input.clone(), note.to_owned()));
         true
     }
 
@@ -248,7 +248,8 @@ pub struct Agent {
     refusal_told: bool,
     /// The file behind the open document when `share_document` was last checked.
     document_checked: Option<std::path::PathBuf>,
-    /// What a PreToolUse hook made of the call just prepared, and that change in words.
+    /// What a hook made of the call just prepared, and in words what a PreToolUse hook changed.
+    /// The words are empty when only an extension changed it.
     hook_changed: Option<(Value, String)>,
     /// Set while a run works in the session.
     working: std::sync::Weak<session::Working>,
@@ -5783,10 +5784,15 @@ impl Agent {
                                 input.clone_from(ready);
                             }
                             self.nested.change(request.id.as_str().unwrap_or_default(), record, &input);
-                            if request.reply.changed(&input, note)
-                                && let Ok(PreparedToolCall::Ready { result_event: Some(event), .. }) = &mut preparation
-                            {
-                                event.remove("rewritten");
+                            let told = request.reply.changed(&input, &note);
+                            match &mut preparation {
+                                Ok(PreparedToolCall::Ready { result_event: Some(event), .. }) if told => {
+                                    event.remove("rewritten");
+                                }
+                                Ok(PreparedToolCall::Blocked(refusal)) if !told && !note.is_empty() => {
+                                    Self::add_hook_note(refusal, &format!("[PreToolUse hook changed the input to]\n{note}"));
+                                }
+                                _ => {}
                             }
                         }
                         let (input, result_event) = match preparation {
@@ -8203,7 +8209,8 @@ impl Agent {
             hook_permission = outcome.permission;
         }
         let refused = |reason: &str| {
-            let note = rewritten.iter().map(|note| format!("\n\n{note}")).collect::<String>();
+            // A nested call's caller says it: a script gets the error as a value.
+            let note = rewritten.iter().filter(|_| call.nested.is_none()).map(|note| format!("\n\n{note}")).collect::<String>();
             PreparedToolCall::Blocked(failed_tool(format!("{reason}{note}")))
         };
         // Preserve the room state used for approval even if a hook disconnects it.
@@ -8269,6 +8276,10 @@ impl Agent {
                 return Ok(PreparedToolCall::Blocked(failed_tool(
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));
+            }
+            if updated != input {
+                let note = self.hook_changed.take().map(|(_, note)| note).unwrap_or_default();
+                self.hook_changed = Some((updated.clone(), note));
             }
             // The rules and the user's answer were about the input before the change.
             if updated != input

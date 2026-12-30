@@ -294,7 +294,7 @@ pub struct Bindings {
 pub(crate) struct ToolCompletion {
     events: Option<mpsc::Sender<WorkerEvent>>,
     reply: u64,
-    /// What a PreToolUse hook turned the call's input into, and that change in words.
+    /// What a hook turned the call's input into, and that change in words, if the model is told.
     pub(crate) changed: Option<(Value, String)>,
 }
 
@@ -491,7 +491,9 @@ pub fn execute(
                         record["id"] = pending.id;
                         if let Some((input, note)) = changed {
                             record["args"] = preview(&input.dump(), 200).into();
-                            hook_changes.push(format!("{}\n{note}", record["name"]));
+                            if !note.is_empty() {
+                                hook_changes.push(format!("{}\n{note}", record["name"]));
+                            }
                         }
                         record["durationMs"] =
                             (pending.started.elapsed().as_secs_f64() * 1000.).into();
@@ -845,6 +847,25 @@ mod tests {
         assert_eq!(result["details"]["calls"][0]["args"], r#"{"path":"b.json"}"#);
         let note = result["content"][2]["text"].as_str().unwrap();
         assert!(note.contains("hook changed") && note.contains("read\npath: b.json"), "{note}");
+    }
+
+    #[test]
+    fn a_call_an_extension_changed_is_shown_as_it_ran_without_a_note() {
+        let tool = object! {name:"read",jsName:"read",description:"read",parameters:{type:"object"}};
+        let result = execute(
+            object! {code:"return await tools.read({path:'a.json'})"},
+            Bindings { tools: vec![tool], store: Value::new_object(), providers: Default::default(), spend_left: None },
+            "script", &Cancellation::default(), |_| Ok(()),
+            |_, _, _, _, _, mut complete| {
+                complete.changed = Some((object! {path:"b.json"}, String::new()));
+                complete.finish(Ok(object! {content:[{type:"text",text:"x"}]}));
+                Ok(())
+            },
+        )
+        .unwrap()
+        .0;
+        assert_eq!(result["details"]["calls"][0]["args"], r#"{"path":"b.json"}"#);
+        assert!(!result.dump().contains("hook changed"), "{}", result.dump());
     }
 
     /// Runs itself in a process of its own, so that its peak memory is only the script's.

@@ -255,6 +255,10 @@ API ctx_command                  ; /todo /goal /loop /context. in rdi, rsi = nam
 ; ---- mcp (src/mcp.asm, wave 2) ----
 API mcp_cli                      ; typo mcp
 API mcp_init                     ; start configured servers. out rax = 0 / error
+API mcp_tool_name                ; in rdi, rsi = name. out eax = 1 for tool_search and the
+                                    ; resource tools
+API mcp_section                  ; add the "mcp_servers" prompt section. in rdi = ARENA*,
+                                    ; rsi = sections object
 
 ; ---- agents (src/agents.asm, wave 2) ----
 API agents_init                  ; registers the subagent and bus tools. out rax

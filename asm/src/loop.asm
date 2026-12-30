@@ -579,7 +579,8 @@ FUNC loop_run_until
     pop rbx
     ret
 
-; loop_once: one round: deferred calls, then wait for events, then due timers.
+; loop_once: one round: deferred calls, then wait for events, then due timers. A round that
+; ran a deferred call only polls: its caller may be waiting for what that call did.
 ; in  rdi = longest wait in milliseconds, -1 for no limit
 FUNC loop_once
     ENTER 16
@@ -588,6 +589,7 @@ FUNC loop_once
     ; not keep the loop here. Each is taken off the queue before it runs, which lets a
     ; nested loop go on with the rest.
     mov rbx, [deferred + BUF.len]
+    mov r15, rbx                    ; what ran may be what the caller waits for
 .deferred:
     cmp qword [stop_flag], 0
     jne .out
@@ -606,6 +608,8 @@ FUNC loop_once
     call r13
     jmp .deferred
 .timeout:
+    test r15, r15
+    jnz .no_wait
     cmp qword [always_n], 0
     jne .no_wait
     cmp qword [deferred + BUF.len], 0

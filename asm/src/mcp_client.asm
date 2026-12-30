@@ -1069,6 +1069,14 @@ PRIV dispatch
     STREQ r13, r14, "notifications/tools/list_changed"
     jz .out
     mov qword [rbx + SRV.changed], 1
+    cmp qword [rbx + SRV.state], ST_READY
+    jne .out                    ; the handshake lists them anyway
+    mov rax, [rbx + SRV.onchange]
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    mov rsi, rbx
+    call loop_defer
     jmp .out
 .log:
     mov rdi, rbx
@@ -1899,8 +1907,7 @@ PRIV initialize
     JGET r13, "clientInfo"
     mov r14, rax
     mov rdi, r12
-    lea r8, [typo_version]
-    mov r9d, typo_version_len
+    LSTR r8, r9, TYPO_VERSION
     mov rsi, r14
     LSTR rdx, rcx, "version"
     call json_set_str
@@ -2028,7 +2035,16 @@ PRIV setup_failed
     mov rbx, rdi
     mov r14, rsi
     mov r15, rdx
+    ; a failed refresh of a live connection keeps what it offered before
+    cmp qword [rbx + SRV.state], ST_READY
+    jne .real
+    mov qword [rbx + SRV.done], 0
+    LEAVE
+.real:
     ; keep the text: closing may reuse the buffer it lies in
+    mov rdi, rbx
+    mov rsi, r14
+    mov rdx, r15
     call set_err
     cmp qword [rbx + SRV.state], ST_AUTH
     je .auth
@@ -2297,6 +2313,27 @@ PRIV on_page                        ; (rdi = SRV*, rsi, rdx, rcx)
     mov rdi, rbx
     mov esi, ST_READY
     call connected
+    LEAVE
+
+; mcc_relist: list the tools of a live connection again (tools/list_changed).
+; in  rdi = SRV*, rsi = callback(rdi = context, rsi = SRV*), rdx = context. Ignored while
+;     another listing runs.
+FUNC mcc_relist
+    ENTER
+    mov rbx, rdi
+    cmp qword [rbx + SRV.state], ST_READY
+    jne .out
+    cmp qword [rbx + SRV.done], 0
+    jne .out
+    mov [rbx + SRV.done], rsi
+    mov [rbx + SRV.ctx], rdx
+    mov qword [rbx + SRV.changed], 0
+    mov rdi, rbx
+    xor esi, esi
+    xor edx, edx
+    xor ecx, ecx
+    call on_initialized
+.out:
     LEAVE
 
 ; ---- stdio ----

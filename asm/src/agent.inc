@@ -4,6 +4,7 @@
 %include "inc/typo.inc"
 
 ; src/agent.asm
+API agent_declare, agent_undeclare, agent_permits
 API ag_args, ag_model, ag_think, ag_defs, ag_names, ag_cwd, ag_sets, ag_nsets
 API ag_steer, ag_follow, ag_all_steer, ag_all_follow, ag_auto_compact, ag_auto_retry
 API ag_max_retries, ag_refuse, ag_settings, ag_model_error, ag_busyq, ag_idle

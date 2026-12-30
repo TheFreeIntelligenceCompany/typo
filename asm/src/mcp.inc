@@ -57,7 +57,7 @@ struc SRV
     .version  resb STR_size     ; negotiated protocol version
     .token    resb STR_size     ; stored OAuth access token
     .changed  resq 1            ; tools/list_changed arrived
-    .started  resq 1
+    .onchange resq 1            ; (rdi = SRV*) told from the loop when tools changed
 endstruc
 
 ; One JSON-RPC request.
@@ -88,14 +88,14 @@ RQ_NORMAL equ 0
 RQ_NOTIFY equ 1                 ; no reply is expected
 
 ; src/mcp_config.asm
-API mcf_load, mcf_validate, mcf_exposure, mcf_exposure_name, mcf_norm_exposure
+API mcf_load, mcf_validate, mcf_exposure, mcf_exposure_name
 API mcf_uses, mcf_needs_script, mcf_url_ok, mcf_url_secure, mcf_url_norm, mcf_same_tools_name
 API mcf_trusted, mcf_project_dir
 ; src/mcp_client.asm
 API mcc_connect, mcc_request, mcc_cancel, mcc_close, mcc_close_all, mcc_call, mcc_pages
-API mcc_err_text, mcc_log_dir
+API mcc_err_text, mcc_log_dir, mcc_relist
 ; src/mcp_result.asm
-API mcr_convert, mcr_resource_call, mcr_visible, mcr_text_block, mcr_sha256
+API mcr_convert, mcr_visible, mcr_text_block, mcr_sha256
 ; src/mcp_serve.asm
 API mcs_serve
 

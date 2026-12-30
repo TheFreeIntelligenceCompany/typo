@@ -298,7 +298,7 @@ fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::at
     let Ok(mut terminal) = Terminal::open(Mode::InlineEditor) else {
         return;
     };
-    let mut typed = Vec::new();
+    let mut typed: Vec<(Key, Vec<u8>)> = Vec::new();
     let finished = || done.load(std::sync::atomic::Ordering::SeqCst);
     'watch: while !finished() {
         // A dialog opened by the work reads its own keys.
@@ -309,14 +309,29 @@ fn watch_for_cancel(cancel: &crate::provider::Cancellation, done: &std::sync::at
                     cancel.abort();
                     break 'watch;
                 }
-                Ok(Some((_, raw))) => typed.extend(raw),
+                Ok(Some(key)) => typed.push(key),
                 Ok(None) => break,
                 Err(_) => break 'watch,
             }
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    terminal.replay_component_input(typed);
+    terminal.replay_component_input(typed_keys(typed, cancel.aborted()));
+}
+
+/// What was typed while the work ran, for the message box. After a stop nothing is sent by
+/// itself: Enter becomes a line break, so the text comes back as a draft.
+#[cfg(any(unix, windows))]
+fn typed_keys(typed: Vec<(crate::terminal::Key, Vec<u8>)>, stopped: bool) -> Vec<u8> {
+    use crate::terminal::Key;
+    let enter = |(key, raw): &(Key, Vec<u8>)| {
+        *key == Key::Enter || *key != Key::Paste && (raw.ends_with(b"\r") || raw.starts_with(b"\x1b[13"))
+    };
+    let last = if stopped { typed.iter().rposition(|key| !enter(key)).map_or(0, |at| at + 1) } else { typed.len() };
+    typed[..last]
+        .iter()
+        .flat_map(|key| if stopped && enter(key) { b"\x1b[200~\n\x1b[201~".to_vec() } else { key.1.clone() })
+        .collect()
 }
 
 /// A file that opens with a session header, as `Session::import` requires.
@@ -1960,12 +1975,55 @@ fn as_prompt(verb: &str, text: String) -> String {
 }
 
 /// The script of a `!command` or `!!command` line, and whether to keep it from the model.
-fn shell_script(line: &str) -> Option<(&str, bool)> {
+pub(crate) fn shell_script(line: &str) -> Option<(&str, bool)> {
     let (script, exclude) = match line.strip_prefix("!!") {
         Some(script) => (script, true),
         None => (line.strip_prefix('!')?, false),
     };
     Some((script.trim(), exclude)).filter(|(script, _)| !script.is_empty())
+}
+
+pub(crate) const SHELL_USAGE: &str = "Usage: !<command> (or !!<command> to exclude output from context)";
+
+/// The working line of a command that takes long and runs like a turn: the message box stays
+/// live, lines entered meanwhile are queued, and Esc stops it.
+pub(crate) fn long_command(line: &str) -> Option<&'static str> {
+    let (name, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
+    match name {
+        "/compact" => Some("Compacting context"),
+        "/workflow" | "/wf" if matches!(arg.split_whitespace().next(), Some("run" | "resume")) => Some("Running workflow"),
+        _ => None,
+    }
+}
+
+/// Run a `long_command`. Returns what to say when it is done.
+pub(crate) fn run_long_command(agent: &mut Agent, line: &str, sink: &Events) -> Result<String, Error> {
+    let line = line.trim();
+    let (name, arg) = line.split_once(' ').unwrap_or((line, ""));
+    if name != "/compact" {
+        return Ok(workflow_command(agent, arg, &sink.cancel));
+    }
+    sink.set_terminal_progress(true)?;
+    let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
+    sink.set_terminal_progress(false)?;
+    if let Err(failure) = &compacted {
+        agent.session_event_result(failure.event("manual", failure.aborted(&sink.cancel), false), sink)?;
+    }
+    let result = compacted?;
+    // Full screen redraws the conversation, which has it; here it is printed now.
+    if !sink.fullscreen()
+        && let Some(entry) = agent.session.as_ref().and_then(|s| s.branch_entries().find(|e| e["type"] == "compaction"))
+        && let Some(summary) = transcript::summary_entry(
+            entry,
+            agent.settings.transcript_display.lock().unwrap().expanded,
+            &markdown::Markdown::for_agent(agent),
+        )
+    {
+        sink.notice(&summary)?;
+    }
+    crate::editor::pin_notice(&transcript::compacted_notice(&result));
+    agent.show_compaction_cost(&result, sink)?;
+    Ok(String::new())
 }
 
 /// Run a `!command`, handing its output to `show` as it arrives, and record it in the session.
@@ -2691,6 +2749,7 @@ fn command(
             emit_notice(fullscreen, printable(&msg));
         }
         "/workflow" | "/wf" => {
+            // `run` and `resume` come here only where there is no live message box.
             let msg = workflow_command(agent, arg, &sink.cancel);
             emit_notice(fullscreen, printable(&msg));
         }
@@ -3230,41 +3289,7 @@ fn command(
             }
         }
         "/compact" => {
-            sink.set_terminal_progress(true)?;
-            // Summarizing can take a while; show it like a turn's working line.
-            #[cfg(any(unix, windows))]
-            let label = crate::working_indicator::swap_message(crate::working_indicator::COMPACTING);
-            #[cfg(any(unix, windows))]
-            crate::working_indicator::active(true)?;
-            let compacted = cancellable(&sink.cancel, || {
-                agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink)
-            });
-            #[cfg(any(unix, windows))]
-            {
-                crate::working_indicator::active(false)?;
-                crate::working_indicator::swap_message(&label);
-            }
-            sink.set_terminal_progress(false)?;
-            if let Err(failure) = &compacted {
-                agent.session_event_result(
-                    failure.event("manual", failure.aborted(&sink.cancel), false),
-                    sink,
-                )?;
-            }
-            let result = compacted?;
-            // Full screen redraws the conversation, which has it; here it is printed now.
-            if !fullscreen
-                && let Some(entry) = agent.session.as_ref().and_then(|s| s.branch_entries().find(|e| e["type"] == "compaction"))
-                && let Some(summary) = transcript::summary_entry(
-                    entry,
-                    agent.settings.transcript_display.lock().unwrap().expanded,
-                    &markdown::Markdown::for_agent(agent),
-                )
-            {
-                println!("{summary}");
-            }
-            crate::editor::pin_notice(&transcript::compacted_notice(&result));
-            agent.show_compaction_cost(&result, sink)?;
+            run_long_command(agent, line, sink)?;
         }
         "/fork" if arg.is_empty() => {
             let session = agent.session.as_ref().ok_or("Missing session")?;
@@ -3429,14 +3454,7 @@ fn command(
         }
         _ if line.starts_with('!') => {
             if shell_script(line).is_none() {
-                if !line.starts_with("!!") && line.trim() == "!" {
-                    // Preserve upstream Pi behavior when a prompt sends bare "!"
-                    return Ok(false);
-                }
-                emit_notice(
-                    fullscreen,
-                    "Usage: !<command> (or !!<command> to exclude output from context)",
-                );
+                emit_notice(fullscreen, SHELL_USAGE);
                 return Ok(true);
             }
             run_shell(agent, line, sink, |chunk| {
@@ -3968,7 +3986,7 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                     .ok_or_else(|| "Usage: /workflow run build goal=\"...\"".into())
                     .and_then(|inputs| crate::workflows::build_goal(&inputs));
                 let run = goal.and_then(|goal| {
-                    run_extension("Running workflow · Esc to stop", cancel, || agent.run_build(&goal, cancel))
+                    agent.run_build(&goal, cancel)
                 });
                 return match run {
                     Ok(result) => transcript::build_report(&result["details"], terminal_width()),
@@ -4001,10 +4019,7 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 };
             };
             let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
-            let run = run_extension("Running workflow · Esc to stop", cancel, || {
-                agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel)
-            });
-            match run {
+            match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
                 Ok(run) => format!(
                     "{said}{}\n  Tip: run `/workflow status {}` for full step outputs.",
                     run.format_report(),
@@ -5727,6 +5742,8 @@ pub fn run(
     let mut decisions = TrustDecisions::new();
     // A command submitted mid-turn runs as soon as the turn is over.
     let mut pending_commands = std::collections::VecDeque::<String>::new();
+    // The ones entered while a turn ran, which the inline chat has not shown yet.
+    let mut entered_lines = Vec::<String>::new();
     #[cfg(any(unix, windows))]
     let mut herdr = None::<crate::freepi::herdr::Reporter>;
     if let Some(source) = &args.import_source {
@@ -6036,6 +6053,12 @@ pub fn run(
                     // No prompt draw follows: clear a finished turn's frame
                     // before the command prints where it stood.
                     editor.flush_erase();
+                    if let Some(at) = entered_lines.iter().position(|line| *line == command) {
+                        entered_lines.remove(at);
+                        if !command.starts_with('/') {
+                            editor.echo_line(&command)?;
+                        }
+                    }
                     Some(command)
                 } else {
                     // The event callback borrows `sink` mutably.
@@ -6455,8 +6478,11 @@ pub fn run(
                 let theme_before = agent.settings.theme.clone();
                 #[cfg(any(unix, windows))]
                 let dialogs_before = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
-                // In the editor a `!command` runs like a turn: live, inside the conversation.
-                let handled = if cfg!(any(unix, windows)) && shell_script(line).is_some() {
+                // In the editor a `!command` or a long command runs like a turn: live, inside
+                // the conversation.
+                run_as_shell = cfg!(any(unix, windows))
+                    && (shell_script(line).is_some() || long_command(line).is_some());
+                let handled = if run_as_shell {
                     Ok(false)
                 } else {
                     command(line, &mut agent, args, &mut decisions, fullscreen, &sink)
@@ -6567,8 +6593,7 @@ pub fn run(
                                 || line.trim().starts_with('!')
                                 || matches!(
                                     cmd_name,
-                                    "/compact"
-                                        | "/scoped-models"
+                                    "/scoped-models"
                                         | "/tools"
                                         | "/dream"
                                         | "/hive"
@@ -6730,6 +6755,7 @@ pub fn run(
                         eprintln!("{}", printable(&e.to_string()));
                         continue;
                     }
+                    Ok(false) if run_as_shell => line.to_string(),
                     Ok(false) => {
                         let trimmed = line.trim();
                         let cmd_word = trimmed.split_whitespace().next().unwrap_or(trimmed);
@@ -6813,7 +6839,6 @@ pub fn run(
                             }
                             continue;
                         }
-                        run_as_shell = cfg!(any(unix, windows)) && shell_script(line).is_some();
                         line.to_string()
                     }
                 }
@@ -6844,6 +6869,7 @@ pub fn run(
         let command = agent.extension_commands().resolve(&line).map(|(name, _)| format!("Running /{} · Esc to stop", printable(name)));
         #[cfg(any(unix, windows))]
         let handled = match command {
+            _ if run_as_shell => Ok(false),
             Some(label) => {
                 let cancel = sink.cancel.clone();
                 let handled = run_extension(&label, &cancel, || agent.handle_prompt_command(&line, &mut sink));
@@ -6915,14 +6941,37 @@ pub fn run(
                 continue;
             }
             Ok(false) if run_as_shell => {
+                let long = long_command(&line).is_some();
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
                     flush_notices(&mut editor);
                 }
                 turn.and_then(|turn| {
+                    entered_lines.extend_from_slice(&turn.commands);
                     pending_commands.extend(turn.commands);
-                    turn.result
+                    if !long {
+                        return turn.result;
+                    }
+                    // Inline, what is printed next takes the place of the turn's rows.
+                    editor.flush_erase();
+                    match turn.result {
+                        Ok(said) if said.is_empty() => {}
+                        Ok(said) => emit_notice(fullscreen, printable(&said)),
+                        Err(error) => {
+                            let error = error.to_string();
+                            let message = printable(&agent.session.as_ref()
+                                .and_then(|session| transcript::session_save_error(&error, &session.path))
+                                .unwrap_or(error));
+                            if fullscreen {
+                                editor.show_status(&crate::canvas::error(&message));
+                            } else {
+                                eprintln!("{}", crate::canvas::error(&format!(" {}", message.replace('\n', "\n "))));
+                            }
+                        }
+                    }
+                    flush_notices(&mut editor);
+                    Ok(String::new())
                 })
             }
             Ok(false) => {
@@ -6996,6 +7045,7 @@ pub fn run(
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
                     |turn| {
+                        entered_lines.extend_from_slice(&turn.commands);
                         pending_commands.extend(turn.commands);
                         turn.result
                     },
@@ -7010,7 +7060,7 @@ pub fn run(
             agent.prompt(line, std::mem::take(&mut images), &mut sink)
         };
         #[cfg(any(unix, windows))]
-        if ran_turn {
+        if ran_turn || run_as_shell {
             // A session that cannot be written must not take the typed text down with it.
             // `/goal clear` typed during the turn.
             if let Err(error) = agent.save_cancelled_goal() {
@@ -7019,6 +7069,9 @@ pub fn run(
             if let Err(error) = remember_mode(&mut agent) {
                 emit_notice(fullscreen, printable(&format!("Could not save the permission mode: {error}")));
             }
+        }
+        #[cfg(any(unix, windows))]
+        if ran_turn {
             freepi::tell_checkpoint(&agent, fullscreen);
             freepi::tell_no_undo(&agent, fullscreen);
             // A proposal that completed during a turn must wait for explicit
@@ -7295,6 +7348,33 @@ mod codemode_tests {
 #[cfg(test)]
 mod help_layout_tests {
     use super::*;
+
+    /// After Esc, what was typed while an extension's command ran is a draft: no Enter in it
+    /// sends anything. Without a stop it is handed on as it was typed.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn keys_typed_before_a_stop_come_back_without_enter() {
+        use crate::terminal::Key;
+        let typed = || vec![
+            (Key::Text('a'), b"a".to_vec()),
+            (Key::Enter, b"\r".to_vec()),
+            (Key::Paste, b"\x1b[200~x\r\x1b[201~".to_vec()),
+            (Key::Edit(crate::terminal::EditKey::FollowUp), b"\x1b\r".to_vec()),
+            (Key::Enter, b"\r".to_vec()),
+        ];
+        assert_eq!(typed_keys(typed(), true), b"a\x1b[200~\n\x1b[201~\x1b[200~x\r\x1b[201~");
+        assert_eq!(typed_keys(typed(), false), b"a\r\x1b[200~x\r\x1b[201~\x1b\r\r");
+    }
+
+    #[test]
+    fn compact_and_workflow_runs_keep_the_message_box_live() {
+        for line in ["/compact", "/compact keep the names", "/workflow run build goal=x", "/wf resume 12"] {
+            assert!(long_command(line).is_some(), "{line}");
+        }
+        for line in ["/workflow", "/workflow list", "/workflow runs", "/compactor", "run"] {
+            assert!(long_command(line).is_none(), "{line}");
+        }
+    }
 
     /// Command output gets a one-column margin and long paths wrap under their label
     /// instead of running past the terminal edge.

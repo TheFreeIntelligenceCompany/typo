@@ -1372,6 +1372,15 @@ impl Editor {
         )
     }
 
+    /// Inline, a line that waited for a turn joins the chat when its own turn comes.
+    /// Full screen, that turn shows it.
+    pub(crate) fn echo_line(&mut self, line: &str) -> std::io::Result<()> {
+        if self.viewport.is_some() || self.term.is_fullscreen() {
+            return Ok(());
+        }
+        self.finish_prompt(&crate::editor_layout::Frame::default(), line)
+    }
+
     fn finish_prompt(
         &mut self,
         frame: &crate::editor_layout::Frame,
@@ -4040,14 +4049,14 @@ impl Editor {
                     // Full screen, the frame stays as it is until the turn repaints it.
                     let stays = self.viewport.is_some()
                         && !before.trim_start().starts_with(['/', '!']);
-                    // Nothing repaints it while `/compact` runs, so the command leaves the box now.
-                    let leaves = self.term.is_fullscreen()
-                        && format!("{before}{after}").split_whitespace().next() == Some("/compact");
-                    if leaves || (!self.widgets.is_empty() && !stays) {
-                        let text = if leaves { String::new() } else { format!("{before}{after}") };
-                        let cursor = before.len().min(text.len());
+                    if !self.widgets.is_empty() && !stays {
+                        let text = format!("{before}{after}");
                         let empty = crate::editor_layout::Widgets::default();
-                        self.draw_draft(&text, cursor, &pastes, &mut frame, Some(&empty))?;
+                        self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;
+                    }
+                    // What was sent is no draft: a question the command opens may be answered.
+                    if self.dialog.is_none() {
+                        crate::session_picker::DRAFT_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
@@ -4948,6 +4957,21 @@ mod tests {
         let sent = submit_keys(&mut editor, &keys, |_, _, _, _| Ok(Vec::new()));
         std::fs::remove_dir_all(root).unwrap();
         assert_eq!(sent.as_deref(), Some("hi"));
+    }
+
+    /// A sent command is no draft: the question it opens must not say that text comes back.
+    #[cfg(unix)]
+    #[test]
+    fn a_sent_command_is_not_a_held_draft() {
+        // Other tests draw their own editors, which set the same flag: one clean run is enough.
+        assert!((0..50).any(|_| {
+            let (mut editor, root) = key_editor("held");
+            let sent = submit_keys(&mut editor, &["/", "x", " ", "y", "\r"], |_, _, _, _| Ok(Vec::new()));
+            let held = crate::session_picker::DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst);
+            std::fs::remove_dir_all(root).unwrap();
+            assert_eq!(sent.as_deref(), Some("/x y"));
+            !held
+        }));
     }
 
     /// When idle too, Enter on an empty box sends nothing.

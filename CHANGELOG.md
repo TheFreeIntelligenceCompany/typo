@@ -22,6 +22,11 @@
 - **Fixed: a message you send while another Typo works in the conversation stays in the box,** so you can send it after `/resume` or `/new`.
 - **Fixed: exporting an unsaved conversation to HTML says what to do:** use `/export name.jsonl`.
 - **Fixed: a conversation of only `!` commands is listed by its first command** instead of "(no messages)".
+- **Fixed: you can type while `/compact` or `/workflow run` is at work.** The message box works as during a reply: your text is visible, a message you enter waits until the command ends, `/panel` opens, and a workflow's agents are listed as they run. Esc puts waiting messages back in the box and sends nothing.
+- **Fixed: nothing typed during an extension's command is sent after you stop it.** It comes back to the message box as a draft.
+- **Fixed: a `!` or `!!` command entered during a reply runs as your own command.** It waits above the message box until the reply ends, and is no longer sent to the model as a message.
+- **Fixed: `!` alone shows how to run a command** instead of doing nothing.
+- **Fixed: a question no longer says "You were typing" when you only entered a command.** Its first choice is selected and Enter answers it.
 
 ## 0.1.56
 

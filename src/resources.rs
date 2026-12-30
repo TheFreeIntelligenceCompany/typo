@@ -1096,12 +1096,23 @@ fn merge_objects(base: &mut Value, overrides: &Value) {
     }
 }
 
+/// `defaultTools` as a list. A text such as `"read"` means that list too: it is reported as a
+/// mistake, but it was written to limit the tools, so it must not turn all of them on.
+pub(crate) fn tool_list(setting: &Value) -> Value {
+    match setting.as_str() {
+        Some(text) => text.split([',', ' ']).filter(|name| !name.is_empty()).collect::<Vec<_>>().into(),
+        None => setting.clone(),
+    }
+}
+
 pub fn merge_settings(global: &Value, project: &Value) -> Value {
     let mut merged = global.clone();
     merge_objects(&mut merged, project);
-    let base = &global["defaultTools"];
-    let overrides = &project["defaultTools"];
-    if base.is_array()
+    let base = &tool_list(&global["defaultTools"]);
+    let overrides = &tool_list(&project["defaultTools"]);
+    if base.is_array() && !overrides.is_array() {
+        merged["defaultTools"] = base.clone();
+    } else if base.is_array()
         && overrides.is_array()
         && overrides.members().all(|value| {
             value
@@ -1367,9 +1378,9 @@ impl Resources {
     /// Whether `defaultTools` leaves the default subagent tools on: unset, or
     /// only `+name`/`-name` changes that remove none of them.
     pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
-        setting.is_null()
-            || setting.is_array()
-                && !setting.is_empty()
+        let setting = tool_list(setting);
+        !setting.is_array()
+            || !setting.is_empty()
                 && setting.members().all(|t| {
                     t.as_str()
                         .is_some_and(|s| {
@@ -1385,14 +1396,15 @@ impl Resources {
             return args.tools.clone();
         }
         const BASE: [&str; 4] = ["read", "bash", "edit", "write"];
-        let configured = self.setting("defaultTools");
+        let configured = tool_list(self.setting("defaultTools"));
         let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
         let mut names: Vec<_> = entries
             .iter()
             .copied()
             .filter(|s| !s.starts_with(['+', '-']))
             .collect();
-        if !self.effective_settings().has_key("defaultTools")
+        // Any other value, such as `true`, counts as unset and is reported.
+        if !configured.is_array()
             || names.is_empty() && !entries.is_empty()
         {
             names.extend(BASE);
@@ -1413,7 +1425,7 @@ impl Resources {
 
     /// The search tools read-only mode may add: none when the user chose the tools.
     pub(crate) fn read_only_tool_names(&self, args: &typo::Args) -> Vec<&'static str> {
-        let configured = self.setting("defaultTools");
+        let configured = tool_list(self.setting("defaultTools"));
         let entries: Vec<_> = configured.members().filter_map(Value::as_str).collect();
         if args.tool_allowlist
             || args.no_tools
@@ -1988,6 +2000,7 @@ mod tests {
             (json::array!["-subagent"], false),
             (json::array!["-send_message"], false),
             ("read".into(), false),
+            (true.into(), true),
             (json::array!["read", "+codemode"], false),
             (json::array![], false),
         ] {
@@ -1997,6 +2010,22 @@ mod tests {
                 "{setting}"
             );
         }
+    }
+
+    #[test]
+    fn default_tools_written_as_text_still_limit_the_tools() {
+        let tools = |setting: Value| {
+            Resources::upstream_new(PathBuf::new(), PathBuf::new(), Vec::new(), object! {defaultTools:setting}, object! {})
+                .initial_tool_names(&typo::Args::default())
+        };
+        assert_eq!(tools("read".into()), ["read"]);
+        assert_eq!(tools("read, bash".into()), ["read", "bash"]);
+        assert_eq!(tools("-bash".into()), ["read", "edit", "write"]);
+        assert_eq!(tools(true.into()), ["read", "bash", "edit", "write"]);
+        let merged = |project: Value| merge_settings(&object! {defaultTools:["read"]}, &object! {defaultTools:project});
+        assert_eq!(merged(true.into())["defaultTools"], json::array!["read"]);
+        assert_eq!(super::tool_list(&merged("bash".into())["defaultTools"]), json::array!["bash"]);
+        assert_eq!(merged("+grep".into())["defaultTools"], json::array!["read", "+grep"]);
     }
 
     #[test]

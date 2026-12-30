@@ -295,10 +295,17 @@ pub(super) fn details(agent: &Agent) -> Vec<(bool, String)> {
     if let Some(text) = skill_diagnostics(agent) {
         rows.push((false, text));
     }
-    let diagnostics = &r.templates.diagnostics;
+    let mut diagnostics = r.templates.diagnostics.clone();
+    for command in &r.templates.commands {
+        let (name, info) = (command["name"].as_str().unwrap_or(""), &command["sourceInfo"]);
+        if info["source"] != "builtin" && crate::editor_completion::is_builtin(name) {
+            let message = format!("/{name} is a built-in command, so this template cannot run; rename the file");
+            diagnostics.push((info["path"].as_str().unwrap_or(name).into(), message));
+        }
+    }
     if !diagnostics.is_empty() {
         let mut lines = vec!["[Prompt conflicts]".to_owned()];
-        for (path, message) in diagnostics {
+        for (path, message) in &diagnostics {
             lines.push(format!("  {}", display_path(path)));
             lines.push(format!("    {}", printable(message)));
         }

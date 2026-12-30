@@ -5,7 +5,7 @@ Typo reads `settings.json` from the agent folder (`~/.typo/agent/`, or `TYPO_AGE
 Change a setting:
 1. Read the file. If it does not exist, create it as `{}`.
 2. Change only the key you need. Keep the file valid JSON: a syntax error makes Typo ignore the whole file and print a warning.
-3. Tell the user to type `/reload` (or restart) so Typo reads it. Changes made in the `/settings` menu apply at once and are written to the same file.
+3. Tell the user to type `/reload` (or restart) so Typo reads it. A value Typo cannot use is named then. `permissionMode` is the exception: `/reload` keeps the session's mode, so also type `/permissions <mode>` (or restart). Changes made in the `/settings` menu apply at once and are written to the same file.
 
 The user can see and change every user-facing setting in `/settings`. Do not edit `auth.json` or `secrets.json`: they hold credentials (use `typo guide secrets`).
 

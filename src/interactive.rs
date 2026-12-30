@@ -2390,17 +2390,56 @@ fn reload_notice(agent: &Agent) -> String {
         .flatten()
         .filter_map(|dir| crate::resources::config(&dir, "settings.json").err())
         .map(|error| printable(&format!("settings.json error (kept the previous settings): {error}")) + "\nFix it and run /reload again.\n");
+    #[cfg(any(unix, windows))]
+    let value_problems = settings::file_problems(&agent.settings.shell.cwd, agent.prompt_resources.project_files_trusted);
+    #[cfg(not(any(unix, windows)))]
+    let value_problems: Vec<String> = Vec::new();
+    let theme = crate::resources::agent_dir().ok().and_then(|dir| theme_warning(&dir, &agent.settings.theme_files));
+    // The session keeps its permission mode over a reload, so say when the file now says otherwise.
+    let mode = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
+        .ok()
+        .and_then(|resources| permission_mode_note(resources.setting("permissionMode"), agent.permissions.mode));
     agent
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
         .chain(keys_error)
         .chain(settings_errors)
+        .chain(value_problems.into_iter().chain(theme).chain(mode).map(|text| printable(&text) + "\n"))
+        .chain(crate::mcp_config_errors(agent).map(|text| printable(&text) + "\n"))
         .chain(models_error)
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| printable(&format!("hooks: {warning}")) + "\n"))
         .chain(skill_failures(agent).map(|text| format!("{text}\n")))
         .chain([RELOADED.to_owned()])
         .collect()
+}
+
+fn permission_mode_note(saved: &json::JsonValue, session: crate::permissions::PermissionMode) -> Option<String> {
+    use crate::permissions::PermissionMode;
+    if saved.is_null() {
+        return None;
+    }
+    let session_name = session.as_str();
+    match saved.as_str().and_then(PermissionMode::parse) {
+        Some(mode) if mode == session => None,
+        Some(mode) => Some(format!(
+            "settings.json: \"permissionMode\" is {0}, but this session stays on {session_name}. Type /permissions {0} to change it.",
+            mode.as_str()
+        )),
+        None => Some(format!(
+            "settings.json: \"permissionMode\" must be unrestricted, ask, auto or read-only; this session stays on {session_name}."
+        )),
+    }
+}
+
+/// The user's `theme`, when no theme has that name.
+fn theme_warning(dir: &std::path::Path, theme_files: &crate::export::ThemeFiles) -> Option<String> {
+    let doc = crate::resources::config(dir, "settings.json").ok()?;
+    let theme = doc["theme"].as_str()?;
+    let custom = |name: &str| theme_files.contains_key(name) || dir.join("themes").join(format!("{name}.json")).is_file();
+    (!theme_known(theme, custom)).then(|| {
+        format!("settings.json warning: unknown theme \"{}\" (falling back to default)", printable(theme))
+    })
 }
 
 fn builtin_help(line: &str, agent: &Agent) -> bool {
@@ -3841,49 +3880,29 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
             if fullscreen { emit_notice(true, note) } else { eprintln!("{note}") }
         }
     }
-    let settings_path = dir.join("settings.json");
+    // Why the file cannot be read, also when that already made the session ask.
+    if let Err(error) = crate::resources::config(&dir, "settings.json") {
+        let msg = printable(&format!(
+            "settings.json error (using defaults): {error}. It must be plain JSON, without comments or trailing commas."
+        ));
+        if fullscreen {
+            emit_notice(true, crate::canvas::warning(&msg));
+        } else {
+            eprintln!("{msg}");
+        }
+    }
     if let Some(msg) = asking {
         if fullscreen {
             emit_notice(true, crate::canvas::warning(msg));
         } else {
             eprintln!("{msg}");
         }
-    } else if settings_path.exists() {
-        match crate::resources::config(&dir, "settings.json") {
-            Err(error) => {
-                let msg = format!("settings.json error (using defaults): {error}");
-                if fullscreen {
-                    emit_notice(true, crate::canvas::warning(&msg));
-                } else {
-                    eprintln!("{msg}");
-                }
-            }
-            Ok(doc) => {
-                if !doc.is_object() {
-                    let msg = "settings.json error (expected JSON object; using defaults)";
-                    if fullscreen {
-                        emit_notice(true, crate::canvas::warning(msg));
-                    } else {
-                        eprintln!("{msg}");
-                    }
-                } else if let Some(theme) = doc["theme"].as_str() {
-                    let custom = |name: &str| {
-                        theme_files.contains_key(name)
-                            || dir.join("themes").join(format!("{name}.json")).is_file()
-                    };
-                    if !theme_known(theme, custom) {
-                        let msg = format!(
-                            "settings.json warning: unknown theme \"{}\" (falling back to default)",
-                            printable(theme)
-                        );
-                        if fullscreen {
-                            emit_notice(true, crate::canvas::warning(&msg));
-                        } else {
-                            eprintln!("{msg}");
-                        }
-                    }
-                }
-            }
+    }
+    if let Some(msg) = theme_warning(&dir, theme_files) {
+        if fullscreen {
+            emit_notice(true, crate::canvas::warning(&msg));
+        } else {
+            eprintln!("{msg}");
         }
     }
     for problem in theme_problems(theme_files) {
@@ -7590,6 +7609,15 @@ mod continuation_tests {
 #[cfg(test)]
 mod start_theme_and_card_tests {
     use super::*;
+
+    #[test]
+    fn a_saved_permission_mode_the_session_is_not_on_is_said() {
+        use crate::permissions::PermissionMode::Ask;
+        assert_eq!(permission_mode_note(&"ask".into(), Ask), None);
+        assert_eq!(permission_mode_note(&json::JsonValue::Null, Ask), None);
+        assert!(permission_mode_note(&"read-only".into(), Ask).unwrap().contains("/permissions read-only"));
+        assert!(permission_mode_note(&"read-onyl".into(), Ask).unwrap().contains("must be"));
+    }
 
     #[test]
     fn a_light_dark_pair_of_known_themes_is_known() {

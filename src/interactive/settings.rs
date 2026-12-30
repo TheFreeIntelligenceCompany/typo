@@ -405,6 +405,116 @@ const SETTINGS: &[Setting] = &[
     },
 ];
 
+/// The values Typo cannot use in the user's and a trusted project's `settings.json`.
+pub(crate) fn file_problems(cwd: &std::path::Path, project_trusted: bool) -> Vec<String> {
+    let project = project_trusted.then(|| (".pi/settings.json", cwd.join(".pi")));
+    let user = crate::resources::agent_dir().ok().map(|dir| ("settings.json", dir));
+    user.into_iter()
+        .chain(project)
+        .flat_map(|(file, dir)| {
+            // A file that cannot be read at all is reported elsewhere.
+            let doc = crate::resources::config(&dir, "settings.json").unwrap_or(Value::Null);
+            value_problems(&doc).into_iter().map(move |problem| format!("{file}: {problem}"))
+        })
+        .collect()
+}
+
+/// One line for each known key whose value cannot be used. The value itself is never quoted,
+/// and unknown keys are left alone. `theme`, `permissionMode`, `sessionSpendLimit` and
+/// `httpIdleTimeoutMs` are checked where they are read.
+fn value_problems(doc: &Value) -> Vec<String> {
+    fn one_of(value: &Value, choices: &[&str]) -> bool {
+        value.as_str().is_some_and(|text| choices.contains(&text))
+    }
+    fn listed(choices: &[&str]) -> String {
+        let quoted: Vec<_> = choices.iter().map(|choice| format!("\"{choice}\"")).collect();
+        match quoted.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            _ => quoted.concat(),
+        }
+    }
+    let mut problems: Vec<String> = Vec::new();
+    let mut check = |key: &str, ok: bool, wanted: &str| {
+        let line = format!("\"{key}\" must be {wanted}");
+        if !ok && !problems.contains(&line) {
+            problems.push(line);
+        }
+    };
+    let levels = &crate::thinking::LEVELS[..];
+    for setting in SETTINGS {
+        if let [group, _] = setting.path {
+            let value = &doc[*group];
+            check(group, value.is_null() || value.is_object(), "an object, written in { }");
+        }
+        let value = setting.path.iter().fold(doc, |value, key| &value[*key]);
+        if value.is_null() {
+            continue;
+        }
+        let key = setting.path.join(".");
+        match setting.kind {
+            Kind::Bool => check(&key, value.is_boolean(), "true or false, without quotes"),
+            Kind::Int => check(&key, value.as_u64().is_some(), "a number, without quotes"),
+            Kind::Quiet => check(&key, value.is_boolean() || *value == "header", "true, false or \"header\""),
+            Kind::Trust => {
+                let choices = ["ask", "always", "never"];
+                check(&key, one_of(value, &choices), &listed(&choices));
+            }
+            Kind::Wheel => check(&key, value.is_number() || *value == "auto", "a number or \"auto\""),
+            Kind::HttpIdle => {}
+            Kind::Text => match (setting.id, setting.choices) {
+                ("permission-mode" | "spend-limit" | "theme", _) => {}
+                ("model-thinking", _) => check(
+                    &key,
+                    value.is_object() && value.entries().all(|(_, level)| one_of(level, levels)),
+                    &format!("an object whose values are {}", listed(levels)),
+                ),
+                // These also take the older spellings their own readers take.
+                ("sound", Choices::Static(choices)) => check(
+                    &key,
+                    value.is_boolean() || value.as_str().and_then(crate::sound::SoundLevel::parse).is_some(),
+                    &listed(choices),
+                ),
+                ("hot-reload-policy", Choices::Static(choices)) => check(
+                    &key,
+                    value.as_str().and_then(crate::hot_reload::HotReloadPolicy::parse).is_some(),
+                    &listed(choices),
+                ),
+                ("service-tier", Choices::Static(choices)) => {
+                    let known = value.as_str().map(|text| text.trim().to_ascii_lowercase()).is_some_and(|text| {
+                        choices.contains(&text.as_str()) || matches!(text.as_str(), "" | "default" | "standard" | "auto" | "none")
+                    });
+                    check(&key, known, &listed(choices));
+                }
+                (_, Choices::Static(choices)) => check(&key, one_of(value, choices), &listed(choices)),
+                _ => {}
+            },
+        }
+    }
+    // Keys without a row in `/settings`.
+    let value = &doc["defaultThinkingLevel"];
+    check("defaultThinkingLevel", value.is_null() || one_of(value, levels), &listed(levels));
+    for key in ["defaultTools", "enabledModels"] {
+        let value = &doc[key];
+        let ok = value.is_null() || value.is_array() && value.members().all(Value::is_string);
+        check(key, ok, "a list, such as [\"name\"]");
+    }
+    for key in ["maxSubagents", "maxSubagentsTotal"] {
+        let value = &doc[key];
+        check(key, value.is_null() || value.as_u64().is_some_and(|n| n > 0), "a number above 0, without quotes");
+    }
+    // The spellings `auto_update::Mode` reads.
+    let value = &doc["autoUpdate"];
+    let known = value.as_str().is_some_and(|text| {
+        matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "" | "install" | "on" | "true" | "1" | "yes" | "auto" | "notify" | "off" | "false" | "0" | "no" | "never"
+                | "disabled" | "disable" | "none"
+        )
+    });
+    check("autoUpdate", value.is_null() || value.is_boolean() || known, &listed(&["install", "notify", "off"]));
+    problems
+}
+
 fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
@@ -854,6 +964,27 @@ const FREE_MODE_SIGNED_OUT: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrong_values_are_named_by_key_and_accepted_forms_are_not() {
+        let bad = json::parse(
+            r#"{"compaction":false,"defaultThinkingLevel":"hgih","sound":"loud","tuiMode":"full",
+                "autoUpdate":"sk-secret","maxSubagents":"3","defaultTools":"read"}"#,
+        )
+        .unwrap();
+        let problems = value_problems(&bad).join("\n");
+        for key in ["compaction", "defaultThinkingLevel", "sound", "tuiMode", "autoUpdate", "maxSubagents", "defaultTools"] {
+            assert!(problems.contains(&format!("\"{key}\" must be")), "{key}: {problems}");
+        }
+        assert!(!problems.contains("sk-secret"));
+        let good = json::parse(
+            r#"{"compaction":{"enabled":false},"defaultThinkingLevel":"high","sound":true,"tuiMode":"regular",
+                "autoUpdate":false,"maxSubagents":3,"defaultTools":["+grep"],"quietStartup":"header",
+                "fullscreenWheelScrollLines":"auto","serviceTier":"default","theme":"x","somethingElse":1}"#,
+        )
+        .unwrap();
+        assert_eq!(value_problems(&good), Vec::<String>::new());
+    }
 
     #[test]
     fn a_session_only_permission_mode_is_not_shown_as_the_saved_one() {

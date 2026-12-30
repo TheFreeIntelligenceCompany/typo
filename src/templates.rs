@@ -230,9 +230,18 @@ impl Templates {
         let Some(name) = file.file_stem().and_then(|s| s.to_str()) else {
             return;
         };
+        // `expand` ends the name at the first space, so this one could never run.
+        if name.contains(typo::ecmascript_whitespace) {
+            self.diagnostics.push((file.to_owned(), "not loaded: the name has a space; rename the file".to_owned()));
+            return;
+        }
         match read_frontmatter(file) {
             Ok((fields, body)) => {
                 if self.bodies.contains_key(name) {
+                    return;
+                }
+                if body.trim_matches(typo::ecmascript_whitespace).is_empty() {
+                    self.diagnostics.push((file.to_owned(), "not loaded: the template is empty".to_owned()));
                     return;
                 }
                 let description = fields["description"]
@@ -334,6 +343,19 @@ mod tests {
             "one\u{85}two/three"
         );
         assert_eq!(templates.expand("/cmd\u{85}one".into()), "/cmd\u{85}one");
+    }
+
+    #[test]
+    fn a_template_that_could_not_run_is_reported_and_not_offered() {
+        let dir = std::env::temp_dir().join(format!("typo-template-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("my prompt.md"), "x").unwrap();
+        fs::write(dir.join("empty.md"), "  \n").unwrap();
+        let mut templates = Templates::default();
+        templates.add_discovered(&dir, "local", None);
+        assert!(templates.commands.is_empty());
+        assert_eq!(templates.diagnostics.len(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

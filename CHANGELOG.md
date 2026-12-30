@@ -31,6 +31,13 @@
 - **Fixed: leaving Typo while a `/panel` commit is running waits up to 30 seconds for it and tells you the result.** Ctrl+C stops waiting.
 - **Fixed: `/panel changes` says a merge is in progress and can finish it,** even when no file differs.
 - **Fixed: a pasted commit message keeps its subject and body on separate lines.**
+- **Fixed: `mcp.json` with `servers` or `disabled` now says what to write instead.** Use `mcpServers`, and `"enabled": false`.
+- **Fixed: prompt templates that could never run are named at start.** Rename one with a space or a built-in command's name; write text into an empty one.
+- **Fixed: a settings.json that cannot be read now says why and where.** Correct that spot and type `/reload`.
+- **Fixed: `/reload` names broken `mcp.json` entries.**
+- **Fixed: `/reload` says when `permissionMode` in settings.json differs from the mode in use.** Type `/permissions <mode>` to change it.
+- **Fixed: a setting with a value Typo cannot use is now named, with what it accepts.**
+- **Fixed: `"defaultTools": "read"` no longer takes every tool away.** Typo reads it as the list `["read"]` and asks you to write it that way.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

@@ -3801,6 +3801,15 @@ impl Editor {
                             doc_panel.backspace_comment();
                             true
                         }
+                        Key::Paste if doc_panel.is_composing() => {
+                            // An extension editor may have read the paste already.
+                            let text = match captured_paste.take() {
+                                Some(text) => text,
+                                None => self.term.paste()?,
+                            };
+                            doc_panel.paste_comment(&text);
+                            true
+                        }
                         Key::Text(ch) if !ch.is_control() => {
                             doc_panel.push_comment_char(ch);
                             true

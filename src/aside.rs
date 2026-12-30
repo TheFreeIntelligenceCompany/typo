@@ -677,6 +677,16 @@ pub(crate) fn run_one_shot(
     user_prompt: &str,
     output_limit: u64,
 ) -> Result<String, Error> {
+    Ok(run_one_shot_stopped(conn, system, user_prompt, output_limit)?.0)
+}
+
+/// `run_one_shot`, also saying whether the reply ran into its limit and is only a part.
+pub(crate) fn run_one_shot_stopped(
+    conn: &Connection,
+    system: &str,
+    user_prompt: &str,
+    output_limit: u64,
+) -> Result<(String, bool), Error> {
     let messages = array![
         object! { role: "system", content: system },
         object! { role: "user", content: user_prompt }
@@ -694,12 +704,13 @@ pub(crate) fn run_one_shot(
     };
     let mut stream = Stream::default();
     let sink = Events::new(false);
-    let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    let (reply, reason) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    let cut = reason == "length" || reply["stopReason"] == "length";
     let text = extract_reply_text(&reply);
     if text.trim().is_empty() {
         return Err("Aside model returned an empty response.".into());
     }
-    Ok(text)
+    Ok((text, cut))
 }
 
 pub(crate) fn extract_reply_text(reply: &Value) -> String {

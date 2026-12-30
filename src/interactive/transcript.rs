@@ -2853,13 +2853,32 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let text = self.source.trim();
+        let mut text = self.source.trim();
+        // A table is laid out again with every row, and rows that scrolled off cannot
+        // be redrawn: outside the viewport, a long one is printed once, when it ends.
+        let mut held = None;
+        if streaming && !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            // The prompt box below takes rows of the screen too.
+            let room = super::terminal_dimensions().1.saturating_sub(10).max(3);
+            if let Some(start) = trailing_table(text)
+                && markdown.render(&text[start..], super::terminal_width(), "assistant", true).lines().count() > room
+            {
+                let rows = text[start..].lines().count().saturating_sub(2);
+                text = held
+                    .insert(format!("{}\n\nWriting a table, {rows} rows so far…", text[..start].trim_end()))
+                    .trim_start();
+            }
+        }
         let rendered = if self.thinking {
             thinking_text(markdown, text, self.continuation, streaming)
         } else {
             markdown.render(text, super::terminal_width(), "assistant", streaming)
         };
-        let next = crate::width::normalize_terminal_text(&rendered).into_owned();
+        let mut next = crate::width::normalize_terminal_text(&rendered).into_owned();
+        // Ended, so it reaches the screen as a row the next paint can move up to.
+        if held.is_some() && !next.ends_with('\n') {
+            next.push('\n');
+        }
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
         if let Some(added) = next.strip_prefix(&self.displayed) {
@@ -2907,6 +2926,20 @@ impl StreamText {
         self.displayed = next;
         Ok(())
     }
+}
+
+/// Where the table that `text` ends in starts, if it ends in one.
+fn trailing_table(text: &str) -> Option<usize> {
+    let mut start = text.len();
+    for line in text.split_inclusive('\n').rev() {
+        if !line.contains('|') {
+            break;
+        }
+        start -= line.len();
+    }
+    let table = &text[start..];
+    let delimiter = |l: &str| l.contains('-') && l.chars().all(|c| "|-: \t\r".contains(c));
+    (table.trim_start().starts_with('|') || table.lines().nth(1).is_some_and(delimiter)).then_some(start)
 }
 
 /// What a stretch of the transcript is. One blank row goes where it changes, so
@@ -4400,6 +4433,26 @@ mod tests {
 mod renderer_text_tests {
     use super::{StreamText, renderer_text};
     use crate::interactive::markdown::Markdown;
+
+    #[test]
+    fn a_long_unfinished_table_waits_for_its_end_outside_the_viewport() {
+        let markdown = Markdown::with_styles(false);
+        let mut table = "| No | Animal |\n|----|--------|\n".to_owned();
+        for n in 1..=200 {
+            table.push_str(&format!("| {n} | ox |\n"));
+        }
+        let mut stream = StreamText { source: format!("Here:\n\n{table}"), ..Default::default() };
+        let mut out = Vec::new();
+        stream.paint(&markdown, &mut out, true).unwrap();
+        let shown = String::from_utf8(std::mem::take(&mut out)).unwrap();
+        assert!(shown.contains("Writing a table, 200 rows so far") && !shown.contains("ox"), "{shown}");
+        assert!(shown.ends_with('\n'), "an unended line stays off the screen and cannot be rewritten");
+        stream.paint(&markdown, &mut out, false).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.contains("No") && shown.contains("200") && !shown.contains("Writing a table"), "{shown}");
+        // A table in prose is left alone.
+        assert_eq!(super::trailing_table("a | b is a choice"), None);
+    }
 
     #[test]
     fn streamed_markdown_normalizes_tabs_and_thai_lao_am() {

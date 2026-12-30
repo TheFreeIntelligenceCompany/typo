@@ -22,6 +22,15 @@
 - **Fixed: a message from a background agent is still shown after you resume a conversation.**
 - **Fixed: after Ctrl+C on a workflow, the hint says Esc or Ctrl+C stops it.**
 - **Fixed: cut command output no longer gives a wrong count of earlier lines.**
+- **Fixed: a long table in a regular-mode reply is printed once, with its header.** Typo says it is writing the table until it is complete.
+- **Fixed: a `/doc` comment whose answer is cut off or unreadable says so and leaves the document as it was.** Larger documents now get room for the whole answer.
+- **Fixed: text pasted while writing a `/doc` comment goes into the comment.**
+- **Fixed: `/doc` keeps the indentation of nested lists.**
+- **Fixed: on a very narrow terminal `/doc` asks you to widen it instead of showing a cut box.** Alt+X still closes it.
+- **Fixed: a commit refused in `/panel changes` shows the end of the hook's output,** where the failure usually is.
+- **Fixed: leaving Typo while a `/panel` commit is running waits up to 30 seconds for it and tells you the result.** Ctrl+C stops waiting.
+- **Fixed: `/panel changes` says a merge is in progress and can finish it,** even when no file differs.
+- **Fixed: a pasted commit message keeps its subject and body on separate lines.**
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

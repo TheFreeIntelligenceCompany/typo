@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: `typo guide permissions` says that SSH private keys are refused to the file tools only.** A shell command that you allow can read them.
 - **Fixed: a question about an agent's multi-line command says that it has several lines,** not that it holds invisible characters.
 - **Fixed: a folder with only `.pi/coordinators.json` now asks for your trust,** and "Never trust" keeps the file from loading. Such a file can choose the model, tools and prompt.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.

@@ -3603,7 +3603,7 @@ async function emit(event, ctx, update) {
                 if (patch[key] !== undefined) changes[key] = event[key] = patch[key];
             }
         } catch (err) {
-            if (update && ctx.mode === "rpc") reportError(path,event.type,err,ctx,update);
+            if (update || ctx.mode !== "rpc") reportError(path,event.type,err,ctx,update);
             else { rememberExtensionError(path,err); console.error("Extension " + path + " (tool_result): " + String(err)); }
         }
     }
@@ -3688,7 +3688,10 @@ function emitUIPromptEvent(event,ctx) {
         if (ctx) void emit(event,ctx);
     });
 }
+// How Typo runs, for an error that belongs to no request.
+let sessionMode;
 function commandContext(data,signal,update,terminalDialog) {
+    sessionMode = data.mode ?? sessionMode;
     const ctx = buildCommandContext(data,signal,update,terminalDialog);
     if (data.mode === "json" || data.mode === "print") {
         handlerContexts.set(ctx, new Proxy(ctx, {get(target, key, receiver) {
@@ -5057,7 +5060,12 @@ function finishedInTime(event, pending) {
 // A timer or watcher that throws must not take every other extension with it.
 // Rejections from `handle` itself arrive here too.
 function logUncaught(error) {
-    try { console.error("Extension error:", error?.stack ?? error); } catch {}
+    try {
+        const path = [...activeExtensions].find(path => errorLine(path,error));
+        if (path) rememberExtensionError(path,error);
+        if (sessionMode === "tui") terminalNotice(`Extension error${path ? ` (${path}:${errorLine(path,error)})` : ""}: ${plain(String(error?.message ?? error))}`,"error");
+        else console.error("Extension error:", error?.stack ?? error);
+    } catch {}
 }
 process.on("uncaughtException", logUncaught);
 process.on("unhandledRejection", logUncaught);

@@ -1716,8 +1716,9 @@ impl Session {
         let mut entry = message.clone();
         entry.remove("role");
         entry["type"] = "custom_message".into();
-        // The user's own `/workflow run` is work done, like a message: it starts the file.
-        let starts = entry["customType"] == "workflow";
+        // The user's own `/workflow run`, or an `/undo` that changed files, is work done, like a
+        // message: it starts the file.
+        let starts = matches!(entry["customType"].as_str(), Some("undo" | "workflow"));
         self.with_writer(|writer| writer.stage_entry(entry, starts || writer.size > 0))
     }
     pub(crate) fn append_extension_entry(&mut self, mut entry: Value) -> Result<(), Error> {
@@ -2914,6 +2915,18 @@ mod discovery_tests {
         // Closing the terminal is not the user stopping it.
         session.append_custom(CLOSED_ENTRY, Value::Null).unwrap();
         assert!(session.cut_off_note().unwrap()["content"].as_str().unwrap().contains("The user did not stop it"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_undo_in_a_session_without_messages_is_saved() {
+        let root = env::temp_dir().join(uuid().unwrap());
+        fs::create_dir(&root).unwrap();
+        let mut session = Session::fresh(None, &root, Some(&root), None).unwrap();
+        session.append_custom_message(&object! {role:"custom",customType:"other",content:"x",display:false}).unwrap();
+        assert!(!session.path.exists());
+        session.append_custom_message(&object! {role:"custom",customType:"undo",content:"files put back",display:false}).unwrap();
+        assert!(fs::read_to_string(&session.path).unwrap().contains("files put back"));
         fs::remove_dir_all(&root).unwrap();
     }
 

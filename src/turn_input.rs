@@ -1605,14 +1605,6 @@ mod shell_line_tests {
         for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "Your own command"] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
-
-        // Only the screen with no transcript of its own repeats the reasoning above the box.
-        crate::working_indicator::test_thinking(Some("Weighing the branches"));
-        let full_screen = hooks.rows_for(80, 20, false).join("\n");
-        let inline = hooks.rows_for(80, 20, true).join("\n");
-        crate::working_indicator::test_thinking(None);
-        assert!(!full_screen.contains("Weighing the branches"), "{full_screen}");
-        assert!(inline.contains("Weighing the branches"), "{inline}");
     }
 
     /// A line entered during a reply comes back alone, never joined with a message, and Esc

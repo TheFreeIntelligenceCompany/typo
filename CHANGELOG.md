@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: `/doc` says when a comment's edit is not saved to the file.** Type `/doc save` to write it; closing the panel or opening another file keeps it, and `/doc <file>` shows it again.
+- **Fixed: a command typed after a `/doc` comment runs as a command** instead of being sent as another comment.
+- **Fixed: in regular mode `/doc` no longer offers the mouse wheel or a close mark,** which do nothing there. Use Shift+↑↓ and Alt+X.
+- **Fixed: on a short terminal `/doc` asks you to enlarge it** instead of pushing the footer off the screen.
+- **Fixed: resizing no longer scrolls the selected `/doc` paragraph out of view.**
+- **Fixed: `/doc up`, `down`, `top` and `bottom` say when no document is open.**
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.
@@ -29,7 +35,6 @@
 - **Fixed: on a very narrow terminal `/doc` asks you to widen it instead of showing a cut box.** Alt+X still closes it.
 - **Fixed: a commit refused in `/panel changes` shows the end of the hook's output,** where the failure usually is.
 - **Fixed: leaving Typo while a `/panel` commit is running waits up to 30 seconds for it and tells you the result.** Ctrl+C stops waiting.
-- **Fixed: `/panel changes` says a merge is in progress and can finish it,** even when no file differs.
 - **Fixed: a pasted commit message keeps its subject and body on separate lines.**
 - **Fixed: `mcp.json` with `servers` or `disabled` now says what to write instead.** Use `mcpServers`, and `"enabled": false`.
 - **Fixed: prompt templates that could never run are named at start.** Rename one with a space or a built-in command's name; write text into an empty one.

@@ -4647,10 +4647,11 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
     let trimmed = arg.trim();
     if trimmed.is_empty() {
         if let Some(title) = agent.doc_panel.title() {
+            let wheel = if fullscreen { "/wheel" } else { "" };
             emit_notice(
                 fullscreen,
                 crate::canvas::muted(&format!(
-                    "Shared document open: \"{title}\" (Shift+↑↓/wheel to scroll, → to comment, Alt+X or `/doc close` to close)."
+                    "Shared document open: \"{title}\" (Shift+↑↓{wheel} to scroll, → to comment, Alt+X or `/doc close` to close)."
                 )),
             );
         } else if agent.doc_panel.reopen() {
@@ -4674,7 +4675,21 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
     }
 
     let (sub, rest) = trimmed.split_once(' ').unwrap_or((trimmed, ""));
-    match sub.to_ascii_lowercase().as_str() {
+    let sub = sub.to_ascii_lowercase();
+    if matches!(sub.as_str(), "top" | "bottom" | "up" | "down") && !agent.doc_panel.is_open() {
+        emit_notice(
+            fullscreen,
+            crate::canvas::muted(
+                "No shared document open. Use `/doc <path>` to view a file, or ask the agent to share a document.",
+            ),
+        );
+        return Ok(());
+    }
+    match sub.as_str() {
+        "save" if rest.trim().is_empty() => {
+            let message = agent.doc_panel.save()?;
+            emit_notice(fullscreen, crate::canvas::success(&message));
+        }
         "close" | "clear" | "off" | "hide" => {
             if agent.doc_panel.close() {
                 emit_notice(fullscreen, crate::canvas::muted("Closed shared document panel."));

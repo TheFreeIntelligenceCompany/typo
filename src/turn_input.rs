@@ -1325,6 +1325,18 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                                 "" => {
                                     let _ = doc_panel.reopen();
                                 }
+                                "save" if rest.trim().is_empty() => {
+                                    let message = match doc_panel.save() {
+                                        Ok(done) => crate::canvas::success(&done),
+                                        Err(err) => crate::canvas::warning(&err.to_string()),
+                                    };
+                                    editor.show_turn_error(&message);
+                                }
+                                "top" | "bottom" | "up" | "down" if !doc_panel.is_open() => {
+                                    editor.show_turn_error(&crate::canvas::muted(
+                                        "No shared document open. Use `/doc <path>` to view a file.",
+                                    ));
+                                }
                                 "close" | "clear" | "off" | "hide" => {
                                     doc_panel.close();
                                 }

@@ -16,6 +16,7 @@ ag_think:       resb STR_size
 ag_defs:        resq 1              ; array node of {name, description, parameters}
 ag_names:       resb BUF_size       ; STR rows: the selected tool names
 ag_cwd:         resb STR_size
+ag_ready:       resb 1
 ag_settings:    resq 1
 ag_sets:        resq MAX_SETS       ; TOOLSET*
 ag_nsets:       resq 1
@@ -972,10 +973,15 @@ PRIV permission
 .out:
     LEAVE
 
-; agent_init: after sess_open: settings, model, level, tools and optional parts.
+; agent_init: after sess_open: settings, model, level, tools and optional parts. The
+; session and the modes both call it: a second call does nothing.
 ; in  rdi = ARGS*       out rax = 0 / -E_MSG
 FUNC agent_init
     ENTER 32
+    xor eax, eax
+    cmp byte [ag_ready], 0
+    jne .out
+    mov byte [ag_ready], 1
     mov [ag_args], rdi
     mov qword [ag_idle], 1
     ; the folder of the session, or ours

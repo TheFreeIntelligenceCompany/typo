@@ -785,6 +785,214 @@ PRIV context_file
 .out:
     LEAVE
 
+; inline_skill: a built-in or project skill is always listed.  in rdi = skill  out eax
+PRIV inline_skill
+    ENTER
+    JGET rdi, "sourceInfo"
+    mov r12, rax
+    JSTR r12, "scope"
+    STREQ rax, rdx, "project"
+    jnz .out
+    JSTR r12, "source"
+    mov r13, rax
+    mov r14, rdx
+    STREQ r13, r14, "project"
+    jnz .out
+    STREQ r13, r14, "builtin"
+.out:
+    LEAVE
+
+; xml: append a member of a skill to p_text, escaped.  in rdi = node
+PRIV xml
+    ENTER
+    call json_str
+    test rax, rax
+    jz .out
+    mov r12, rax
+    mov r13, rdx
+    xor ebx, ebx
+.next:
+    cmp rbx, r13
+    jae .out
+    movzx r14d, byte [r12 + rbx]
+    inc rbx
+    lea rdi, [p_text]
+    cmp r14d, '&'
+    je .amp
+    cmp r14d, '<'
+    je .lt
+    cmp r14d, '>'
+    je .gt
+    cmp r14d, '"'
+    je .quot
+    cmp r14d, 39
+    je .apos
+    mov esi, r14d
+    call buf_byte
+    jmp .next
+.amp:
+    LSTR rsi, rdx, "&amp;"
+    jmp .put
+.lt:
+    LSTR rsi, rdx, "&lt;"
+    jmp .put
+.gt:
+    LSTR rsi, rdx, "&gt;"
+    jmp .put
+.quot:
+    LSTR rsi, rdx, "&quot;"
+    jmp .put
+.apos:
+    LSTR rsi, rdx, "&apos;"
+.put:
+    call buf_append
+    jmp .next
+.out:
+    LEAVE
+
+%macro SAY 1+
+    lea rdi, [p_text]
+    LSTR rsi, rdx, %1
+    call buf_append
+%endmacro
+
+; skills: skills.rs section(): the skills the model may load, from the packages module.
+; Above 15 of them only built-in and project skills are listed.
+PRIV skills
+    ENTER 48
+    HAS "read"
+    mov r15d, 1                     ; the read tool
+    test eax, eax
+    jnz .load
+    HAS "bash"
+    xor r15d, r15d
+    test eax, eax
+    jz .out
+.load:
+    mov rdi, [p_arena]
+    mov rsi, [ag_args]
+    call pkg_skills
+    test rax, rax
+    jle .out
+    mov r12, rax
+    ; count the visible ones, and those that could be left to a search
+    xor r13d, r13d                  ; visible
+    xor r14d, r14d                  ; not always listed
+    mov rdi, r12
+    call json_first
+    mov rbx, rax
+.count:
+    test rbx, rbx
+    jz .counted
+    JGET rbx, "disableModelInvocation"
+    mov rdi, rax
+    xor esi, esi
+    call json_bool
+    test eax, eax
+    jnz .count_next
+    inc r13
+    mov rdi, rbx
+    call inline_skill
+    test eax, eax
+    jnz .count_next
+    inc r14
+.count_next:
+    mov rbx, [rbx + JN.next]
+    jmp .count
+.counted:
+    test r13, r13
+    jz .out
+    xor eax, eax
+    cmp r13, 15
+    jbe .search_known
+    test r14, r14
+    setnz al
+.search_known:
+    mov [L(0)], rax                 ; 1: list only some
+    test rax, rax
+    jnz .intro
+    xor r14d, r14d
+.intro:
+    lea rdi, [p_text]
+    call buf_reset
+    SAY "The following skills provide specialized instructions for specific tasks.", 10, "Use "
+    test r15d, r15d
+    jz .bash
+    SAY "the read tool"
+    jmp .tool_said
+.bash:
+    SAY "bash"
+.tool_said:
+    SAY " to load a skill's file when the task matches its description"
+    cmp qword [L(0)], 0
+    je .sentence
+    SAY ", or call `search_skills` to find skills from the installed catalog"
+.sentence:
+    SAY ".", 10, "When a skill file references a relative path, resolve it against the skill directory (parent of SKILL.md / dirname of the path) and use that absolute path in tool commands.", 10, 10, "<available_skills>", 10
+    mov qword [L(8)], 0             ; entries written
+    mov rdi, r12
+    call json_first
+    mov rbx, rax
+.entry:
+    test rbx, rbx
+    jz .listed
+    JGET rbx, "disableModelInvocation"
+    mov rdi, rax
+    xor esi, esi
+    call json_bool
+    test eax, eax
+    jnz .entry_next
+    cmp qword [L(0)], 0
+    je .write
+    mov rdi, rbx
+    call inline_skill
+    test eax, eax
+    jz .entry_next
+.write:
+    cmp qword [L(8)], 0
+    je .first
+    SAY 10
+.first:
+    inc qword [L(8)]
+    SAY "  <skill>", 10, "    <name>"
+    JGET rbx, "name"
+    mov rdi, rax
+    call xml
+    SAY "</name>", 10, "    <description>"
+    JGET rbx, "description"
+    mov rdi, rax
+    call xml
+    SAY "</description>", 10, "    <location>"
+    JGET rbx, "filePath"
+    mov rdi, rax
+    call xml
+    SAY "</location>", 10, "  </skill>"
+.entry_next:
+    mov rbx, [rbx + JN.next]
+    jmp .entry
+.listed:
+    cmp qword [L(0)], 0
+    je .close
+    cmp qword [L(8)], 0
+    je .catalog
+    SAY 10
+.catalog:
+    lea rbx, [p_text]
+    BFMT rbx, '  <skill_catalog count="%u">%u additional global skills are installed (not listed to save context). Call `search_skills(query: "...")` when a task may benefit from a specialized skill, or the user can invoke `/skill:<name>` directly.</skill_catalog>', r14, r14
+.close:
+    SAY 10, "</available_skills>"
+    ; put() takes a body outside p_text
+    mov rdi, [p_arena]
+    mov rsi, [p_text + BUF.ptr]
+    mov rdx, [p_text + BUF.len]
+    call arena_dup
+    mov rcx, rdx
+    mov rdx, rax
+    LSTR rdi, rsi, "skills"
+    call put
+.out:
+    LEAVE
+
 ; project_context: the configuration folder, then every folder from the root to the cwd
 PRIV project_context
     ENTER 64
@@ -938,6 +1146,7 @@ FUNC ag_sections
     jne .cwd
     call project_context
 .cwd:
+    call skills
     LSTR rdi, rsi, "cwd"
     mov rdx, [ag_cwd + STR.ptr]
     mov rcx, [ag_cwd + STR.len]

@@ -1,4 +1,5 @@
 ; --mode rpc: one JSON command per line on stdin, responses and events on stdout
+; (the end of stdin stops the run and the shell commands)
 ; (rpc.rs in ../src). One thread: stdin, the run and shell commands share the event loop.
 %include "src/agent.inc"
 API ag_line, ag_retrying, ag_terminal_only
@@ -71,6 +72,32 @@ commands:
     CMD "list_peers", cmd_agents
     CMD "send_bus_message", cmd_agents
     CMD "poll_bus_inbox", cmd_agents
+    dq 0
+
+; a command of the terminal -> the RPC command that does it
+%macro INSTEAD 2
+    [section .rodata.names]
+%%a: db %1
+%%b: db %2
+%%c:
+    __SECT__
+    dq %%a, %%b - %%a, %%b, %%c - %%b
+%endmacro
+instead:
+    INSTEAD "new", "new_session"
+    INSTEAD "clear", "new_session"
+    INSTEAD "compact", "compact"
+    INSTEAD "model", "set_model"
+    INSTEAD "thinking", "set_thinking_level"
+    INSTEAD "name", "set_session_name"
+    INSTEAD "session", "get_session_stats"
+    INSTEAD "status", "get_session_stats"
+    INSTEAD "export", "export_html"
+    INSTEAD "copy", "get_last_assistant_text"
+    INSTEAD "resume", "switch_session"
+    INSTEAD "fork", "fork"
+    INSTEAD "clone", "clone"
+    INSTEAD "tree", "get_tree"
     dq 0
 
 section .bss
@@ -280,10 +307,26 @@ PRIV input
     jz .ok
     mov r12, rax
     mov r13, rdx
-    xor eax, eax
-    lea rbx, [r_line]
     mov qword [r_line + BUF.len], 0
+    lea rbx, [r_line]
     BFMT rbx, "/%s works only in the interactive terminal", r12, r13
+    ; the command that does the same here, when there is one
+    lea r14, [instead]
+.instead:
+    cmp qword [r14], 0
+    je .said
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, [r14]
+    mov rcx, [r14 + 8]
+    call str_eq
+    test eax, eax
+    jnz .suggest
+    add r14, 32
+    jmp .instead
+.suggest:
+    BFMT rbx, "; send the %s command instead", qword [r14 + 16], qword [r14 + 24]
+.said:
     mov rdi, [r_line + BUF.ptr]
     mov rsi, [r_line + BUF.len]
     call fail
@@ -1763,7 +1806,7 @@ PRIV bash_exited                    ; rdi = BASH*, esi = status
     LEAVE
 
 PRIV cmd_bash
-    ENTER 160
+    ENTER 208
     mov r12, rdi
     JSTR r12, "command"
     test rax, rax
@@ -1793,17 +1836,17 @@ PRIV cmd_bash
     mov rsi, r13
     mov rdx, r14
     call arena_dup
-    ; argv = bash -c command
+    ; argv = bash -c command, past the SPAWN at L(0)
     ZSTR rcx, "bash"
-    mov [L(96)], rcx
+    mov [L(160)], rcx
     ZSTR rcx, "-c"
-    mov [L(104)], rcx
-    mov [L(112)], rax
-    mov qword [L(120)], 0
+    mov [L(168)], rcx
+    mov [L(176)], rax
+    mov qword [L(184)], 0
     lea rdi, [L(0)]
     mov esi, SPAWN_size
     call mem_zero
-    lea rax, [L(96)]
+    lea rax, [L(160)]
     mov [L(0) + SPAWN.argv], rax
     mov rax, [ag_cwd + STR.ptr]
     mov [L(0) + SPAWN.cwd], rax
@@ -1834,7 +1877,8 @@ PRIV cmd_bash
     FAIL "Expected shell command"
     LEAVE
 
-PRIV cmd_abort_bash
+; kill_bash: end every shell command; each answers as cancelled
+PRIV kill_bash
     ENTER
     lea r12, [r_bash]
     mov ebx, BASH_SLOTS
@@ -1849,9 +1893,15 @@ PRIV cmd_abort_bash
     add r12, BASH_size
     dec ebx
     jnz .next
+    LEAVE
+
+PRIV cmd_abort_bash
+    sub rsp, 8
+    call kill_bash
     xor edi, edi
     call ok
-    LEAVE
+    add rsp, 8
+    ret
 
 ; ---- input ----
 
@@ -2030,7 +2080,9 @@ PRIV on_stdin                       ; rdi = context, esi = events, edx = fd
     mov qword [r_eof], 1
     mov edi, 1
     call lines
-    ; a run or a command in progress finishes first
+    ; the client is gone: stop the run and the shell commands, then leave once ended
+    call kill_bash
+    call agent_abort
     cmp qword [ag_idle], 0
     je .out
     call any_bash

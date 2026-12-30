@@ -216,7 +216,7 @@ fn rows(session: &Session) -> Vec<Row> {
                     ),
                     "assistant" if !text.is_empty() => format!(
                         "assistant: {}",
-                        text.trim_start_matches(['#', ' ']).replace("**", "")
+                        super::markdown::without_bold(text.trim_start_matches(['#', ' ']))
                     ),
                     "assistant" if msg["stopReason"] == "aborted" => {
                         "assistant: (aborted)".into()

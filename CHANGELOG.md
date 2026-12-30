@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: your own message shows every `$` you typed,** as in `for i in $(seq 1 9); do echo $i; done`.
+- **Fixed: agent and workflow reports and `/tree` keep the `**` of code,** such as `a ** b`.
 - **Fixed: the footer keeps `agent:NAME` in view down to 40 columns,** leaving out counts and the model name.
 - **Fixed: `/aside off` also closes the answer box, and drops an answer still on its way.** The box says how to hide it.
 - **Fixed: the goal line shows `follow-up 2/8` once Typo has gone on by itself,** instead of `step 1/9` beside the task count.

@@ -644,15 +644,52 @@ fn branched_entries(path: Vec<&Value>, transcript: &[Value]) -> Result<Vec<Value
     Ok(result)
 }
 
+/// The name an entry list gives the conversation, newest entry first.
+fn last_name<'a>(mut newest_first: impl Iterator<Item = &'a Value>) -> Option<&'a str> {
+    newest_first
+        .find(|entry| entry["type"] == "session_info")
+        .and_then(|entry| entry["name"].as_str())
+        .map(trim_name)
+        .filter(|name| !name.is_empty())
+}
+
 /// The worker retains its projected transcript while RPC commands share the append position
 /// and the file writer. Only entries produced during this run are retained in the journal.
 #[derive(Clone)]
 pub(crate) struct RunJournal {
     pub(crate) start: usize,
     pub(crate) writer: std::sync::Arc<std::sync::Mutex<Session>>,
+    /// The entries from before the run, for readers that need the whole conversation.
+    before: std::sync::Arc<[Value]>,
 }
 
 impl RunJournal {
+    /// The conversation's name, without copying the conversation.
+    pub(crate) fn name<'a>(&'a self, writer: &'a Session) -> Option<&'a str> {
+        last_name(writer.transcript.iter().rev().chain(self.before.iter().rev()))
+    }
+
+    /// The conversation so far, to read from: the entries from before the run and the run's own.
+    pub(crate) fn whole(&self, writer: &Session) -> Session {
+        let mut transcript = if writer.complete_transcript { Vec::new() } else { self.before.to_vec() };
+        transcript.extend_from_slice(&writer.transcript);
+        Session {
+            journal: None,
+            header: writer.header.clone(),
+            ephemeral: true,
+            complete_transcript: true,
+            path: writer.path.clone(),
+            transcript,
+            pending: String::new(),
+            leaf: writer.leaf.clone(),
+            ids: HashSet::new(),
+            size: 0,
+            history: Vec::new(),
+            damage: None,
+            unanswered: Value::Null,
+        }
+    }
+
     /// Return entries the consumer has not synced yet. Before file recovery the
     /// writer contains only this run's tail; after recovery it contains the full
     /// transcript, so consumers must validate and offset from their current prefix.
@@ -796,6 +833,7 @@ impl Session {
         };
         let journal = RunJournal {
             start: self.transcript.len(),
+            before: self.transcript.as_slice().into(),
             writer: std::sync::Arc::new(std::sync::Mutex::new(writer)),
         };
         self.journal = Some(journal.clone());
@@ -1010,13 +1048,7 @@ impl Session {
         crate::session_list::headline(&text)
     }
     pub fn name(&self) -> Option<&str> {
-        self.transcript
-            .iter()
-            .rev()
-            .find(|entry| entry["type"] == "session_info")
-            .and_then(|entry| entry["name"].as_str())
-            .map(trim_name)
-            .filter(|name| !name.is_empty())
+        last_name(self.transcript.iter().rev())
     }
     pub fn branch_entries(&self) -> impl Iterator<Item = &Value> {
         branch_entries_value(&self.transcript, Some(self.leaf.clone()))
@@ -2065,6 +2097,19 @@ mod discovery_tests {
         assert_eq!(restored.history.len(), 2);
         assert_eq!(fs::read_dir(&sessions).unwrap().count(), 1);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_run_journal_reads_the_whole_conversation() {
+        let mut session = Session::memory(None).unwrap();
+        session.record(&object! {role:"user",content:"before"}).unwrap();
+        session.append_entry(object! {type:"session_info",name:"mine"}).unwrap();
+        let journal = session.begin_run_journal();
+        let mut writer = journal.writer.lock().unwrap();
+        writer.record(&object! {role:"assistant",content:"during"}).unwrap();
+        let whole = journal.whole(&writer);
+        assert_eq!((whole.name(), journal.name(&writer)), (Some("mine"), Some("mine")));
+        assert_eq!(whole.transcript.len(), 3);
     }
 
     #[test]

@@ -38,9 +38,9 @@ pub(crate) struct Hooks {
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
     /// Not a reply: a `!command`, `/compact` or a workflow the person started.
-    own_work: bool,
+    pub(crate) own_work: bool,
     /// Ctrl+C in an empty box stops it too, as it stops other commands.
-    interrupt_stops: bool,
+    pub(crate) interrupt_stops: bool,
     /// The person's `!` lines that wait for the turn to end, for the rows above the prompt.
     shell_lines: Arc<Mutex<Vec<String>>>,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
@@ -355,7 +355,7 @@ impl Hooks {
         let _ = queue.push_user((text.to_owned(), Vec::new()), &Value::from(delivery));
     }
     fn show_shell_lines(&self, commands: &[String]) {
-        *self.shell_lines.lock().unwrap() = commands.iter().filter(|line| line.starts_with('!')).cloned().collect();
+        *self.shell_lines.lock().unwrap() = commands.to_vec();
     }
     fn clear_draft(&self) {
         let mut draft = self.draft.lock().unwrap();
@@ -402,18 +402,16 @@ impl Hooks {
     }
 }
 
-/// Alt+Up: the last waiting `!` line, for an empty message box only. Joined with a message it
-/// would be sent to the model.
-fn take_shell_line(commands: &mut Vec<String>, current: &str) -> Option<String> {
-    let at = commands.iter().rposition(|line| line.starts_with('!'))?;
-    current.trim().is_empty().then(|| commands.remove(at))
+/// Alt+Up: the last waiting command or `!` line, for an empty message box only. Joined with a
+/// message it would be sent to the model.
+fn take_queued_line(commands: &mut Vec<String>, current: &str) -> Option<String> {
+    if current.trim().is_empty() { commands.pop() } else { None }
 }
 
-/// Esc: no waiting `!` line runs. A single one goes back to the message box when that is
+/// Esc: nothing that waits runs. A single line goes back to the message box when that is
 /// empty; otherwise they are returned to be named.
-fn stop_shell_lines(commands: &mut Vec<String>, box_empty: bool) -> (Option<String>, Vec<String>) {
-    let (mut lines, rest): (Vec<_>, Vec<_>) = std::mem::take(commands).into_iter().partition(|line| line.starts_with('!'));
-    *commands = rest;
+fn stop_queued_lines(commands: &mut Vec<String>, box_empty: bool) -> (Option<String>, Vec<String>) {
+    let mut lines = std::mem::take(commands);
     let back = if box_empty && lines.len() == 1 { lines.pop() } else { None };
     (back, lines)
 }
@@ -528,7 +526,7 @@ impl LiveTurn {
             mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:crate::session_message::extension_projection(&session.transcript,leaf,window),
             labels:crate::session::resolved_labels(&session.transcript),
-            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:session.name(),
+            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:active.journal.name(&session),
             thinkingLevel:active.thinking(),model:active.model_description(),
             systemPrompt:self.system_prompt.clone(),busy:!self.hooks.finished(),
             pending:self.queue.lock().map(|queue|queue.has_messages()).unwrap_or(false),
@@ -737,8 +735,8 @@ impl LiveTurn {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
             if name.is_empty() {
                 let active = self.active.lock().unwrap();
-                let session = active.journal.writer.lock().unwrap();
-                match session.name() {
+                let writer = active.journal.writer.lock().unwrap();
+                match active.journal.name(&writer) {
                     Some(name) => self.write(&format!(
                         "Session name: {}",
                         crate::interactive::printable(name)
@@ -760,7 +758,7 @@ impl LiveTurn {
     }
     fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         let file = session.path.to_string_lossy();
         let stats = crate::session::stats(
             &session.header["id"],
@@ -782,7 +780,6 @@ impl LiveTurn {
             selected: selected.as_deref(),
             cost_first,
         });
-        drop(session);
         drop(active);
         self.write(&text);
     }
@@ -1078,7 +1075,8 @@ pub(crate) fn run(
         let remaining = queue.lock().unwrap().restore();
         let mut draft = hooks.draft.lock().unwrap();
         let mut queued = std::mem::take(&mut draft.declined_prompts);
-        if hooks.cancel.aborted() {
+        // A failed reply sends nothing more: what waited goes back to the box, unsent.
+        if hooks.cancel.aborted() || result.is_err() && !hooks.own_work {
             queued.extend(remaining);
         } else {
             // The agent may have completed its last queue check just before Enter.
@@ -1111,7 +1109,7 @@ fn open_panel(
     let Some(source) = &hooks.panel else { return Vec::new() };
     let cost = {
         let active = live.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         crate::interactive::panel::Cost::of(&session, |provider, model| active.cache_read_price(provider, model))
     };
     // One total: the footer's. The panel adds the running agents back itself.
@@ -1129,7 +1127,9 @@ fn open_panel(
 ///
 /// Return local commands to dispatch once the agent is available.
 fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
-    let mut commands = Vec::new();
+    // Lines still waiting from before this turn wait in it, so Esc stops them too.
+    let mut commands = std::mem::take(&mut editor.waiting_lines);
+    hooks.show_shell_lines(&commands);
     let mut asked_to_leave = false;
     let mut held: Option<String> = None;
     // It was open when this turn started, for example because a scheduled prompt was due.
@@ -1150,33 +1150,35 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             None,
             |editor, event, before, after| match event {
                 EditorEvent::AbortTurn => {
-                    if hooks.cancel.retry_pending() {
-                        // Escape during a retry backoff only cancels that
-                        // backoff, as upstream `abortRetry()` does. The turn
-                        // then unwinds with "Retry cancelled"; the draft and
-                        // cursor stay exactly as the editor shows them.
-                        hooks.cancel.abort_retry();
-                        return Vec::new();
-                    }
+                    // Escape during a retry backoff only cancels that backoff, as upstream
+                    // `abortRetry()` does; the turn then unwinds with "Retry cancelled".
+                    // What was waiting stops all the same.
+                    let retrying = hooks.cancel.retry_pending();
                     // With agents running, the first press only offers: the turn goes on.
-                    if editor.escape_agents() == crate::editor::AgentEsc::Offer {
+                    if !retrying && editor.escape_agents() == crate::editor::AgentEsc::Offer {
                         return Vec::new();
                     }
                     let current = format!("{before}{after}");
                     // An unsent `!` line does not join the waiting messages: that would send it to the model.
                     let shell_draft = current.trim_start().starts_with('!');
                     let restored = hooks.restore(if shell_draft { "" } else { &current });
-                    let (back, mut not_run) = stop_shell_lines(&mut commands, restored.is_none() && current.trim().is_empty());
+                    let (back, mut not_run) = stop_queued_lines(&mut commands, restored.is_none() && current.trim().is_empty());
                     if shell_draft && restored.is_some() {
                         editor.add_history(&current);
                         not_run.push(current);
                     }
                     hooks.show_shell_lines(&commands);
                     if !not_run.is_empty() {
+                        // Not every waiting line was typed, and ↑ must find each one named.
+                        not_run.iter().for_each(|line| editor.add_history(line));
                         let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();
                         live.write(&format!("Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · ")));
                     }
-                    hooks.cancel.abort();
+                    if retrying {
+                        hooks.cancel.abort_retry();
+                    } else {
+                        hooks.cancel.abort();
+                    }
                     let shells = crate::background_shells::manager().running_count();
                     if shells > 0 {
                         let what = if shells == 1 { "1 background command still running".to_owned() } else { format!("{shells} background commands still running") };
@@ -1189,7 +1191,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     let shell_draft = current.trim_start().starts_with('!');
                     // Messages first. A `!` line never shares the box with a message.
                     let restored = if shell_draft { None } else { hooks.restore(&current) }
-                        .or_else(|| Some((put_back(take_shell_line(&mut commands, &current)?), 1)));
+                        .or_else(|| Some((put_back(take_queued_line(&mut commands, &current)?), 1)));
                     hooks.show_shell_lines(&commands);
                     if restored.is_none() && (shell_draft || !hooks.shell_lines.lock().unwrap().is_empty()) {
                         editor.show_status("Send or clear what is in the message box first, then press it again.");
@@ -1448,8 +1450,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     || matches!(word, "/connect" | "/disconnect")
                         && !live.known.iter().any(|name| *name == word[1..])
                 {
-                    live.write(&format!("Queued: {text}. It runs when this reply ends."));
                     commands.push(text.clone());
+                    hooks.show_shell_lines(&commands);
                     editor.add_history(&text);
                     hooks.clear_draft();
                     continue;
@@ -1490,9 +1492,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             continue;
                         }
-                        // Say so, or the command looks lost until the turn ends.
-                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
+                        // Shown above the box, or the command looks lost until the turn ends.
                         commands.push(text.clone());
+                        hooks.show_shell_lines(&commands);
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;
@@ -1516,6 +1518,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     // Input submitted while the canceled stream unwinds belongs
                     // to the next prompt, with a fresh cancellation token.
                     commands.push(text);
+                    hooks.show_shell_lines(&commands);
                 } else {
                     hooks.push(&text, follow_up);
                 }
@@ -1544,22 +1547,22 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
 
 #[cfg(test)]
 mod shell_line_tests {
-    use super::{stop_shell_lines, take_shell_line};
+    use super::{stop_queued_lines, take_queued_line};
 
-    /// A `!` line entered during a reply comes back alone, never joined with a message.
+    /// A line entered during a reply comes back alone, never joined with a message, and Esc
+    /// leaves none of them to run.
     #[test]
-    fn waiting_shell_lines_never_join_a_message() {
-        let waiting = || ["!one", "/model", "!!two"].map(str::to_owned).to_vec();
+    fn waiting_lines_never_join_a_message_or_outlive_esc() {
+        let waiting = || ["!one", "/workflow run build", "!!two"].map(str::to_owned).to_vec();
         let mut commands = waiting();
-        assert_eq!(take_shell_line(&mut commands, "a draft"), None);
-        assert_eq!(take_shell_line(&mut commands, " ").as_deref(), Some("!!two"));
-        assert_eq!(commands, ["!one", "/model"]);
-        assert_eq!(stop_shell_lines(&mut commands, true), (Some("!one".to_owned()), Vec::new()));
-        assert_eq!(commands, ["/model"]);
+        assert_eq!(take_queued_line(&mut commands, "a draft"), None);
+        assert_eq!(take_queued_line(&mut commands, " ").as_deref(), Some("!!two"));
+        assert_eq!(take_queued_line(&mut commands, "").as_deref(), Some("/workflow run build"));
+        assert_eq!(stop_queued_lines(&mut commands, true), (Some("!one".to_owned()), Vec::new()));
         for empty in [true, false] {
             let mut commands = waiting();
-            let (back, not_run) = stop_shell_lines(&mut commands, empty);
-            assert_eq!((back, not_run.len(), commands.len()), (None, 2, 1));
+            let (back, not_run) = stop_queued_lines(&mut commands, empty);
+            assert_eq!((back, not_run.len(), commands.len()), (None, 3, 0));
         }
     }
 }

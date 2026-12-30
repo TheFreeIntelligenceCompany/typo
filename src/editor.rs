@@ -1227,8 +1227,14 @@ fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
         || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
 }
 
-const ESC_OFFER: &str = "Press Esc again to stop";
+// Shared by both wordings of the offer, to find the status again.
+const ESC_OFFER: &str = "again to stop";
 const ESC_CONFIRM: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn esc_offer(ctrl_c_stops: bool) -> String {
+    let keys = if ctrl_c_stops { "Esc or Ctrl+C" } else { "Esc" };
+    format!("Press {keys} {ESC_OFFER}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentEsc {
@@ -1296,6 +1302,8 @@ pub struct Editor {
     update_notified: bool,
     /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
     pub(crate) submitted_follow_up: bool,
+    /// Commands and `!` lines still waiting when the next turn starts; that turn takes them.
+    pub(crate) waiting_lines: Vec<String>,
     term: Terminal,
     pub commands: crate::editor_completion::Catalog,
     /// Title, description and single-line flag while this editor is a dialog box (`read_dialog`).
@@ -1542,6 +1550,7 @@ impl Editor {
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
+            waiting_lines: Vec::new(),
             widget_host: None,
             widget_revision: 0,
             shown_working: 0,
@@ -1619,6 +1628,7 @@ impl Editor {
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
+            waiting_lines: Vec::new(),
             widget_host: None,
             widget_revision: 0,
             shown_working: 0,
@@ -1962,10 +1972,11 @@ impl Editor {
         let agents = if running == 1 { "agent" } else { "agents" };
         match answer {
             AgentEsc::NoAgents => {}
-            AgentEsc::Offer => self.show_status_replacing(
-                ESC_OFFER,
-                &format!("{ESC_OFFER} {running} {agents}"),
-            ),
+            AgentEsc::Offer => {
+                // Name the key that was pressed: Ctrl+C also stops a command of Typo's own.
+                let ctrl_c = self.turn.as_ref().is_some_and(|turn| turn.interrupt_stops);
+                self.show_status_replacing(ESC_OFFER, &format!("{} {running} {agents}", esc_offer(ctrl_c)))
+            }
             AgentEsc::Stop => {
                 let _ = std::thread::Builder::new()
                     .name("typo-abort-subagents".into())
@@ -4184,8 +4195,9 @@ impl Editor {
                     } else if before.is_empty() && after.is_empty() {
                         // Ctrl+C is often meant as "stop": say which key stops what.
                         let stops = work.map_or_else(String::new, |work| format!(" and stops {work}"));
-                        let hint = format!("Esc stops the reply. Ctrl+C twice quickly exits Typo{stops}.");
-                        self.show_status_replacing("Esc stops the reply.", &crate::canvas::dim(&hint));
+                        let what = if self.turn.as_ref().is_some_and(|turn| turn.own_work) { "Esc stops it." } else { "Esc stops the reply." };
+                        let hint = format!("{what} Ctrl+C twice quickly exits Typo{stops}.");
+                        self.show_status_replacing(what, &crate::canvas::dim(&hint));
                     }
                     apply_changes(
                         vec![EditorChange::Set(String::new())],
@@ -5680,5 +5692,11 @@ mod agent_esc_tests {
         // The agents finished in between: the next Esc is an ordinary one.
         assert_eq!(agent_esc(&mut offered, 0, at(11)), AgentEsc::NoAgents);
         assert_eq!(agent_esc(&mut offered, 1, at(12)), AgentEsc::Offer);
+    }
+
+    #[test]
+    fn the_stop_offer_names_ctrl_c_only_where_it_stops() {
+        assert_eq!(super::esc_offer(true), "Press Esc or Ctrl+C again to stop");
+        assert_eq!(super::esc_offer(false), "Press Esc again to stop");
     }
 }

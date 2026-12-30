@@ -31,6 +31,36 @@ impl Display {
 
 pub(crate) type SharedDisplay = std::sync::Arc<std::sync::Mutex<Display>>;
 
+/// The row for a message between agents. `None` for a stop request, which is the control
+/// itself, not something anybody wrote.
+fn agent_row(m: &Value) -> Option<String> {
+    if m["topic"] == "abort" {
+        return None;
+    }
+    let from = super::strip_ansi_and_controls(
+        m["fromHandle"]
+            .as_str()
+            .or_else(|| m["fromId"].as_str())
+            .unwrap_or("peer"),
+        false,
+    );
+    let to = super::strip_ansi_and_controls(
+        m["to"].as_str().unwrap_or("coordinator"),
+        false,
+    );
+    let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
+    let (from, to) = (person(from), person(to));
+    let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
+    let preview = crate::session_picker::clipped_ellipsis(&text, 100);
+    Some(format!(
+        "   {} {} → {}: {}",
+        crate::canvas::accent("⇄"),
+        crate::canvas::bold_accent(&from),
+        crate::canvas::accent(&to),
+        crate::canvas::muted(&preview)
+    ))
+}
+
 pub(super) fn custom_entry(
     entry: &Value,
     commands: &crate::extensions::Commands,
@@ -44,6 +74,10 @@ pub(super) fn custom_entry(
             return commands
                 .render_custom(entry, expanded, width, output_pad)
                 .map(|s| renderer_text(&s));
+        }
+        // Saved, not live: the running turn has already drawn the row.
+        "custom_message" if entry["customType"] == "agent-message" => {
+            return agent_row(&entry["details"]);
         }
         "custom_message" if entry["display"] == true => {
             crate::session_message::project_with_sources(vec![entry])
@@ -2047,7 +2081,9 @@ fn bash_block(message: &Value, expanded: bool, width: usize) -> String {
     let hidden = if expanded { 0 } else { lines.len().saturating_sub(COLLAPSED_LINES) };
     let body_width = width.saturating_sub(5).max(20);
     if hidden > 0 {
-        rows.push(crate::canvas::dim(&format!("   … {hidden} earlier lines")));
+        // Cut output keeps only its end, so what is left cannot be counted.
+        let count = if message["truncated"] == true { String::new() } else { format!("{hidden} ") };
+        rows.push(crate::canvas::dim(&format!("   … {count}earlier lines")));
     }
     for line in &lines[hidden..] {
         let line = printable(line);
@@ -3629,32 +3665,10 @@ impl Live {
                 }
                 }
             }
-            // Stop requests are the control itself, not something anybody wrote.
-            "agent_message" if event["message"]["topic"] != "abort" => {
-                let m = &event["message"];
-                let from = super::strip_ansi_and_controls(
-                    m["fromHandle"]
-                        .as_str()
-                        .or_else(|| m["fromId"].as_str())
-                        .unwrap_or("peer"),
-                    false,
-                );
-                let to = super::strip_ansi_and_controls(
-                    m["to"].as_str().unwrap_or("coordinator"),
-                    false,
-                );
-                let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
-                let (from, to) = (person(from), person(to));
-                let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
-                let preview = crate::session_picker::clipped_ellipsis(&text, 100);
-                let line = format!(
-                    "   {} {} → {}: {}",
-                    crate::canvas::accent("⇄"),
-                    crate::canvas::bold_accent(&from),
-                    crate::canvas::accent(&to),
-                    crate::canvas::muted(&preview)
-                );
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+            "agent_message" => {
+                if let Some(line) = agent_row(&event["message"]) {
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+                }
             }
             "tool_execution_start" if generic_tool && event["toolName"] == "subagent" => {
                 let header = render_subagent_launch(&event["args"], super::terminal_width());
@@ -3817,6 +3831,25 @@ impl Live {
 #[cfg(test)]
 mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
+
+    #[test]
+    fn a_saved_agent_message_is_drawn_as_the_agents() {
+        let entry = json::object! {type:"custom_message",customType:"agent-message",display:false,
+            content:"[Agent message from scout (msg_id=1)]\nwhich fruit?",
+            details:{fromHandle:"scout",to:"coordinator",text:"which fruit?"}};
+        let shown = super::custom_entry(&entry, &Default::default(), false, 1, &Default::default()).unwrap();
+        assert!(shown.contains("scout") && shown.contains("main agent") && shown.contains("which fruit?"), "{shown:?}");
+        assert!(!shown.contains("msg_id"), "{shown:?}");
+    }
+
+    #[test]
+    fn cut_command_output_gives_no_count_of_earlier_lines() {
+        let mut message = json::object! {command:"yes",output:"y\n".repeat(100),truncated:true};
+        let cut = super::bash_block(&message, false, 80);
+        assert!(cut.contains("… earlier lines"), "{cut}");
+        message["truncated"] = false.into();
+        assert!(!super::bash_block(&message, false, 80).contains("… earlier lines"));
+    }
 
     #[test]
     fn a_build_run_by_the_user_is_reported_for_a_person() {

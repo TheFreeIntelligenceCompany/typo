@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed: answering a plan with "Build as planned." or "build" ends planning,** so Typo no longer asks "You asked for a plan first" afterwards.
+- **Fixed: a `deny` or `ask` rule works however you write the tool's name.** `Bash` or `Write` in `permissions.json` used to do nothing, without a word.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

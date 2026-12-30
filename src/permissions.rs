@@ -254,11 +254,12 @@ impl PermissionRule {
             }
             all
         };
-        // A `deny` or `ask` rule for the shell also covers starting a background command.
+        // A `deny` or `ask` rule for the shell also covers starting a background command, and
+        // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
         let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
         if !alternatives(&self.tool)
             .iter()
-            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name)))
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
         {
             return false;
         }
@@ -476,6 +477,10 @@ fn glob_matches_fs(pattern: &str, text: &str) -> bool {
     if !CASE_INSENSITIVE_FS {
         return glob_matches(pattern, text);
     }
+    glob_matches_any_case(pattern, text)
+}
+
+fn glob_matches_any_case(pattern: &str, text: &str) -> bool {
     let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
     match glob::Pattern::new(pattern) {
         Ok(pat) => pattern == "*" || pat.matches_with(text, options),
@@ -2998,6 +3003,25 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_deny_or_ask_rule_names_its_tool_in_any_case_and_an_allow_rule_does_not() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let policy = |mode| PermissionPolicy { mode, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        let call = json::object! {command: "touch made.txt", path: "a.txt", action: "start"};
+        for (name, tool) in [("Bash", "bash"), ("Write", "write"), ("{Edit,WRITE}", "write"), ("BASH", "background_shell"), ("[!B]ash", "bash")] {
+            for written in [json::JsonValue::from(name), json::object! {tool: name}] {
+                let deny = PermissionPolicy { deny: vec![rule(written.clone())], ..policy(PermissionMode::Unrestricted) };
+                assert!(matches!(deny.evaluate_static(tool, &call), PolicyVerdict::Deny { .. }), "{written}");
+                let ask = PermissionPolicy { ask: vec![rule(written.clone())], ..policy(PermissionMode::Ask) };
+                assert!(matches!(ask.evaluate_static(tool, &call), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{written}");
+            }
+        }
+        let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };
+        assert!(matches!(allow.evaluate_static("bash", &call), PolicyVerdict::Ask { .. }));
+    }
+
+    #[test]
     #[test]
     fn the_take_back_line_names_the_choice_on_screen() {
         let choice = super::session_choice(false, "subagent");

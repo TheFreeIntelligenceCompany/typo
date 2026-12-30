@@ -2690,10 +2690,21 @@ impl Agent {
     }
 
     pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {
+        self.session_event_unless_stopped(event, false, sink)
+    }
+
+    /// `stopped`: Esc already ended the wait for the session that was left, so its successor's
+    /// hooks are not waited for either.
+    fn session_event_unless_stopped(&mut self, event: Value, stopped: bool, sink: &Events) -> Result<(), Error> {
         // A reload re-fires both events; hooks should see the session begin and end once.
         if event["reason"] != "reload" {
             let reason = event["reason"].as_str().unwrap_or("startup").to_owned();
             match event["type"].as_str() {
+                Some("session_start") if stopped => {
+                    if self.prompt_resources.hooks.has(crate::hooks::Event::SessionStart) {
+                        Self::warn_user(sink, "You pressed Esc, so the SessionStart hooks did not run for this session. /new starts one with them.");
+                    }
+                }
                 Some("session_start") => {
                     let outcome = self.run_config_hooks(
                         crate::hooks::Event::SessionStart,
@@ -2716,7 +2727,11 @@ impl Agent {
         }
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
-            self.mcp.shutdown();
+            if event["reason"] == "quit" {
+                self.mcp.shutdown();
+            } else {
+                self.leave_mcp(&sink.cancel);
+            }
             if event["reason"] != "reload"
                 && let Some(id) = self
                     .session
@@ -2757,9 +2772,18 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
+        // Esc ends the wait, not the change itself: what is left goes on without that handler.
+        let unfinished = result.is_err() && sink.cancel.aborted();
+        if unfinished && event["reason"] != "quit" {
+            Self::warn_user(sink, if event["type"] == "session_shutdown" {
+                "You pressed Esc, so Typo did not wait until your extensions had finished with the old session."
+            } else {
+                "You pressed Esc, so Typo did not wait until your extensions had started. If one does not work, run /reload."
+            });
+        }
         // A host that exits while it is told to shut down has done just that.
-        if event["type"] != "session_shutdown"
-            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string()))
+        if !unfinished && (event["type"] != "session_shutdown"
+            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string())))
         {
             result?;
         }
@@ -2772,9 +2796,25 @@ impl Agent {
             if sink.mode() == "tui" && let Some(notice) = self.mcp_discovery_notice(None)? {
                 sink.emit(notice)?;
             }
-            self.discover_resources(reason, sink)?;
+            let found = self.discover_resources(reason, sink);
+            if !sink.cancel.aborted() {
+                found?;
+            } else if found.is_err() && !unfinished {
+                Self::warn_user(sink, "You pressed Esc, so skills and prompts from your extensions are missing. /reload loads them.");
+            }
         }
         Ok(())
+    }
+
+    /// Close the servers of a session that is left. One that is slow to close goes on closing by
+    /// itself after Esc.
+    fn leave_mcp(&mut self, cancel: &crate::provider::Cancellation) {
+        let mut old = std::mem::take(&mut self.mcp);
+        let already = cancel.aborted();
+        let closing = std::thread::spawn(move || old.shutdown());
+        while !closing.is_finished() && (already || !cancel.aborted()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     /// Ask extensions for temporary resource paths and apply them to the live
@@ -2987,7 +3027,9 @@ impl Agent {
         #[cfg(any(unix, windows))]
         crate::interactive::session_changes(sink);
         let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
+        let already = sink.cancel.aborted();
         self.session_event(shutdown, sink)?;
+        let stopped = !already && sink.cancel.aborted();
         self.publish_cache_warms(sink)?;
         let expanded = self.settings.transcript_display.lock().unwrap().expanded;
         // The host installs these once at startup; the next session is loaded fresh and
@@ -3035,7 +3077,7 @@ impl Agent {
             let _ = self.set_freehand(true);
         }
         self.set_tools_expanded(expanded)?;
-        self.session_event(start, sink)
+        self.session_event_unless_stopped(start, stopped, sink)
     }
 
     /// Enable or disable minimal-harness Freehand mode (`/freehand` / `--freehand`).
@@ -8334,6 +8376,8 @@ impl Agent {
         if !hooks.has(event) {
             return Default::default();
         }
+        // Closing Typo waits for them: a signal to stop is what ends it.
+        let quitting = event == crate::hooks::Event::SessionEnd && fields["reason"] == "quit";
         let session_id = self
             .session
             .as_ref()
@@ -8351,7 +8395,7 @@ impl Agent {
             project_dir: &project,
             target,
             fields,
-            cancel: Some(&sink.cancel),
+            cancel: (!quitting).then_some(&sink.cancel),
         });
         for notice in &outcome.notices {
             Self::warn_user(sink, notice);
@@ -13386,6 +13430,38 @@ mod replacement_permission_tests {
         assert!(fixes_accounts(&[custom(), user()]));
         assert!(!fixes_accounts(&[custom()]), "an extension's message keeps the turn's");
         assert!(!fixes_accounts(&[]));
+    }
+
+    /// Esc after `delay`, as pressed while `work` waits.
+    #[cfg(unix)]
+    fn with_esc(delay: u64, work: impl FnOnce(&crate::events::Events)) -> std::time::Duration {
+        let sink = crate::events::Events::new(false);
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                sink.cancel.abort();
+            });
+            work(&sink);
+        });
+        started.elapsed()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_esc_ends_the_wait_for_the_old_and_the_new_sessions_hooks() {
+        let root = std::env::temp_dir().join(format!("typo-replace-esc-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        let hooks = r#"{"hooks":{"SessionEnd":[{"hooks":[{"command":"sleep 20"}]}],"SessionStart":[{"hooks":[{"command":"touch started; sleep 20"}]}]}}"#;
+        std::fs::write(root.join(".pi/settings.json"), hooks).unwrap();
+        let mut agent = load(&root);
+        let next = load(&root);
+        let id = next.session.as_ref().unwrap().header["id"].clone();
+        let took = with_esc(500, |sink| agent.replace_session(next, "new", sink).unwrap());
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        assert_eq!(agent.session.as_ref().unwrap().header["id"], id);
+        assert!(!root.join("started").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

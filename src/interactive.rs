@@ -310,11 +310,11 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
 }
 
 /// Change sessions with a working line, so slow session hooks do not look like a freeze.
-/// Esc stops a SessionStart hook; SessionEnd hooks always run to the end.
+/// Esc ends the wait for them; the session changes all the same.
 /// Returns whether leaving the session stopped agents that were still working.
 fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<bool, Error> {
     let stopped = agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-    run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
+    run_extension("Changing sessions · Esc to stop waiting", &sink.cancel, || {
         agent.replace_session(next, reason, sink)
     })?;
     Ok(stopped)
@@ -6360,6 +6360,13 @@ pub fn run(
                                         &sink,
                                     )
                                 };
+                                if sink.cancel.aborted() {
+                                    sink.cancel = Default::default();
+                                    #[cfg(unix)]
+                                    {
+                                        *signal_cancel.lock().unwrap() = sink.cancel.clone();
+                                    }
+                                }
                                 if let Err(error) = result {
                                     if fullscreen {
                                         let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));

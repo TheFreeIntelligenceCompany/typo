@@ -4,6 +4,7 @@
 
 - **Fixed: answering a plan with "Build as planned." or "build" ends planning,** so Typo no longer asks "You asked for a plan first" afterwards.
 - **Fixed: a `deny` or `ask` rule works however you write the tool's name.** `Bash` or `Write` in `permissions.json` used to do nothing, without a word.
+- **Fixed: a question from one of your `ask` rules no longer offers "Allow all … until you exit",** because the rule asks again next time. Choose `Allow once` or `Deny`.
 - **Fixed: an agent's question says "Left to you: …"** before the reason Typo did not answer it itself.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.

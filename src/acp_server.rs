@@ -787,7 +787,7 @@ fn make_acp_permission_prompter(
             .insert(id_key(&Value::from(req_id_str.as_str())), tx);
 
         let title = describe_tool_call(tool_name, arguments);
-        let req = object! {
+        let mut req = object! {
             jsonrpc: "2.0",
             id: req_id_str.as_str(),
             method: "session/request_permission",
@@ -820,6 +820,10 @@ fn make_acp_permission_prompter(
                 ]
             }
         };
+        // An ask rule or a shared session asks again next time, so no answer for the session.
+        if crate::subagent::ask::once_only() {
+            req["params"]["options"].array_remove(1);
+        }
         if write_frame(&out, &req).is_err() {
             pending_replies
                 .lock()

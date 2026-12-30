@@ -2815,10 +2815,11 @@ pub(crate) fn prompt_user_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     cancel: &crate::provider::Cancellation,
     reply: &crate::provider::Cancellation,
 ) -> Result<PromptChoice, Error> {
-    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(reply))
+    approval(None, cwd, tool_name, arguments, reason, once_only, &|| cancel.aborted(), Some(reply))
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
@@ -2829,9 +2830,10 @@ pub(crate) fn prompt_child_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), cwd, tool_name, arguments, reason, stopped, None)
+    approval(Some(agent), cwd, tool_name, arguments, reason, once_only, stopped, None)
 }
 
 /// Questions waiting for the panel to let them through, in the order they were asked.
@@ -2885,6 +2887,8 @@ fn approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    // The question comes back for the next call whatever is chosen, so no "Allow all".
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
     // Ctrl+C stops this reply, for a user who has changed their mind about all of it.
     reply: Option<&crate::provider::Cancellation>,
@@ -2942,24 +2946,29 @@ fn approval(
         }
         message.push_str(&note);
     }
-    let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
     if in_background(tool_name, arguments) {
         message.push_str("\nIt keeps running after Esc. /shells stops it.");
     }
     // The line that says how to take that back. An agent's grant ends with the agent.
-    if agent.is_none() {
+    if agent.is_none() && !once_only {
         message.push_str(&take_back_line(&opt_session));
     }
-    let opt_deny = "Deny".to_owned();
-    let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
+    let refs = answers(&opt_session, once_only);
     crate::sound::play_attention(crate::sound::Cue::Success);
     let _asking = crate::working_indicator::Asking::start();
-    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped, reply)? {
-        Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
+    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, refs.len() - 1, stopped, reply)? {
+        Some(chosen) if chosen == ALLOW_ONCE => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
     }
+}
+
+const ALLOW_ONCE: &str = "Allow once";
+
+/// The choices of an approval question. Deny is always the last.
+fn answers(session: &str, once_only: bool) -> Vec<&str> {
+    if once_only { vec![ALLOW_ONCE, "Deny"] } else { vec![ALLOW_ONCE, session, "Deny"] }
 }
 
 /// Names the choice as the dialog shows it.
@@ -2995,6 +3004,7 @@ fn approval(
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,
+    _once_only: bool,
     _stopped: &dyn Fn() -> bool,
     _reply: Option<&crate::provider::Cancellation>,
 ) -> Result<PromptChoice, Error> {
@@ -3019,6 +3029,12 @@ mod tests {
         }
         let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };
         assert!(matches!(allow.evaluate_static("bash", &call), PolicyVerdict::Ask { .. }));
+    }
+
+    #[test]
+    fn a_question_that_comes_back_offers_no_allow_all_and_ends_with_deny() {
+        assert_eq!(super::answers("Allow all", true), ["Allow once", "Deny"]);
+        assert_eq!(super::answers("Allow all", false), ["Allow once", "Allow all", "Deny"]);
     }
 
     #[test]

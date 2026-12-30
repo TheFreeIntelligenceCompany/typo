@@ -34,6 +34,9 @@ thread_local! {
     /// Set by the agent around its prompter call: true only when nothing but the
     /// permission mode asked (no ask rule, hook, room or plan step).
     static MODE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set by the agent around its prompter call: true when a yes covers this call only
+    /// (an ask rule or a shared session asked), so "allow for the session" is not offered.
+    static ONCE_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Why the parent's coordinator refused the last call, for the agent to read.
     /// Set by the agent while it checks a batch of calls that run together, when more
     /// than one of them can change files: each was judged before any of them ran.
@@ -44,6 +47,16 @@ thread_local! {
 /// Mark the next question as asked only because of the permission mode.
 pub(crate) fn set_mode_only(mode_only: bool) {
     MODE_ONLY.with(|m| m.set(mode_only));
+}
+
+/// Mark the next question as one whose answer covers this call only.
+pub(crate) fn set_once_only(once_only: bool) {
+    ONCE_ONLY.with(|m| m.set(once_only));
+}
+
+/// Whether the question being asked offers no answer for the whole session.
+pub(crate) fn once_only() -> bool {
+    ONCE_ONLY.with(std::cell::Cell::get)
 }
 
 /// Mark the questions asked while checking a batch with more than one changing call.
@@ -111,6 +124,8 @@ pub(crate) fn child_prompter() -> PermissionPrompter {
             reason: reason,
             // Missing or false: the parent asks its user, never its own model.
             modeOnly: MODE_ONLY.with(|m| m.replace(false)),
+            // True: a session answer would count for this call only, so it is not offered.
+            onceOnly: once_only(),
             // True: other calls that can change files were sent with this one.
             batchChanges: BATCH_CHANGES.with(|m| m.get()),
         };

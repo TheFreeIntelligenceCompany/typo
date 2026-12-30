@@ -6487,7 +6487,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter(&self.permission_call_id, "saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, &sink.cancel, &self.reply_cancel)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, false, &sink.cancel, &self.reply_cancel)?)
                 } else {
                     None
                 }
@@ -7980,6 +7980,8 @@ impl Agent {
         } else {
             self.permissions.evaluate_static(tool_name, arguments)
         };
+        // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
+        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -8032,11 +8034,13 @@ impl Agent {
             .flatten();
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             crate::subagent::ask::set_mode_only(mode_only);
+            crate::subagent::ask::set_once_only(once_only);
             let choice = prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel);
             crate::subagent::ask::set_mode_only(false);
+            crate::subagent::ask::set_once_only(false);
             choice?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel, &self.reply_cancel)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
             if !std::mem::replace(&mut self.refusal_told, true) {
@@ -8061,7 +8065,7 @@ impl Agent {
         }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
-            PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
+            PromptChoice::AllowSession if once_only => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions.allow_for_session(tool_name);
                 // Agents started from now on get it too.
@@ -12928,6 +12932,29 @@ mod tool_guard_tests {
                 assert!(text.contains("Read it again"), "{text}");
             }
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn allow_all_never_answers_an_ask_rule_for_the_next_call() {
+        use crate::permissions::{PermissionMode, PromptChoice};
+        let dir = temp("ask-rule-once");
+        let mut agent = agent(&dir);
+        agent.permissions.mode = PermissionMode::Ask;
+        agent.permissions.ask = vec![crate::permissions::PermissionRule::from_json(&object! {tool:"write",path:"watched"}).unwrap()];
+        // An editor or a parent session may still send the session answer.
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        agent.set_permission_prompter(Some(std::sync::Arc::new(move |_, _, _, _, _| {
+            seen.lock().unwrap().push(crate::subagent::ask::once_only());
+            Ok(PromptChoice::AllowSession)
+        })));
+        for (path, granted) in [("watched", false), ("other", true)] {
+            let refused = agent.check_tool_permission("write", &object! {path:path,content:"x"}, &Default::default(), None, false).unwrap();
+            assert!(refused.is_none(), "{path}: {refused:?}");
+            assert_eq!(agent.permissions.session_allowed_tools.contains("write"), granted, "{path}");
+        }
+        assert_eq!(*asked.lock().unwrap(), [true, false]);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

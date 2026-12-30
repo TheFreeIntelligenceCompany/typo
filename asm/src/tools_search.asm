@@ -34,6 +34,10 @@ struc ENT
     .isdir   resq 1
 endstruc
 
+section .bss
+alignb 8
+lossy:      resb BUF_size          ; a name with bad bytes replaced
+
 section .text
 
 ; number_or: an argument as f64, or the default.
@@ -241,20 +245,15 @@ PRIV by_key
 ; tool_lower_lossy: append the lowercase of a name, bad bytes replaced.
 ; in  rdi = BUF*, rsi = text, rdx = length
 PRIV tool_lower_lossy
-    ENTER 32
+    ENTER
     mov rbx, rdi
-    xor eax, eax
-    mov [L(0)], rax
-    mov [L(8)], rax
-    mov [L(16)], rax
-    lea rdi, [L(0)]
+    mov qword [lossy + BUF.len], 0
+    lea rdi, [lossy]
     call utf8_lossy
     mov rdi, rbx
-    mov rsi, [L(0)]
-    mov rdx, [L(8)]
+    mov rsi, [lossy + BUF.ptr]
+    mov rdx, [lossy + BUF.len]
     call tool_lower
-    lea rdi, [L(0)]
-    call buf_free
     LEAVE
 
 ; tool_ls: in rdi = TOOLCALL*, rsi = arguments     out rax = result node or negative

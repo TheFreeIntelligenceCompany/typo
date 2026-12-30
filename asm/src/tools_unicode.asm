@@ -49,6 +49,12 @@ odd_letters:
     dd 0x127, 'h', 1,  0x131, 'i', 0,  0x142, 'l', 1,  0x14B, 'n', 0,  0x167, 't', 1,  0x138, 'k', 0
 ODD_N equ ($ - odd_letters) / 12
 
+section .bss
+alignb 8
+work:       resb BUF_size          ; normalize's code points
+key_nfd:    resb BUF_size
+key_second: resb BUF_size
+
 section .text
 
 ; table_find: binary search of rows of dwords sorted by their first one.
@@ -312,11 +318,8 @@ PRIV normalize
     add r15, rdx
     mov r13d, ecx
     mov [L(8)], r8
-    lea rbx, [L(16)]                ; BUF of dwords
-    xor eax, eax
-    mov [rbx + BUF.ptr], rax
-    mov [rbx + BUF.len], rax
-    mov [rbx + BUF.cap], rax
+    lea rbx, [work]                 ; BUF of dwords, kept from call to call
+    mov qword [rbx + BUF.len], 0
 .decode:
     cmp r14, r15
     jae .decoded
@@ -424,9 +427,17 @@ PRIV normalize
     inc r14
     jmp .out_char
 .done:
-    lea rdi, [L(16)]
-    call buf_free
+    lea rdi, [work]
+    call tool_scratch_done
     LEAVE
+
+; tool_scratch_done: empty a buffer that is used again and again; the memory is kept unless
+; it grew large (making and freeing a buffer costs two system calls).  in rdi = BUF*
+FUNC tool_scratch_done
+    cmp qword [rdi + BUF.cap], 65536
+    ja buf_free
+    mov qword [rdi + BUF.len], 0
+    ret
 
 ; tool_nfkc: append the NFKC form.  in rdi = BUF*, rsi, rdx = UTF-8
 FUNC tool_nfkc
@@ -583,18 +594,13 @@ PRIV sign_weight
 FUNC tool_coll_key
     ENTER 80
     mov rbx, rdi
-    xor eax, eax
-    mov [L(0)], rax                 ; BUF: NFD of the name
-    mov [L(8)], rax
-    mov [L(16)], rax
-    mov [L(24)], rax                ; BUF: secondary weights
-    mov [L(32)], rax
-    mov [L(40)], rax
-    lea rdi, [L(0)]
+    mov qword [key_nfd + BUF.len], 0
+    mov qword [key_second + BUF.len], 0
+    lea rdi, [key_nfd]
     call tool_nfd
-    mov r12, [L(0)]
+    mov r12, [key_nfd + BUF.ptr]
     mov r13, r12
-    add r13, [L(8)]
+    add r13, [key_nfd + BUF.len]
 .next:
     cmp r12, r13
     jae .done
@@ -621,7 +627,7 @@ FUNC tool_coll_key
     add ecx, MARK_ORDER_N
 .ranked:
     lea esi, [rcx + 0x22]
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     call buf_byte
     jmp .next
 .base:
@@ -670,7 +676,7 @@ FUNC tool_coll_key
     mov edi, [rax + rcx * 8 + 4]
     call sign_weight
     call weight
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     lea esi, [r15 + 0x23]
     call buf_byte
     jmp .next
@@ -711,7 +717,7 @@ FUNC tool_coll_key
     lea eax, [rcx + 0x300000]
 .part_put:
     call weight
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     mov esi, 0x21
     call buf_byte
     add r14d, 4
@@ -761,16 +767,16 @@ FUNC tool_coll_key
     je .emit
     lea eax, [rcx + 0x300000]
     call weight
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     mov esi, 0x20
     call buf_byte
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     mov esi, 0x22 + 12              ; like a solidus overlay
     call buf_byte
     jmp .next
 .emit:
     call weight
-    lea rdi, [L(24)]
+    lea rdi, [key_second]
     mov esi, 0x20
     call buf_byte
     jmp .next
@@ -778,11 +784,11 @@ FUNC tool_coll_key
     xor eax, eax
     call weight
     mov rdi, rbx
-    mov rsi, [L(24)]
-    mov rdx, [L(32)]
+    mov rsi, [key_second + BUF.ptr]
+    mov rdx, [key_second + BUF.len]
     call buf_append
-    lea rdi, [L(0)]
-    call buf_free
-    lea rdi, [L(24)]
-    call buf_free
+    lea rdi, [key_nfd]
+    call tool_scratch_done
+    lea rdi, [key_second]
+    call tool_scratch_done
     LEAVE

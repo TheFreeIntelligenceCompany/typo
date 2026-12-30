@@ -41,6 +41,7 @@ API tool_read, tool_mutate_start, tool_mutate_cancel, tool_preview_edit, tool_un
 ; src/tools_edit.asm
 API tool_edit_apply, tool_edit_details, tool_restore_endings, tool_lf, tool_removed_added
 ; src/tools_unicode.asm
+API tool_scratch_done
 API tool_nfkc, tool_nfd, tool_nfkc_last, tool_is_mark, tool_is_white
 API tool_lower, tool_coll_key
 ; src/tools_search.asm

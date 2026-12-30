@@ -58,6 +58,9 @@ diff_old:   resq 1              ; rows of STR
 diff_old_n: resq 1
 diff_new:   resq 1
 diff_new_n: resq 1
+fuzzy_nf:   resb BUF_size          ; reused scratch
+seg_joined: resb BUF_size
+seg_parts:  resb BUF_size
 
 section .text
 
@@ -157,15 +160,11 @@ PRIV last_start
 ; dashes.  in rdi = BUF*, rsi, rdx = text
 PRIV fuzzy
     ENTER 64
-    %define v_fuzzy_nf   L(0)              ; BUF
     %define v_fuzzy_outb L(24)
     mov [v_fuzzy_outb], rdi
     mov r12, rsi
     mov r13, rdx
-    xor eax, eax
-    mov [v_fuzzy_nf], rax
-    mov [v_fuzzy_nf + 8], rax
-    mov [v_fuzzy_nf + 16], rax
+    mov qword [fuzzy_nf + BUF.len], 0
     xor ecx, ecx
 .ascii:
     cmp rcx, r13
@@ -175,12 +174,12 @@ PRIV fuzzy
     inc rcx
     jmp .ascii
 .normalize:
-    lea rdi, [v_fuzzy_nf]
+    lea rdi, [fuzzy_nf]
     mov rsi, r12
     mov rdx, r13
     call tool_nfkc
-    mov r12, [v_fuzzy_nf + BUF.ptr]
-    mov r13, [v_fuzzy_nf + BUF.len]
+    mov r12, [fuzzy_nf + BUF.ptr]
+    mov r13, [fuzzy_nf + BUF.len]
 .lines:
     lea r15, [r12 + r13]            ; end of the text
 .line:
@@ -231,25 +230,27 @@ PRIV fuzzy
     lea r12, [r13 + 1]
     jmp .line
 .done:
-    lea rdi, [v_fuzzy_nf]
-    call buf_free
+    lea rdi, [fuzzy_nf]
+    call tool_scratch_done
     LEAVE
 
 ; first_segment: the length of the first character with what NFKC would join to it.
 ; in  rdi, rsi = text (not empty)   out rax = bytes
 PRIV first_segment
     ENTER 80
-    %define v_first_segment_joined L(0)            ; BUFs
-    %define v_first_segment_parts  L(24)
     mov r12, rdi
     lea r13, [rdi + rsi]
-    xor eax, eax
-    mov [v_first_segment_joined], rax
-    mov [v_first_segment_joined + 8], rax
-    mov [v_first_segment_joined + 16], rax
-    mov [v_first_segment_parts], rax
-    mov [v_first_segment_parts + 8], rax
-    mov [v_first_segment_parts + 16], rax
+    ; an ASCII character before another one is a segment by itself
+    cmp byte [r12], 0
+    js .slow
+    cmp rsi, 1
+    jbe .one
+    cmp byte [r12 + 1], 0
+    js .slow
+.one:
+    mov eax, 1
+    LEAVE
+.slow:
     mov rdi, r12
     mov rsi, r13
     call utf8_decode
@@ -265,26 +266,26 @@ PRIV first_segment
     call tool_is_mark
     test eax, eax
     jnz .step
-    mov qword [v_first_segment_joined + 8], 0
-    mov qword [v_first_segment_parts + 8], 0
-    lea rdi, [v_first_segment_joined]
+    mov qword [seg_joined + 8], 0
+    mov qword [seg_parts + 8], 0
+    lea rdi, [seg_joined]
     mov rsi, r12
     lea rdx, [r14 + r15]
     sub rdx, r12
     call tool_nfkc
-    lea rdi, [v_first_segment_parts]
+    lea rdi, [seg_parts]
     mov rsi, r12
     mov rdx, r14
     sub rdx, r12
     call tool_nfkc
-    lea rdi, [v_first_segment_parts]
+    lea rdi, [seg_parts]
     mov rsi, r14
     mov rdx, r15
     call tool_nfkc
-    mov rdi, [v_first_segment_joined + BUF.ptr]
-    mov rsi, [v_first_segment_joined + BUF.len]
-    mov rdx, [v_first_segment_parts + BUF.ptr]
-    mov rcx, [v_first_segment_parts + BUF.len]
+    mov rdi, [seg_joined + BUF.ptr]
+    mov rsi, [seg_joined + BUF.len]
+    mov rdx, [seg_parts + BUF.ptr]
+    mov rcx, [seg_parts + BUF.len]
     call str_eq
     test eax, eax
     jnz .cut
@@ -295,10 +296,10 @@ PRIV first_segment
     mov r14, r13
 .cut:
     sub r14, r12
-    lea rdi, [v_first_segment_joined]
-    call buf_free
-    lea rdi, [v_first_segment_parts]
-    call buf_free
+    lea rdi, [seg_joined]
+    call tool_scratch_done
+    lea rdi, [seg_parts]
+    call tool_scratch_done
     mov rax, r14
     LEAVE
 

@@ -11,6 +11,7 @@ EMBED context_tools, "src/context_tools.json"
 
 section .bss
 alignb 8
+st_text:    resb BUF_size           ; a status word, lower case
 td_arena:   resb ARENA_size * 2
 td_cur:     resq 1                  ; which arena holds the list
 td_items:   resq 1                  ; array of {id, title, status, verified, note?}
@@ -115,13 +116,13 @@ PRIV status_of
     call str_trim
     mov r12, rax
     mov r13, rdx
-    mov qword [ct_text + BUF.len], 0
-    lea rdi, [ct_text]
+    mov qword [st_text + BUF.len], 0
+    lea rdi, [st_text]
     mov rsi, r12
     mov rdx, r13
     call str_lower
-    mov r12, [ct_text + BUF.ptr]
-    mov r13, [ct_text + BUF.len]
+    mov r12, [st_text + BUF.ptr]
+    mov r13, [st_text + BUF.len]
 %macro IS 2
     STREQ r12, r13, %1
     mov eax, %2

@@ -875,11 +875,12 @@ fn restore_backslash_escapes(source: &str) -> String {
     source.replace(ESCAPE_SENTINEL, "\\")
 }
 
-/// `text` without the `**` around bold words. The stars of code, such as `a ** b`, stay.
+/// `text` without the `**` around bold words. The stars of code, such as `a ** b` or `2**3`, stay.
 pub(super) fn without_bold(text: &str) -> String {
     let mut stars: Vec<usize> = Parser::new(text)
         .into_offset_iter()
         .filter(|(event, range)| matches!(event, Event::Start(Tag::Strong)) && text[range.clone()].starts_with("**"))
+        .filter(|(_, range)| !text[..range.start].ends_with(char::is_alphanumeric))
         .flat_map(|(_, range)| [range.start, range.end - 2])
         .collect();
     stars.sort_unstable();

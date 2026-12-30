@@ -623,6 +623,7 @@ impl AsideManager {
 
         // On its own edge: a model name and what is being answered can fill the title.
         let hide = if st.config.enabled { " /aside off to hide " } else { " /aside clear to hide " };
+        let hide = if crate::width::visible_width(hide) + 3 <= width { hide } else { "" };
         lines.push(crate::canvas::border_accent(&format!(
             "╰─{hide}{}╯",
             "─".repeat(width.saturating_sub(3 + crate::width::visible_width(hide)))
@@ -1036,9 +1037,9 @@ mod tests {
             st.cleared
         };
         let since = ask();
-        for width in [24, 40, 100] {
+        for width in [20, 24, 25, 40, 100] {
             let lines = mgr.render_panel_lines(width);
-            assert!(lines.last().unwrap().contains("/aside clear to hide"), "{lines:?}");
+            assert_eq!(lines.last().unwrap().contains("/aside clear to hide"), width >= 25, "{lines:?}");
             assert!(lines.iter().all(|line| crate::width::visible_width(line) == width), "{lines:?}");
         }
         mgr.set_enabled(false);

@@ -625,7 +625,7 @@ Use `read-only` or `ask` mode when these matter.
 
 Override any editor or selector shortcut in `~/.typo/agent/keybindings.json` (apply live with `/reload`). As in Pi, key names are not case-sensitive (`Ctrl+L` and `ctrl+l` are the same key):
 
-At start and after `/reload`, Typo names each unknown action, each value that is not a key, and a key you give one action that another already uses in the same place. An entry with no usable key keeps the default. An empty list, `[]`, turns an action off.
+At start and after `/reload`, Typo names each unknown action, each value that is not a key, and two actions on one key in the same place. Taking one of an action's several default keys is fine: it keeps the others. An entry with no usable key keeps the default. An empty list, `[]`, turns an action off.
 
 ```json
 {

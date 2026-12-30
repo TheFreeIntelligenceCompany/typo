@@ -929,8 +929,10 @@ impl Footer {
             }
             let mut steps = vec![(unprompted, model_width), (unprompted, least), (0, model_width), (0, least)];
             if !who.is_empty() {
-                // In a very small window the agent stands alone, without the model's name.
-                steps.extend([(unprompted, alone), (0, alone)]);
+                // In a very small window the agent stands alone, without the model's name, before
+                // the words for what Typo may do give way.
+                steps.insert(2, (unprompted, alone));
+                steps.push((0, alone));
             }
             'fit: for (room, needed) in steps {
                 if room == 0 && left_width + 2 + needed <= width {

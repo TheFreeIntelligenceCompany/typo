@@ -302,7 +302,7 @@ const NON_RESERVED: &[(&str, &[&str])] = &[
 ];
 
 /// What is wrong in `keybindings.json`, one line each: names that are no action, values that
-/// are no key, and keys a person's binding takes from another action in the same place.
+/// are no key, and two actions of one place on one key, unless the other keeps a default key.
 pub(crate) fn problems(config: &json::JsonValue) -> Vec<String> {
     use crate::terminal::Mode;
     const FILE: &str = "keybindings.json";
@@ -387,7 +387,12 @@ pub(crate) fn problems(config: &json::JsonValue) -> Vec<String> {
                     if other == action || ids(&theirs).iter().any(|shared| own.contains(shared)) {
                         continue;
                     }
-                    let now = configured_keys(config, other).unwrap_or(theirs);
+                    let set = configured_keys(config, other);
+                    // Taking one of several default keys leaves the other action its rest.
+                    if set.is_none() && ids(&theirs).iter().any(|key| *key != taken) {
+                        continue;
+                    }
+                    let now = set.unwrap_or(theirs);
                     if ids(&now).contains(&taken) && seen.insert((action.min(other), action.max(other))) {
                         lines.push(format!(
                             "{FILE}: \"{action}\" and \"{other}\" are both on {key}, so only one works. Change one."
@@ -1324,7 +1329,7 @@ mod problem_tests {
     fn a_correct_file_has_no_problems() {
         let documented = json::parse(
             r#"{"tui.editor.historyPrevious":"alt+p","tui.editor.historyNext":"alt+n","app.models.save":"ctrl+s",
-                "app.panel":"ctrl+r"}"#,
+                "app.panel":"ctrl+r","tui.altScreen.lineDown":"ctrl+pageDown"}"#,
         )
         .unwrap();
         assert_eq!(problems(&documented), Vec::<String>::new());

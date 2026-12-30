@@ -14,6 +14,16 @@ static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
 const CROWD_RETRIES: u32 = 8;
 static SLOW_DOWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)rate.?limit|too many requests|(?:^|[^0-9])429(?:[^0-9]|$)").unwrap());
 
+/// The wait a server asked for, kept as a last line of the error so it can be said and obeyed.
+const ASKED: &str = "The server asked to wait ";
+const TOO_LONG: &str = ", longer than Typo waits.";
+
+/// The seconds the server asked to wait, when the error says.
+pub(crate) fn asked_wait(error: &str) -> Option<u64> {
+    let (_, said) = error.rsplit_once(ASKED)?;
+    said.split_once(" seconds")?.0.parse().ok()
+}
+
 /// Whether trying again can help with this error.
 pub(crate) fn retryable(error: &str) -> bool {
     // A TIMP answer that broke off is repeated whatever the text says: its key prevents a second payment.
@@ -21,6 +31,7 @@ pub(crate) fn retryable(error: &str) -> bool {
         || (!crate::freepi::errors::is_non_retryable_freepi_error(error)
             && !error.starts_with(crate::timp::FINAL)
             && !PERMANENT.is_match(error)
+            && !error.contains(TOO_LONG)
             && TRANSIENT.is_match(error))
 }
 
@@ -57,6 +68,12 @@ impl Retry {
         if self.enabled.get() { self.max } else { 0 }
     }
 
+    /// The line that records a server's `Retry-After`. A wait above `maxAgentDelayMs` is not retried.
+    pub(crate) fn wait_line(&self, ms: f64) -> String {
+        let end = if self.cap > 0 && ms > self.cap as f64 { TOO_LONG } else { "." };
+        format!("{ASKED}{} seconds{end}", (ms / 1000.).ceil())
+    }
+
     fn crowded(&self, error: &str) -> bool {
         (self.in_subagent || self.agents_running) && self.attempts() > 0 && SLOW_DOWN.is_match(error)
     }
@@ -75,13 +92,15 @@ impl Retry {
             .base
             .saturating_mul(1u64.checked_shl(doublings).unwrap_or(u64::MAX))
             .min(self.cap);
+        let asked = asked_wait(error).map_or(0, |seconds| seconds.saturating_mul(1000));
         if !self.crowded(error) {
-            return Some(delay);
+            return Some(delay.max(asked));
         }
         // Spread over half to one and a half times the delay, so that they do not all return at once.
         let mut random = [0; 2];
         let _ = getrandom::getrandom(&mut random);
-        Some(delay / 2 + delay.saturating_mul(u16::from_le_bytes(random).into()) / u64::from(u16::MAX))
+        let spread = delay / 2 + delay.saturating_mul(u16::from_le_bytes(random).into()) / u64::from(u16::MAX);
+        Some(spread.max(asked))
     }
 }
 
@@ -99,6 +118,15 @@ mod tests {
         for message in ["HTTP 503", "503: busy", "Error 429.", "(500)", "502"] {
             assert_eq!(policy.delay(0, message), Some(10), "{message}");
         }
+    }
+
+    #[test]
+    fn a_servers_requested_wait_is_obeyed_or_ends_the_retries() {
+        let policy = Retry::load(&object! {baseDelayMs:10,maxRetries:3}, crate::resources::EnabledSetting::new("retry", &Value::Null, &Value::Null));
+        let short = format!("503: busy\n{}", policy.wait_line(5_000.));
+        assert_eq!(policy.delay(0, &short), Some(5_000));
+        let long = format!("429: slow down\n{}", policy.wait_line(3_600_000.));
+        assert_eq!((policy.delay(0, &long), asked_wait(&long)), (None, Some(3600)));
     }
 
     #[test]

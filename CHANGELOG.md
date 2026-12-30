@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: the goal line shows `follow-up 2/8` once Typo has gone on by itself,** instead of `step 1/9` beside the task count.
 - **Fixed: switching from full screen to regular in `/settings` keeps the conversation on screen.**
 - **Fixed: in regular mode, making the window smaller no longer fills tmux's scrollback with copies of the message box** and the line above it.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.

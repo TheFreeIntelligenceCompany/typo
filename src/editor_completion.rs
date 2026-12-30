@@ -336,7 +336,9 @@ impl Catalog {
                     continue;
                 };
                 if freepi_dream && name == "dream" && source == "prompt" { continue; }
-                if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name && shown(n)) {
+                // A built-in command wins in the terminal; a template of its name is listed at start.
+                if (source == "extension" || source == "prompt" && cmd["sourceInfo"]["source"] != "builtin")
+                    && BUILTINS.iter().any(|(n, _)| *n == name && shown(n)) {
                     continue;
                 }
                 let info = &cmd["sourceInfo"];

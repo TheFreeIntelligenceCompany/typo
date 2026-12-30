@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: prompt templates that could never run are named at start.** Rename one with a space or a built-in command's name; write text into an empty one.
 - **Fixed: a settings.json that cannot be read now says why and where.** Correct that spot and type `/reload`.
 - **Fixed: `/reload` names broken `mcp.json` entries.**
 - **Fixed: `/reload` says when `permissionMode` in settings.json differs from the mode in use.** Type `/permissions <mode>` to change it.

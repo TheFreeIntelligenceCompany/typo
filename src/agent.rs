@@ -731,7 +731,14 @@ impl PromptResources {
         text: String,
         report: impl FnOnce(Value) -> Result<(), Error>,
     ) -> Result<String, Error> {
-        Ok(self.templates.expand(self.skills.expand(text, report)?))
+        let text = self.skills.expand(text, report)?;
+        let typed = text.trim().to_owned();
+        let expanded = self.templates.expand(text);
+        // A template made only of `$ARGUMENTS`, run without any, would send an empty message.
+        if expanded.trim().is_empty() && !typed.is_empty() {
+            return Err(format!("Nothing was sent: {typed} is empty without text after it.").into());
+        }
+        Ok(expanded)
     }
 
     fn load(

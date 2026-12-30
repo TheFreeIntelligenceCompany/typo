@@ -449,12 +449,26 @@ fn take_queued_line(commands: &mut Vec<String>, current: &str) -> Option<String>
     if current.trim().is_empty() { commands.pop() } else { None }
 }
 
-/// Esc: nothing that waits runs. A single line goes back to the message box when that is
-/// empty; otherwise they are returned to be named.
-fn stop_queued_lines(commands: &mut Vec<String>, box_empty: bool) -> (Option<String>, Vec<String>) {
+/// An unsent `!` line does not join returned messages: that would send it to the model.
+fn is_shell_draft(current: &str) -> bool {
+    current.trim_start().starts_with('!')
+}
+
+/// Esc or a failed reply: nothing that waits runs. A single line goes back to the message box
+/// when that is empty and no message is `returning` to it; otherwise they are returned to be
+/// named, with an unsent `!` line that makes room for the messages.
+fn stop_queued_lines(commands: &mut Vec<String>, returning: bool, current: &str) -> (Option<String>, Vec<String>) {
     let mut lines = std::mem::take(commands);
-    let back = if box_empty && lines.len() == 1 { lines.pop() } else { None };
+    let back = if !returning && current.trim().is_empty() && lines.len() == 1 { lines.pop() } else { None };
+    if returning && is_shell_draft(current) {
+        lines.push(current.to_owned());
+    }
     (back, lines)
+}
+
+fn not_run_note(lines: &[String]) -> String {
+    let lines: Vec<_> = lines.iter().map(|line| one_line(line)).collect();
+    format!("Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · "))
 }
 
 /// What a failed reply says about what waited for it.
@@ -464,8 +478,7 @@ fn held_note(in_box: bool, not_run: &[String]) -> Option<String> {
         note.push_str(" What was waiting is back in the message box, not sent.");
     }
     if !not_run.is_empty() {
-        let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();
-        note.push_str(&format!(" Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · ")));
+        note.push_str(&format!(" {}", not_run_note(not_run)));
     }
     (!note.is_empty()).then(|| format!("The reply failed.{note}"))
 }
@@ -1141,24 +1154,32 @@ pub(crate) fn run(
         let remaining = queue.lock().unwrap().restore();
         let mut draft = hooks.draft.lock().unwrap();
         let mut queued = std::mem::take(&mut draft.declined_prompts);
+        let current = format!("{}{}", draft.before, draft.after);
+        let mut held = Vec::new();
         // A failed reply sends nothing more: what waited goes back to the box, unsent.
+        let failed = result.is_err() && !hooks.own_work && !hooks.cancel.aborted();
         if hooks.cancel.aborted() {
             queued.extend(remaining);
-        } else if result.is_err() && !hooks.own_work {
-            let box_empty = draft.changes.is_empty() && format!("{}{}", draft.before, draft.after).trim().is_empty();
+        } else if failed {
             let messages = take_messages(&mut commands, |line| is_message(editor, line));
             queued.extend(remaining);
             queued.extend(messages);
-            let (back, not_run) = stop_queued_lines(&mut commands, box_empty && queued.is_empty());
-            queued.extend(back);
-            not_run.iter().for_each(|line| editor.recall_next(line));
-            if let Some(note) = held_note(!queued.is_empty(), &not_run) {
-                editor.show_status(&note);
-            }
+            held = std::mem::take(&mut commands);
         } else {
             // The agent may have completed its last queue check just before Enter. A message
             // joins the queue only while no command waits, so all of these were entered first.
             commands.splice(0..0, remaining);
+        }
+        let (back, not_run) = stop_queued_lines(&mut held, !queued.is_empty(), &current);
+        if !queued.is_empty() && is_shell_draft(&current) {
+            draft.changes.push(EditorChange::Set(String::new()));
+        }
+        queued.extend(back);
+        not_run.iter().for_each(|line| editor.recall_next(line));
+        if failed && let Some(note) = held_note(!queued.is_empty(), &not_run) {
+            editor.show_status(&note);
+        } else if !failed && !not_run.is_empty() {
+            editor.show_status(&not_run_note(&not_run));
         }
         editor.finish_turn_input(&mut draft, queued.join("\n\n"));
     }
@@ -1242,21 +1263,14 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                         return Vec::new();
                     }
                     let current = format!("{before}{after}");
-                    // An unsent `!` line does not join the waiting messages: that would send it to the model.
-                    let shell_draft = current.trim_start().starts_with('!');
                     let messages = take_messages(&mut commands, |line| is_message(editor, line));
-                    let restored = hooks.restore(messages, if shell_draft { "" } else { &current });
-                    let (back, mut not_run) = stop_queued_lines(&mut commands, restored.is_none() && current.trim().is_empty());
-                    if shell_draft && restored.is_some() {
-                        editor.add_history(&current);
-                        not_run.push(current);
-                    }
+                    let restored = hooks.restore(messages, if is_shell_draft(&current) { "" } else { &current });
+                    let (back, not_run) = stop_queued_lines(&mut commands, restored.is_some(), &current);
                     hooks.show_shell_lines(&commands);
                     if !not_run.is_empty() {
                         // Not every waiting line was typed, and ↑ must find each one named.
                         not_run.iter().for_each(|line| editor.add_history(line));
-                        let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();
-                        live.write(&format!("Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · ")));
+                        live.write(&not_run_note(&not_run));
                     }
                     if retrying {
                         hooks.cancel.abort_retry();
@@ -1272,7 +1286,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 }
                 EditorEvent::Dequeue => {
                     let current = format!("{before}{after}");
-                    let shell_draft = current.trim_start().starts_with('!');
+                    let shell_draft = is_shell_draft(&current);
                     // Messages first. A `!` line never shares the box with a message.
                     let restored = if shell_draft { None } else { hooks.restore(Vec::new(), &current) }
                         .or_else(|| Some((put_back(take_queued_line(&mut commands, &current)?), 1)));
@@ -1693,12 +1707,16 @@ mod shell_line_tests {
         assert_eq!(take_queued_line(&mut commands, "a draft"), None);
         assert_eq!(take_queued_line(&mut commands, " ").as_deref(), Some("!!two"));
         assert_eq!(take_queued_line(&mut commands, "").as_deref(), Some("/workflow run build"));
-        assert_eq!(stop_queued_lines(&mut commands, true), (Some("!one".to_owned()), Vec::new()));
-        for empty in [true, false] {
+        assert_eq!(stop_queued_lines(&mut commands, false, " "), (Some("!one".to_owned()), Vec::new()));
+        for draft in ["", "a draft"] {
             let mut commands = waiting();
-            let (back, not_run) = stop_queued_lines(&mut commands, empty);
+            let (back, not_run) = stop_queued_lines(&mut commands, false, draft);
             assert_eq!((back, not_run.len(), commands.len()), (None, 3, 0));
         }
+        // An unsent `!` line gives the box to returned messages; without any it stays there.
+        let mut one = vec!["/model".to_owned()];
+        assert_eq!(stop_queued_lines(&mut one, true, " !ls"), (None, vec!["/model".to_owned(), " !ls".to_owned()]));
+        assert_eq!(stop_queued_lines(&mut Vec::new(), false, "!ls"), (None, Vec::new()));
     }
 }
 

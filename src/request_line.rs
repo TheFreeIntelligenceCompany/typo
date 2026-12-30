@@ -353,16 +353,25 @@ impl Store {
 }
 
 /// Removes the files of lines that nobody used for a day: every address leaves some, such as a
-/// local server on another port each time.
+/// local server on another port each time. The empty lock file stays: another process may have
+/// it open, and would then hold a lock that nobody else sees.
 fn tidy(dir: &Path, now: std::time::SystemTime) {
     const OLD: Duration = Duration::from_secs(24 * 60 * 60);
     let old = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > OLD));
     for path in fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path()) {
-        // A lock file keeps the time it was made; its line's state tells whether it is in use.
+        if !old(&path) || path.extension().is_some_and(|end| end == "lock") {
+            continue;
+        }
+        // Whoever changes the line holds this. When that is now, the line is in use.
+        let Ok(lock) = private(&path.with_extension("lock")) else { continue };
+        if lock.try_lock().is_err() {
+            continue;
+        }
         let state = path.with_extension("json");
         if !old(&path) || state.exists() && !old(&state) {
             continue;
         }
+        // The file of a request is locked for as long as that request lives.
         if fs::OpenOptions::new().read(true).write(true).open(&path).is_ok_and(|file| file.try_lock().is_ok()) {
             let _ = fs::remove_file(&path);
         }
@@ -569,17 +578,20 @@ mod tests {
             file.set_modified(std::time::SystemTime::now() - age).unwrap();
             file
         };
-        for (name, age) in [("old.json", day), ("old.lock", day), ("used.json", Duration::ZERO), ("used.lock", day)] {
+        for (name, age) in [("old.json", day), ("old.lock", day), ("used.json", Duration::ZERO), ("used.lock", day), ("busy.json", day)] {
             make(name, age);
         }
+        // Another process is about to write this line's state.
+        let writer = make("busy.lock", day);
+        writer.lock().unwrap();
         let running = make("old.1-2-3", day);
         running.lock().unwrap();
         tidy(&dir, std::time::SystemTime::now());
         let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
-        drop(running);
+        drop((running, writer));
         fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(left, ["old.1-2-3", "used.json", "used.lock"]);
+        assert_eq!(left, ["busy.json", "busy.lock", "old.1-2-3", "old.lock", "used.json", "used.lock"]);
     }
 
     #[test]

@@ -30,7 +30,7 @@
 - **Fixed: in regular mode, a long table whose rows do not start with `|` is shown once,** when it is complete. It used to be printed again and again while it was written.
 - **Fixed: in regular mode, a long reply is no longer repeated when you resize the window while it is written.** Lines already shown keep their line breaks, and the reply goes on in the new width.
 - **Fixed: in regular mode, making the window smaller no longer fills tmux's scrollback with copies of the message box** and the line above it.
-- **Fixed: if Typo is killed while `/undo` restores files, the next start in that folder says so.** `/undo back` then puts every file back as it was, also from a new session.
+- **Fixed: if Typo is killed while `/undo` restores files, the next start in that folder says so.** `/undo back` then puts every file and folder back as it was, also from a new session, and names any file that something else is in the way of.
 - **Fixed: `/journal` knows what you took back with `/undo`,** so it no longer tells you to commit it.
 - **Fixed: the model knows what your `/workflow run` did,** also when it failed or you stopped it. The report is saved in the conversation and shown again by `/resume`.
 - **Fixed: when Typo's output cannot be written, as on a full disk, it says so in one line** and ends with exit code 1 instead of crashing.
@@ -94,7 +94,7 @@
 - **Fixed: `/reload` says "Reloading…"** while slow extensions load.
 - **Fixed: Esc during a `UserPromptSubmit` hook puts your message back in the box** and says it was not sent, instead of saying a hook blocked it.
 - **Fixed: `/undo` says "Remove only" for a file it would delete,** not "Restore only", and then says it removed that file.
-- **Fixed: a large `/undo` no longer looks frozen.** It shows how many files are done, Esc stops it with every file as it was, and Ctrl+C pressed meanwhile no longer closes Typo.
+- **Fixed: a large `/undo` no longer looks frozen.** It shows how many files are done, Esc stops it with every file as it was, apart from ones edited meanwhile, which keep the edit and are named, and Ctrl+C pressed meanwhile no longer closes Typo.
 - **Fixed: `/undo` and checkpoints are much faster with many changed files.** Restoring 3,000 files takes seconds, not minutes.
 - **Fixed: an `/undo` that fails or is stopped also leaves folders as they were,** with their permissions and the empty ones.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.

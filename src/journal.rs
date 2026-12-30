@@ -486,6 +486,7 @@ fn collect_from_files(
             // An undo holds only file names, and may take back what any provider's model did.
             if let Some(line) = command_line(&entry).filter(|_| !other || entry["customType"] == "undo") {
                 session_had_activity = true;
+                stats.turns += 1;
                 session_lines.push(line);
                 continue;
             }
@@ -1369,6 +1370,9 @@ mod tests {
         let said = |only| collect_from_files(vec![path.clone()], None, only).transcript_excerpt;
         assert_eq!(said(Some("openai")), "ASSISTANT: Added power().\nUSER COMMAND: The user ran /undo. Restored: src/calc.py");
         assert!(said(None).ends_with("USER COMMAND: The user ran `/workflow run build`."));
+        // Alone they are activity too.
+        fs::write(&path, entries[2].dump()).unwrap();
+        assert_eq!(collect_from_files(vec![path.clone()], None, None).turns, 1);
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -44,6 +44,7 @@ fn a_blocked_prompt_never_reaches_a_model_and_the_reason_is_shown() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("Prompt blocked by a hook: Not on Fridays."), "{stderr}");
     assert!(!stderr.contains("API key") && !stderr.contains("No models"), "{stderr}");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

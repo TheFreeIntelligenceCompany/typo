@@ -23,7 +23,7 @@ Hooks are shell commands Typo runs at fixed points of a session, to check, block
 | Event | When | A block means |
 |---|---|---|
 | `SessionStart` | a session starts or resumes (matcher: `startup`, `resume`, `new`, `fork`) | n/a; plain output is added to the next prompt |
-| `UserPromptSubmit` | the user sends a prompt | the prompt is dropped and the reason is shown |
+| `UserPromptSubmit` | the user sends a prompt | the prompt is dropped and the reason is shown (`-p` and `--mode json` then exit with 1) |
 | `PreToolUse` | before a tool runs (matcher: tool name) | the tool does not run; the reason goes to the model |
 | `PostToolUse` | after a tool ran | the reason is added to the tool result for the model |
 | `Stop` | the agent is about to finish | the agent keeps going, with the reason as its next instruction (3 rounds at most) |

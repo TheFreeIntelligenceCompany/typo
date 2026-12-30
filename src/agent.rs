@@ -224,6 +224,8 @@ pub struct Agent {
     pub scope: Vec<crate::model_scope::ScopedModel>,
     pub(crate) footer_provider_count: usize,
     pub(crate) model_fallback_message: Option<String>,
+    /// A hook kept a typed or scripted prompt from the model: print and JSON mode fail then.
+    pub(crate) prompt_blocked: bool,
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
@@ -1140,6 +1142,47 @@ const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
 const TRUNCATED_CALL: &str =
     "The model did not finish writing a tool call three times in a row, so nothing was run. Its arguments were cut off at the output limit or were not valid JSON. Try a smaller task, or a lower thinking level if the replies are long.";
 
+/// What the model is told when the terminal closed while its call waited for an answer.
+fn unanswered(tool: &str) -> String {
+    format!("Typo closed before the user answered this `{tool}` call, so it did not run.")
+}
+
+/// Whether the terminal that would have answered is gone. Its end of input can arrive
+/// before the hang-up signal does, so both are checked.
+fn terminal_closed() -> bool {
+    if crate::terminal::process_signal() != 0 {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let input = std::io::stdin();
+        let mut fds = [PollFd::new(&input, PollFlags::IN)];
+        std::io::IsTerminal::is_terminal(&input)
+            && poll(&mut fds, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })).is_ok()
+            && fds[0].revents().contains(PollFlags::HUP)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Put a message back in the box when another Typo holds the session: it was not sent.
+// ponytail: pasted images are not put back; attach them again.
+fn keep_unsent(result: &Result<String, Error>, typed: String, sink: &Events) {
+    if sink.mode() == "tui" && result.as_ref().is_err_and(|error| error.to_string() == session::BUSY) {
+        sink.edit_draft(crate::events::EditorChange::Set(typed));
+    }
+}
+
+/// Whether a saved default model is missing, and not merely known by a newer name.
+fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
+    let has = |id: &str| models.iter().any(|m| m["provider"] == provider && crate::freepi::catalog::matches_id(m, id));
+    // TIMP's and FreePi's own replacements for a model they stopped offering are expected.
+    !(has(id)
+        || provider == crate::timp::ID && has(crate::timp::default_model())
+        || provider == crate::freepi::PROVIDER_ID && crate::freepi::catalog::alias_target(id).is_some_and(has))
+}
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1370,6 +1413,20 @@ impl Agent {
             }
             chosen
         };
+        // A saved default that no provider offers is replaced: say which, and by what. One that
+        // is only left out (a model list, FreePi at startup) or renamed stays quiet.
+        if !existing && args.model.is_none() && args.provider.is_none() && args.models.is_empty()
+            && model_fallback_message.is_none()
+            && let (Some(provider), Some(id), Some((using_provider, using))) =
+                (default_provider, resources.setting("defaultModel").as_str(), &selected)
+            && (provider != using_provider.as_str() || id != using.as_str())
+            && !crate::claude_code::is(provider)
+            && replaced_default(&crate::catalog::available(&resources.providers())?, provider, id)
+        {
+            model_fallback_message = Some(format!(
+                "Your default model {provider}/{id} is not available. Using {using_provider}/{using}. Choose another with /model."
+            ));
+        }
         let connection = selected
             .map(|(p, id)| -> Result<_, Error> {
                 let mut conn = Connection::load(
@@ -1554,6 +1611,7 @@ impl Agent {
             scope,
             footer_provider_count: 0,
             model_fallback_message,
+            prompt_blocked: false,
             cache_warmer: Default::default(),
             settings: AgentSettings::load(&resources, args)?,
             messages,
@@ -8008,6 +8066,8 @@ impl Agent {
                 self.sync_delegation_policy();
                 Ok(None)
             }
+            // Closing the terminal ends the question. Nobody said no.
+            PromptChoice::Deny if terminal_closed() => Ok(Some(unanswered(tool_name))),
             // Tell the model what a Deny means: retrying, or reaching the same goal
             // through another tool, would get around the user's decision.
             PromptChoice::Deny => {
@@ -9551,7 +9611,9 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
+        let typed = prompt.clone();
         let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+        keep_unsent(&result, typed, sink);
         self.finish_prompt(result, sink)
     }
 
@@ -9578,7 +9640,9 @@ impl Agent {
         (text, images): crate::rpc::Prompt,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        let typed = text.clone();
         let result = self.prompt_ready_with_expansion(text, images, false, sink);
+        keep_unsent(&result, typed, sink);
         self.finish_prompt(result, sink)
     }
 
@@ -9711,6 +9775,7 @@ impl Agent {
         );
         if let Some(reason) = outcome.block {
             Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            self.prompt_blocked |= source != "extension";
             return Ok(None);
         }
         let mut context = std::mem::take(&mut self.hook_context);
@@ -13129,5 +13194,30 @@ mod replacement_permission_tests {
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
         assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod startup_notice_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_default_that_nothing_offers_is_reported_as_replaced() {
+        let models = [object! {provider:"openai",id:"gpt-5.5"}];
+        assert!(replaced_default(&models, "openai", "gpt-5.5-typo"));
+        assert!(replaced_default(&models, "gone", "gpt-5.5"));
+        assert!(!replaced_default(&models, "openai", "gpt-5.5"));
+    }
+
+    #[test]
+    fn an_unanswered_question_is_not_called_a_denial() {
+        assert!(!unanswered("write").starts_with("The user denied"));
+    }
+
+    #[test]
+    fn a_refused_message_goes_back_in_the_box() {
+        let sink = Events::terminal(false, false, false);
+        keep_unsent(&Err(session::BUSY.into()), "hello".into(), &sink);
+        assert_eq!(sink.editor_context()["before"], "hello");
     }
 }

@@ -339,7 +339,9 @@ fn history_label(number: usize, history: &crate::freepi::import::SessionRef) -> 
 
 /// An export error names its path once.
 fn export_failure(path: &str, error: &str) -> String {
-    if error.starts_with("Could not save") || error.contains(path) {
+    if error == "Cannot export in-memory session to HTML" {
+        format!("Could not export to {}: {error}. This conversation is not saved; use /export name.jsonl.", printable(path))
+    } else if error.starts_with("Could not save") || error.contains(path) {
         printable(error)
     } else {
         format!("Could not export to {}: {error}", printable(path))
@@ -7589,6 +7591,7 @@ mod plain_answer_tests {
         let save = "Could not save /no/a.html. Check that the folder exists and you can write to it.";
         assert_eq!(export_failure("/no/a.html", save), save);
         assert_eq!(export_failure("a.html", "disk full"), "Could not export to a.html: disk full");
+        assert!(export_failure("a.html", "Cannot export in-memory session to HTML").ends_with("use /export name.jsonl."));
     }
 
     #[cfg(any(unix, windows))]

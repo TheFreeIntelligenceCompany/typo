@@ -489,6 +489,28 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     }
 }
 
+/// The row shows this session's mode; say so when new sessions start in another.
+fn permission_mode_description(agent: &Agent) -> String {
+    let saved = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
+        .ok()
+        .and_then(|resources| resources.setting("permissionMode").as_str().and_then(crate::permissions::PermissionMode::parse))
+        .unwrap_or(crate::permissions::PermissionMode::Unrestricted);
+    let description = SETTINGS.iter().find(|s| s.id == "permission-mode").map_or("", |s| s.description);
+    with_session_mode(description, agent.permissions.mode, saved)
+}
+
+// The text stays while the list is open, so it says how things stood when it opened.
+fn with_session_mode(description: &str, session: crate::permissions::PermissionMode, saved: crate::permissions::PermissionMode) -> String {
+    if session == saved {
+        return description.to_owned();
+    }
+    format!(
+        "{description} When opened, only this session was on {}; new sessions start on {}. Changing this row sets both.",
+        session.as_str(),
+        saved.as_str()
+    )
+}
+
 fn wheel_choices(current: &str) -> Vec<String> {
     crate::wheel_scroll::WheelScrollLines::parse_label(current).choices()
 }
@@ -560,6 +582,12 @@ impl SettingsHandler for Handler<'_> {
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
+                if let Ok(Some(chosen)) = &result
+                    && let Some(note) = theme::project_override(self.agent, chosen)
+                {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self.agent);
+                    self.sink.notice(&crate::interactive::notice_text(&markdown, &format!("{note}.")))?;
+                }
                 result
             }
             _ => Ok(None),
@@ -775,12 +803,15 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
         .ok()
         .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
         .is_some();
+    let mode_description = permission_mode_description(agent);
     let mut rows: Vec<_> = active
         .iter()
         .map(|setting| SettingRow {
             label: setting.label,
             description: if setting.id == "model-thinking" {
                 &thinking_description
+            } else if setting.id == "permission-mode" {
+                &mode_description
             } else if setting.id == "free-mode-at-startup" && !freepi_account {
                 FREE_MODE_SIGNED_OUT
             } else {
@@ -823,6 +854,13 @@ const FREE_MODE_SIGNED_OUT: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_session_only_permission_mode_is_not_shown_as_the_saved_one() {
+        use crate::permissions::PermissionMode::{Ask, Unrestricted};
+        assert!(with_session_mode("x.", Ask, Unrestricted).contains("new sessions start on unrestricted"));
+        assert_eq!(with_session_mode("x.", Ask, Ask), "x.");
+    }
 
     #[test]
     fn free_mode_at_startup_names_the_command_that_signs_in() {

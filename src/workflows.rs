@@ -1692,7 +1692,10 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        "delete" | "rm" => {
+        "delete" | "rm" if !crate::asks_help(&args[1..]) => {
+            if let Some(extra) = args.iter().skip(2).find(|a| *a != "--project" && *a != "-p") {
+                return Err(format!("Unexpected argument \"{extra}\". Nothing was deleted.").into());
+            }
             let name = args
                 .get(1)
                 .ok_or("Usage: typo workflow delete <name> [--project]")?;
@@ -1705,7 +1708,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             println!("Removed workflow `{name}` ({})", removed.display());
             Ok(ExitCode::SUCCESS)
         }
-        "-h" | "--help" | "help" => {
+        "-h" | "--help" | "help" | "delete" | "rm" => {
             println!(
                 "Usage: typo workflow <subcommand>\n\n\
                  Subcommands:\n\

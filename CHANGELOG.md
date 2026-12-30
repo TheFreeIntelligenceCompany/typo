@@ -10,6 +10,7 @@
 - **Fixed: `typo -p` says on stderr when your input did not fit the model** and the answer comes from a summary.
 - **Fixed: `typo --mode json ... | head -1` ends quietly** instead of failing with "Broken pipe".
 - **Fixed: an empty `@file` gets a warning** that it was not attached.
+- **Fixed: `typo preview --help` shows the shell commands,** not the `/preview` ones.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

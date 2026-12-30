@@ -3,7 +3,7 @@ use crate::{Error, provider::Cancellation};
 use json::{JsonValue as Value, object};
 use similar::{ChangeTag, DiffTag, group_diff_ops};
 
-mod diff;
+pub(crate) mod diff;
 use std::{
     fmt::Write as _,
     fs::OpenOptions,

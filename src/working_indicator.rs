@@ -539,6 +539,19 @@ impl Drop for WaitingInLine {
 /// The working line of `/compact` and of an automatic compaction.
 pub(crate) const COMPACTING: &str = "Compacting context · Esc to stop";
 
+/// The working line while a `Stop` hook runs after the reply.
+pub(crate) const STOP_HOOK: &str = "Running your Stop hook · Esc to stop";
+
+/// Show the working line with `label` while `work` runs.
+pub(crate) fn during<T>(label: &str, work: impl FnOnce() -> T) -> T {
+    let before = swap_message(label);
+    let _ = active(true);
+    let done = work();
+    let _ = active(false);
+    swap_message(&before);
+    done
+}
+
 /// The label and whether the line showed, from before an automatic compaction.
 static BEFORE_COMPACTING: Mutex<Option<(String, bool)>> = Mutex::new(None);
 
@@ -1042,14 +1055,16 @@ mod stream_telemetry_tests {
     }
 
     #[test]
-    fn a_compaction_line_names_the_stop_key_once() {
+    fn a_label_with_a_stop_key_names_it_once() {
         let mut s = State::default();
         (s.active, s.framed) = (true, true);
         s.stop_key = "Esc".into();
-        s.message = COMPACTING.into();
-        let line = turn_line(&s).unwrap();
-        let line = crate::interactive::strip_ansi_and_controls(&line, false);
-        assert_eq!(line.matches("Esc to stop").count(), 1, "{line}");
+        for label in [COMPACTING, STOP_HOOK] {
+            s.message = label.into();
+            let line = turn_line(&s).unwrap();
+            let line = crate::interactive::strip_ansi_and_controls(&line, false);
+            assert_eq!(line.matches("Esc to stop").count(), 1, "{line}");
+        }
     }
 
     #[test]

@@ -106,7 +106,7 @@ Send one JSON command per line on `stdin`; read JSON responses (`{"type":"respon
 | `bash` / `abort_bash` | `{"id":"15","type":"bash","command":"ls -la"}` | Runs or aborts a shell command in the session's workspace |
 | `set_auto_compaction` | `{"id":"16","type":"set_auto_compaction","enabled":true}` | Toggles automatic compaction |
 | `set_auto_retry` | `{"id":"17","type":"set_auto_retry","enabled":true}` | Toggles automatic retry |
-| `extension_ui_response` | `{"type":"extension_ui_response","id":"...","value":"..."}` | Answers interactive dialog requests raised by extensions |
+| `extension_ui_response` | `{"type":"extension_ui_response","id":"...","value":"..."}` | Answers a dialog raised by an extension; `id` is the id of the request. Send `"value":"..."` for `select`, `input` and `editor`, and `"confirmed":true` or `false` for `confirm` (a `value` there counts as No). `"cancelled":true` dismisses any dialog |
 
 **Terminal commands.** A `prompt`, `steer` or `follow_up` that starts with a built-in terminal command (`/undo`, `/new`, ...) is answered with `success: false`; the error names the RPC command for the job where there is one. ACP `session/prompt` and MCP `typo_prompt` refuse them too. Extension commands, prompt templates and skills work, and `input` hooks see the text first.
 

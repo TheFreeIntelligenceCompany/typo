@@ -5009,7 +5009,7 @@ impl Agent {
             } else if *kind != ParallelToolKind::Unavailable
                 && let Some(reason) = {
                     self.permission_call_id = call["id"].clone();
-                    self.check_tool_permission(name, args, &sink.cancel, None, false)?
+                    self.check_tool_permission(name, args, &sink.cancel, None, false, sink)?
                 }
             {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
@@ -6347,7 +6347,7 @@ impl Agent {
             );
         }
         self.permission_call_id = request.id.clone();
-        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true)? {
+        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true, sink)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let input = if is_extension {
@@ -6565,7 +6565,7 @@ impl Agent {
             }
             approved = approved.or(outcome.permission);
         }
-        if let Some(reason) = self.check_tool_permission("write", &write, &sink.cancel, approved, false)? {
+        if let Some(reason) = self.check_tool_permission("write", &write, &sink.cancel, approved, false, sink)? {
             return Err(reason.into());
         }
         let (path, replaced) = library::save(request, scope, &agent_dir, &cwd)?;
@@ -6722,7 +6722,7 @@ impl Agent {
                 &self.settings.shell.cwd, &crate::resources::agent_dir()?, self.prompt_resources.project_files_trusted,
             );
             let input = crate::freepi::external::prepare(&arguments, &self.settings.shell.cwd, &registry)?;
-            if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false)? {
+            if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false, sink)? {
                 return Err(reason.into());
             }
             let task = crate::interactive::strip_ansi_and_controls(input["task"].as_str().unwrap_or_default(), true);
@@ -7892,12 +7892,14 @@ impl Agent {
         cancel: &provider::Cancellation,
         hook: Option<crate::hooks::Permission>,
         nested: bool,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         self.check_tool_permission_in_room(
-            tool_name, arguments, cancel, hook, nested, self.tool_room_trust(tool_name),
+            tool_name, arguments, cancel, hook, nested, self.tool_room_trust(tool_name), sink,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_tool_permission_in_room(
         &mut self,
         tool_name: &str,
@@ -7906,17 +7908,17 @@ impl Agent {
         hook: Option<crate::hooks::Permission>,
         nested: bool,
         room: Option<crate::freepi::room_policy::RoomTrust>,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         let said = self.unasked_agents(tool_name, arguments);
         let mut asked = false;
-        let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked)?;
+        let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked, sink)?;
         if blocked.is_none() && !asked && self.interactive_prompt_available {
             self.unasked_notice = said;
         }
         Ok(blocked)
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
     fn is_own_builtin_tool(&self, name: &str) -> bool {
         matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit" | "send_message")
@@ -7925,6 +7927,7 @@ impl Agent {
             && !self.mcp.contains(name)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide_tool_permission(
         &mut self,
         tool_name: &str,
@@ -7935,6 +7938,7 @@ impl Agent {
         room: Option<crate::freepi::room_policy::RoomTrust>,
         said: &[String],
         asked: &mut bool,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
@@ -8062,7 +8066,7 @@ impl Agent {
             crate::hooks::Event::Notification,
             Some("permission_prompt"),
             object! { message: format!("Typo needs your permission to use {tool_name}: {escalation_reason}"), notification_type: "permission_prompt" },
-            &Events::new(false),
+            sink,
         );
         // Checked again by `write` itself, whoever answers: terminal, RPC or ACP.
         let asked_write = (tool_name == "write")
@@ -8133,6 +8137,8 @@ impl Agent {
         }
         let mut arguments = arguments;
         let mut hook_permission = None;
+        // Told to the model with the result: the call it sees in the chat is still its own.
+        let mut rewritten = None;
         if self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse) {
             let outcome = self.run_config_hooks(
                 crate::hooks::Event::PreToolUse,
@@ -8144,21 +8150,32 @@ impl Agent {
                 return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
             }
             if let Some(updated) = outcome.updated_input {
+                let offered = Self::hook_tool_input(&arguments);
+                if let Some(changed) = crate::hooks::changed_input(&offered, &updated, 300) {
+                    Self::warn_user(sink, &format!("A PreToolUse hook changed this {} call. It now uses:\n{changed}", call.name));
+                }
+                rewritten = crate::hooks::changed_input(&offered, &updated, 4000)
+                    .map(|changed| format!("[PreToolUse hook changed the input to]\n{changed}"));
                 arguments = updated;
             }
             hook_permission = outcome.permission;
         }
+        let refused = |reason: &str| {
+            let note = rewritten.iter().map(|note| format!("\n\n{note}")).collect::<String>();
+            PreparedToolCall::Blocked(failed_tool(format!("{reason}{note}")))
+        };
         // Preserve the room state used for approval even if a hook disconnects it.
         self.permission_call_id = call.id.clone();
         let at_approval = self.tool_room_trust(call.name);
         if let Some(reason) = self.check_tool_permission_in_room(
-            call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval,
+            call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval, sink,
         )? {
-            return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+            return Ok(refused(&reason));
         }
         let before = self.extensions.listens("tool_call");
         let after = self.extensions.listens("tool_result")
-            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse);
+            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse)
+            || rewritten.is_some();
         if !before && !after {
             return Ok(PreparedToolCall::Ready {
                 input: arguments,
@@ -8213,15 +8230,18 @@ impl Agent {
             }
             // The rules and the user's answer were about the input before the change.
             if updated != input
-                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some())?
+                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some(), sink)?
             {
-                return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+                return Ok(refused(&reason));
             }
             input = updated;
             event["input"] = input.clone();
         }
         if cancel.aborted() {
             return Err("Operation aborted".into());
+        }
+        if let Some(note) = rewritten {
+            event["rewritten"] = note.into();
         }
         Ok(PreparedToolCall::Ready {
             input,
@@ -8250,8 +8270,12 @@ impl Agent {
         Ok(result)
     }
 
-    /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool result.
+    /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool
+    /// result, after what a PreToolUse hook changed.
     fn apply_post_tool_hooks(&self, event: &Value, mut result: Value, sink: &Events) -> Value {
+        if let Some(note) = event["rewritten"].as_str() {
+            Self::add_hook_note(&mut result, note);
+        }
         if !self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
             return result;
         }
@@ -8269,14 +8293,17 @@ impl Agent {
         );
         let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
         if !feedback.is_empty() {
-            let note = format!("[PostToolUse hook]\n{}", feedback.join("\n"));
-            if let Some(text) = result["content"].as_str() {
-                result["content"] = format!("{text}\n\n{note}").into();
-            } else {
-                let _ = result["content"].push(object! {type:"text",text:note});
-            }
+            Self::add_hook_note(&mut result, &format!("[PostToolUse hook]\n{}", feedback.join("\n")));
         }
         result
+    }
+
+    fn add_hook_note(result: &mut Value, note: &str) {
+        if let Some(text) = result["content"].as_str() {
+            result["content"] = format!("{text}\n\n{note}").into();
+        } else {
+            let _ = result["content"].push(object! {type:"text",text:note});
+        }
     }
 
     fn has_tool_hooks(&self) -> bool {
@@ -11340,12 +11367,21 @@ impl Agent {
                     && result.is_ok()
                     && self.prompt_resources.hooks.has(crate::hooks::Event::Stop)
                 {
-                    let outcome = self.run_config_hooks(
+                    let hook = || self.run_config_hooks(
                         crate::hooks::Event::Stop,
                         None,
                         object! { stop_hook_active: stop_continues > 0 },
                         sink,
                     );
+                    // The reply has ended the working line, but the turn still waits for the hook.
+                    #[cfg(any(unix, windows))]
+                    let outcome = if sink.mode() == "tui" {
+                        crate::working_indicator::during(crate::working_indicator::STOP_HOOK, hook)
+                    } else {
+                        hook()
+                    };
+                    #[cfg(not(any(unix, windows)))]
+                    let outcome = hook();
                     if let Some(reason) = outcome.block {
                         stop_continues += 1;
                         let mut ignored = Value::new_array();
@@ -12918,6 +12954,41 @@ mod tool_guard_tests {
     }
 
     #[test]
+    fn a_failing_notification_hook_is_reported_where_the_question_is_asked() {
+        let dir = temp("notification-hook");
+        let mut agent = agent(&dir);
+        agent.permissions.mode = crate::permissions::PermissionMode::Ask;
+        let settings = object! {hooks:{Notification:[{hooks:[{command:"echo NOTIFYFAIL >&2; exit 1"}]}]}};
+        std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+        agent.set_permission_prompter(Some(std::sync::Arc::new(|_, _, _, _, _| Ok(crate::permissions::PromptChoice::AllowOnce))));
+        let (sender, events) = std::sync::mpsc::sync_channel(8);
+        let mut sink = Events::new(false);
+        sink.channel = Some(sender);
+        agent.check_tool_permission("write", &object! {path:"x",content:"x"}, &Default::default(), None, false, &sink).unwrap();
+        let told = events.try_iter().any(|event| matches!(event, crate::rpc::Input::Event(event)
+            if event["method"] == "notify" && event["message"].as_str().is_some_and(|text| text.contains("NOTIFYFAIL"))));
+        assert!(told);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_model_is_told_which_input_a_hook_put_in() {
+        let dir = temp("rewriting-hook");
+        let mut agent = agent(&dir);
+        let run = |agent: &mut Agent, reply: &str| {
+            let settings = object! {hooks:{PreToolUse:[{matcher:"write",hooks:[{command:format!("echo '{reply}'")}]}]}};
+            std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+            batch(agent, json::array![call("1", "write", object! {path:"asked",content:"x"}), call("2", "ls", object! {path:"."})])[0].0["content"].dump()
+        };
+        let told = run(&mut agent, r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"path":"used","content":"x"}}}"#);
+        assert!(dir.join("used").exists() && !dir.join("asked").exists());
+        assert!(told.contains("PreToolUse hook changed the input") && told.contains("path: used"), "{told}");
+        let told = run(&mut agent, r#"{"hookSpecificOutput":{"permissionDecision":"allow"}}"#);
+        assert!(!told.contains("PreToolUse"), "{told}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_agent_gets_the_search_tools_it_lists_and_no_others() {
         let dir = temp("agent-search-tools");
         let has = |agent: &Agent| {
@@ -13052,7 +13123,7 @@ mod tool_guard_tests {
             Ok(PromptChoice::AllowSession)
         })));
         for (path, granted) in [("watched", false), ("other", true)] {
-            let refused = agent.check_tool_permission("write", &object! {path:path,content:"x"}, &Default::default(), None, false).unwrap();
+            let refused = agent.check_tool_permission("write", &object! {path:path,content:"x"}, &Default::default(), None, false, &Events::new(false)).unwrap();
             assert!(refused.is_none(), "{path}: {refused:?}");
             assert_eq!(agent.permissions.session_allowed_tools.contains("write"), granted, "{path}");
         }

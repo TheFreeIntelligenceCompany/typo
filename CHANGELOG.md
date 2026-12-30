@@ -13,6 +13,12 @@
 - **Fixed: a misspelled key in `permissions.json` is reported** at start, on `/permissions reload` and in `/permissions status`, with the rule it is in and what happens to that rule.
 - **Fixed: a question about an agent's multi-line command says that it has several lines,** not that it holds invisible characters.
 - **Fixed: `typo guide permissions` says that SSH private keys are refused to the file tools only.** A shell command that you allow can read them.
+- **Fixed: warnings and messages from `SessionStart`, `SessionEnd` and `Notification` hooks are shown.** The screen used to be painted over them. In the inline chat, `/new` also shows "New session started." again.
+- **Fixed: when a `PreToolUse` hook changes a tool call, the chat shows what it now uses,** and the model is told, so it no longer guesses why the output is different.
+- **Fixed: while a `Stop` hook runs, the working line says so,** with Esc to stop it. The screen used to look finished.
+- **Fixed: in `typo mcp serve`, a `typo_prompt` call refused for its model or thinking level no longer leaves an empty conversation** in `typo_sessions`.
+- **Fixed: in an editor, "MCP server not connected" starts on its own line,** not at the end of the reply.
+- **Fixed: the RPC guide says how to answer a confirm dialog** (`confirmed`) and how to dismiss any dialog (`cancelled`).
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

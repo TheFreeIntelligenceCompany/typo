@@ -210,13 +210,24 @@ pub(crate) fn strip_controls_keep_tabs(text: &str) -> String {
 
 thread_local! {
     static PENDING_NOTICES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
-    static IN_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static BETWEEN_TURNS: std::cell::Cell<BetweenTurns> = const { std::cell::Cell::new(BetweenTurns::No) };
 }
 
-/// The full screen is painted again when a command ends, which would wipe what an extension
-/// said while it ran.
-fn keep_command_notice(text: &str) {
-    if IN_COMMAND.get() {
+/// Whether this thread owns the chat between turns. A turn runs on a thread of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum BetweenTurns {
+    No,
+    Yes,
+    /// The inline chat is about to be cleared too: a session change draws it again, and quitting
+    /// leaves a clean screen.
+    Clearing,
+}
+
+/// Between turns the full screen is painted again (at start, when a command ends, when the
+/// session changes, on the way out), which would wipe what a hook or an extension just said.
+fn keep_notice_between_turns(fullscreen: bool, text: &str) {
+    let state = BETWEEN_TURNS.get();
+    if state == BetweenTurns::Clearing || fullscreen && state == BetweenTurns::Yes {
         emit_notice(true, strip_ansi_and_controls(text, true));
     }
 }
@@ -229,7 +240,7 @@ fn keep_command_notice(text: &str) {
 /// preventing repaints from wiping confirmation banners.
 pub(crate) fn emit_notice(fullscreen: bool, text: impl Into<String>) {
     let text = text.into();
-    if fullscreen {
+    if fullscreen || BETWEEN_TURNS.get() == BetweenTurns::Clearing {
         PENDING_NOTICES.with(|q| q.borrow_mut().push(text));
     } else {
         println!("{}", notice_block(&text));
@@ -296,6 +307,9 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
 /// Returns whether leaving the session stopped agents that were still working.
 fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<bool, Error> {
     let stopped = agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
+    if !sink.fullscreen() {
+        BETWEEN_TURNS.set(BetweenTurns::Clearing);
+    }
     run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
         agent.replace_session(next, reason, sink)
     })?;
@@ -5857,6 +5871,7 @@ pub fn run(
     #[cfg(unix)]
     let _signal_handle =
         crate::terminal::install_signal_handler(signal_cancel.clone(), false)?;
+    BETWEEN_TURNS.set(BetweenTurns::Yes);
     agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
         &sink,
@@ -5989,6 +6004,16 @@ pub fn run(
         std::sync::Arc::new(std::sync::Mutex::new(None));
     crate::modal::first_start_over();
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 && !crate::modal::quit_requested() {
+        // The new session's header clears the inline chat: draw it first, then what was said.
+        #[cfg(any(unix, windows))]
+        if BETWEEN_TURNS.replace(BetweenTurns::Yes) == BetweenTurns::Clearing {
+            editor.set_widget_host(agent.extension_commands().widget_host());
+            editor.sync_header();
+            editor.update_header(viewport_messages(&agent, fullscreen))?;
+        }
+        // Also what the start hooks, or a hook on a message that was not sent, said.
+        #[cfg(any(unix, windows))]
+        flush_notices(&mut editor);
         if let Ok(mut slot) = journal_bg_notice.lock()
             && let Some((path, msg)) = slot.take()
             && agent.session.as_ref().is_some_and(|s| s.path == path)
@@ -7004,8 +7029,6 @@ pub fn run(
         }
         let mut ran_turn = false;
         #[cfg(any(unix, windows))]
-        IN_COMMAND.set(true);
-        #[cfg(any(unix, windows))]
         let command = agent.extension_commands().resolve(&line).map(|(name, _)| format!("Running /{} · Esc to stop", printable(name)));
         #[cfg(any(unix, windows))]
         let handled = match command {
@@ -7022,8 +7045,6 @@ pub fn run(
             }
             None => agent.handle_prompt_command(&line, &mut sink),
         };
-        #[cfg(any(unix, windows))]
-        IN_COMMAND.set(false);
         #[cfg(any(unix, windows))]
         let result = match handled {
             // Local commands (e.g. /mcp, extension commands with custom UI) can open
@@ -7403,6 +7424,9 @@ pub fn run(
     }
     agent.drain_cache_warms();
     agent.note_agents_stopped_by_close();
+    if !agent.settings.exit_transcript || fullscreen {
+        BETWEEN_TURNS.set(BetweenTurns::Clearing);
+    }
     agent.session_event(
         json::object! {"type":"session_shutdown",reason:"quit"},
         &sink,
@@ -7438,6 +7462,9 @@ pub fn run(
     // stdin can reach EOF (or the terminal can disappear) before these final lines; a dead
     // stdout must not turn an ordinary quit into a panic.
     if !signalled {
+        for notice in PENDING_NOTICES.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+            let _ = writeln!(io::stdout(), "{}", strip_ansi_and_controls(&notice, true));
+        }
         let _ = writeln!(io::stdout(), "Bye from Typo!");
         if !stopped.is_empty() {
             let _ = writeln!(io::stdout(), "Stopped {}: {}", background_commands(stopped.len()), stopped.join(", "));
@@ -7523,6 +7550,19 @@ mod help_layout_tests {
         ];
         assert_eq!(typed_keys(typed(), true), b"a\x1b[200~\n\x1b[201~\x1b[200~x\r\x1b[201~");
         assert_eq!(typed_keys(typed(), false), b"a\r\x1b[200~x\r\x1b[201~\x1b\r\r");
+    }
+
+    #[test]
+    fn a_hook_message_outside_a_turn_waits_until_the_screen_is_drawn() {
+        let kept = |state, fullscreen| {
+            BETWEEN_TURNS.set(state);
+            keep_notice_between_turns(fullscreen, "hook failed");
+            PENDING_NOTICES.with(|q| std::mem::take(&mut *q.borrow_mut()))
+        };
+        assert_eq!(kept(BetweenTurns::Yes, true), ["hook failed"]);
+        assert_eq!(kept(BetweenTurns::Clearing, false), ["hook failed"]);
+        // Already in the chat: the inline one, or the thread of a turn.
+        assert!(kept(BetweenTurns::Yes, false).is_empty() && kept(BetweenTurns::No, true).is_empty());
     }
 
     #[test]

@@ -38,15 +38,15 @@ Standard input is one JSON object: `session_id`, `transcript_path`, `cwd`, `hook
 
 - Exit 0: continue. For `SessionStart` and `UserPromptSubmit`, plain standard output is added to the model's context.
 - Exit 2: block. Standard error is the reason.
-- Any other exit: a warning for the user; nothing is blocked.
+- Any other exit: a warning for the user; nothing is blocked. Warnings and `systemMessage` appear in the chat; those of `SessionEnd` appear in the terminal after Typo closes.
 - A JSON object on standard output (exit 0) can say more:
   - `{"decision": "block", "reason": "..."}` blocks.
-  - `{"hookSpecificOutput": {"permissionDecision": "allow" | "ask" | "deny", "permissionDecisionReason": "...", "updatedInput": {...}, "additionalContext": "..."}}` for `PreToolUse`: `allow` skips the approval prompt, `ask` forces it, `deny` refuses, `updatedInput` replaces the tool's arguments. A hook can never allow what a `deny` rule, the hard safety floor or the credential-file guard refuses, but its `allow` does skip the approval prompt, so only trusted projects' hooks should be able to say it.
+  - `{"hookSpecificOutput": {"permissionDecision": "allow" | "ask" | "deny", "permissionDecisionReason": "...", "updatedInput": {...}, "additionalContext": "..."}}` for `PreToolUse`: `allow` skips the approval prompt, `ask` forces it, `deny` refuses, `updatedInput` replaces all of the tool's arguments: the chat shows what changed, an approval prompt shows the new arguments, and the model is told with the tool's result. A hook can never allow what a `deny` rule, the hard safety floor or the credential-file guard refuses, but its `allow` does skip the approval prompt, so only trusted projects' hooks should be able to say it.
   - `{"systemMessage": "..."}` shows the user a message.
 
 Only the first 1 MiB of standard output is read, and you are told when more was written. A cut-off JSON reply to `PreToolUse` or `UserPromptSubmit` blocks, since what it decided cannot be known.
 
-A hook that fails to start, times out, or exits with anything but 0 or 2 does not block: it only warns. A security check must exit 2 to enforce anything. Commands for one event run at the same time. A command that runs past its `timeout` (default 60 seconds) is killed and reported. Stopping the turn (Esc or Ctrl+C) kills the hooks that are running, and a `PreToolUse` or `UserPromptSubmit` hook stopped that way blocks; in the chat the unsent message goes back into the message box. While sessions change (`/new`, `/resume`), `Esc` stops a `SessionStart` hook. `SessionEnd` hooks still run; a second Ctrl+C in `-p` mode ends them too. If hooks disagree the strictest wins (`deny`, then `ask`, then `allow`).
+A hook that fails to start, times out, or exits with anything but 0 or 2 does not block: it only warns. A security check must exit 2 to enforce anything. Commands for one event run at the same time. A command that runs past its `timeout` (default 60 seconds) is killed and reported. While a `Stop` hook runs, the working line says `Running your Stop hook`, and a message you enter waits. Stopping the turn (Esc or Ctrl+C) kills the hooks that are running, and a `PreToolUse` or `UserPromptSubmit` hook stopped that way blocks; in the chat the unsent message goes back into the message box. While sessions change (`/new`, `/resume`), `Esc` stops a `SessionStart` hook. `SessionEnd` hooks still run; a second Ctrl+C in `-p` mode ends them too. If hooks disagree the strictest wins (`deny`, then `ask`, then `allow`).
 
 ## Tips
 

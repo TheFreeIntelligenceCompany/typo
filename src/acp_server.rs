@@ -751,7 +751,7 @@ fn create_session(
 }
 
 /// Tells the editor about MCP servers it asked for and did not get: as session
-/// notices where the client shows them, else as a message.
+/// notices where the client shows them, else as a paragraph of its own after the reply.
 fn report_mcp_problems(
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     session_id: &str,
@@ -762,7 +762,7 @@ fn report_mcp_problems(
         let update = if notices {
             object! { sessionUpdate: "notice", severity: "warning", title: "MCP server not connected", description: problem.as_str() }
         } else {
-            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("MCP server not connected: {problem}\n") } }
+            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("\n\nMCP server not connected: {problem}\n") } }
         };
         emit_session_update(out, session_id, update);
     }
@@ -1596,6 +1596,25 @@ mod tests {
             }),
             PromptChoice::Deny
         );
+    }
+
+    #[test]
+    fn a_server_problem_is_its_own_paragraph_after_the_reply() {
+        struct Shared(Arc<Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(Shared(bytes.clone()))));
+        report_mcp_problems(&out, "s", false, &["bad: could not start".to_owned()]);
+        let frame = json::parse(String::from_utf8(bytes.lock().unwrap().clone()).unwrap().trim()).unwrap();
+        assert_eq!(frame["params"]["update"]["content"]["text"], "\n\nMCP server not connected: bad: could not start\n");
     }
 
     #[test]

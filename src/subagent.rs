@@ -2014,11 +2014,7 @@ impl SubagentManager {
             return (PromptChoice::Deny, None);
         }
         self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("waiting for your approval: {tool}")), on_update);
-        let shown = match (reason.trim(), why.trim()) {
-            (r, "") => r.to_owned(),
-            ("", w) => w.to_owned(),
-            (r, w) => format!("{r}\n{w}"),
-        };
+        let shown = answer::shown_reason(reason, &why);
         asking.store(true, Ordering::Relaxed);
         let choice = crate::permissions::prompt_child_approval(
             &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),

@@ -2843,6 +2843,21 @@ struct StreamText {
     thinking: bool,
     /// A second block of the same run of reasoning: no new heading.
     continuation: bool,
+    /// The terminal width `displayed` was laid out for.
+    width: usize,
+    /// Outside the viewport, `displayed` up to this byte is not drawn again: the window's
+    /// width changed since, or those rows may have scrolled away.
+    settled: usize,
+}
+
+/// How many rows of the message box and the lines above it are on screen outside the
+/// viewport. The editor sets it with each draw; the render thread reads it.
+pub(crate) static BOX_ROWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many rows above the message box are surely still on screen. A few are left out,
+/// as the box may grow before the rows are drawn again.
+fn rows_in_reach(height: usize) -> usize {
+    height.saturating_sub(BOX_ROWS.load(std::sync::atomic::Ordering::Relaxed) + 3)
 }
 
 impl StreamText {
@@ -2856,14 +2871,16 @@ impl StreamText {
             return Ok(());
         }
         let mut text = self.source.trim();
+        let (width, height) = super::terminal_dimensions();
+        let reach = (!VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)).then(|| rows_in_reach(height));
         // A table is laid out again with every row, and rows that scrolled off cannot
         // be redrawn: outside the viewport, a long one is printed once, when it ends.
         let mut held = None;
-        if streaming && !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        if let Some(reach) = reach.filter(|_| streaming) {
             // The prompt box below takes rows of the screen too.
-            let room = super::terminal_dimensions().1.saturating_sub(10).max(3);
+            let room = height.saturating_sub(10).min(reach).max(3);
             if let Some(start) = trailing_table(text)
-                && markdown.render(&text[start..], super::terminal_width(), "assistant", true).lines().count() > room
+                && markdown.render(&text[start..], width, "assistant", true).lines().count() > room
             {
                 let rows = text[start..].lines().count().saturating_sub(2);
                 text = held
@@ -2874,60 +2891,143 @@ impl StreamText {
         let rendered = if self.thinking {
             thinking_text(markdown, text, self.continuation, streaming)
         } else {
-            markdown.render(text, super::terminal_width(), "assistant", streaming)
+            markdown.render(text, width, "assistant", streaming)
         };
         let mut next = crate::width::normalize_terminal_text(&rendered).into_owned();
-        // Ended, so it reaches the screen as a row the next paint can move up to.
-        if held.is_some() && !next.ends_with('\n') {
-            next.push('\n');
+        // Not ended, so it shows above the message box until the table replaces it.
+        if held.is_some() {
+            next.truncate(next.trim_end_matches('\n').len());
         }
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
+        self.show(next, width, reach, out)
+    }
+
+    /// Bring the screen from `displayed` to `next`. `reach` is how many rows can be drawn
+    /// again, or `None` in the viewport, which keeps every row. What is above them stays as it
+    /// is, and `next` goes on after its last word: no words are lost or said twice.
+    fn show(&mut self, next: String, width: usize, reach: Option<usize>, out: &mut impl Write) -> io::Result<()> {
+        let resized = self.width != 0 && self.width != width;
+        self.width = width;
         if let Some(added) = next.strip_prefix(&self.displayed) {
             out.write_all(added.as_bytes())?;
-        } else {
-            let common_rows = self
-                .displayed
-                .split_inclusive('\n')
-                .zip(next.split_inclusive('\n'))
-                .take_while(|(old, new)| old == new && old.ends_with('\n'))
-                .map(|(old, _)| old.len())
-                .sum::<usize>();
-            let rows_up = self.displayed[common_rows..]
-                .bytes()
-                .filter(|&c| c == b'\n')
-                .count();
-            let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed. The
-            // fullscreen viewport keeps every row, so it can rewrite all of them; a
-            // width change re-wraps old rows, so capping there leaves stale rows.
-            let (rows_up, replacement) = {
-                let height = super::terminal_dimensions().1;
-                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-                    rows_up
-                } else {
-                    rows_up.min(height - 1)
-                };
-                let skip = rows_up - reachable;
-                let start = if skip == 0 {
-                    0
-                } else {
-                    replacement
-                        .match_indices('\n')
-                        .nth(skip - 1)
-                        .map_or(replacement.len(), |(pos, _)| pos + 1)
-                };
-                (reachable, &replacement[start..])
-            };
-            write!(out, "\r")?;
-            if rows_up > 0 {
-                write!(out, "\x1b[{rows_up}A")?;
+            self.displayed = next;
+            return Ok(());
+        }
+        let same = self
+            .displayed
+            .split_inclusive('\n')
+            .zip(next.split_inclusive('\n'))
+            .take_while(|(old, new)| old == new && old.ends_with('\n'))
+            .map(|(old, _)| old.len())
+            .sum::<usize>();
+        let from = match reach {
+            None => same,
+            Some(reach) => {
+                // The terminal wrapped its rows by itself, so none of them can be counted.
+                let reach = if resized { 0 } else { reach };
+                let first = self.displayed.rmatch_indices('\n').nth(reach).map_or(0, |(at, _)| at + 1);
+                same.max(first).max(self.settled)
             }
-            write!(out, "\x1b[J{replacement}")?;
+        };
+        let rows_up = self.displayed[from..].bytes().filter(|&c| c == b'\n').count();
+        write!(out, "\r")?;
+        if rows_up > 0 {
+            write!(out, "\x1b[{rows_up}A")?;
+        }
+        if from == same {
+            write!(out, "\x1b[J{}", &next[same..])?;
+        } else {
+            self.settled = after_words(&self.displayed[..from], &next);
+            write!(out, "\x1b[J{}", rest_of(&next, self.settled))?;
         }
         self.displayed = next;
         Ok(())
     }
+}
+
+/// The letters of `text`, each with the byte after it. Spaces, line breaks, styles and the
+/// lines of tables and quotes change with the width, so they do not count.
+fn letters(text: &str) -> Vec<(char, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(end) = crate::width::control_end(text.as_bytes(), at) {
+            at = end;
+            continue;
+        }
+        at += c.len_utf8();
+        if !filler(c) {
+            out.push((c, at));
+        }
+    }
+    out
+}
+
+fn filler(c: char) -> bool {
+    c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c)
+}
+
+/// Where `next` goes on after the words of `before`, an earlier layout of its start.
+fn after_words(before: &str, next: &str) -> usize {
+    if next.starts_with(before) {
+        return before.len();
+    }
+    let (old, new) = (letters(before), letters(next));
+    let same = old.iter().zip(&new).take_while(|(a, b)| a.0 == b.0).count();
+    let mut count = same;
+    // Text further up changed, such as a formula that is now complete: look for the last words.
+    const WORDS: usize = 24;
+    if same < old.len()
+        && let Some(last) = old.len().checked_sub(WORDS).map(|from| &old[from..])
+        && let Some(at) = new
+            .windows(WORDS)
+            .enumerate()
+            .filter(|(_, words)| words.iter().zip(last).all(|(a, b)| a.0 == b.0))
+            .map(|(at, _)| at + WORDS)
+            .min_by_key(|at| at.abs_diff(old.len()))
+    {
+        count = at;
+    }
+    let mut at = count.checked_sub(1).map_or(0, |last| new[last].1);
+    // As many line breaks as `before` ends with are on screen already.
+    let ends = before[old.last().map_or(0, |last| last.1)..].matches('\n').count().max(1);
+    let mut breaks = 0;
+    let mut look = at;
+    while breaks < ends && let Some(c) = next[look..].chars().next() {
+        if let Some(end) = crate::width::control_end(next.as_bytes(), look) {
+            look = end;
+            continue;
+        }
+        if !filler(c) {
+            if breaks == 0 {
+                at = look;
+            }
+            break;
+        }
+        look += c.len_utf8();
+        if c == '\n' {
+            breaks += 1;
+            at = look;
+        }
+    }
+    at
+}
+
+/// `text` from `at` on. In the middle of a row, it starts a row of its own with the same
+/// margin and styles. A table row cannot be split, so it is shown whole.
+fn rest_of(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map_or(0, |line| line + 1);
+    let head = &text[start..at];
+    let row = &text[start..text[at..].find('\n').map_or(text.len(), |end| at + end)];
+    let Some(&(first, end)) = letters(head).first() else { return text[start..].to_owned() };
+    let words = &row[end..];
+    if words.contains(['│', '┃']) {
+        return text[start..].to_owned();
+    }
+    let margin = &head[..end - first.len_utf8()];
+    let styles: String = styles().find_iter(&head[margin.len()..]).map(|style| style.as_str()).collect();
+    format!("{margin}{styles}{}", &text[at..])
 }
 
 /// Where the table that `text` ends in starts, if it ends in one.
@@ -3070,7 +3170,10 @@ impl Live {
         let up = rows(&above.displayed) + 2 + rows(&self.stream.displayed);
         crate::unicode::push_joined(&mut above.source, delta);
         // Rows that scrolled away can only be drawn again where the viewport keeps them.
-        if up >= super::terminal_dimensions().1 && !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        let (width, height) = super::terminal_dimensions();
+        if !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+            && (up > rows_in_reach(height) || [&*above, &self.stream].iter().any(|text| text.settled > 0 || text.width != width))
+        {
             return Ok(());
         }
         write!(out, "\r\x1b[{up}A\x1b[J")?;
@@ -4467,7 +4570,7 @@ mod renderer_text_tests {
         stream.paint(&markdown, &mut out, true).unwrap();
         let shown = String::from_utf8(std::mem::take(&mut out)).unwrap();
         assert!(shown.contains("Writing a table, 200 rows so far") && !shown.contains("ox"), "{shown}");
-        assert!(shown.ends_with('\n'), "an unended line stays off the screen and cannot be rewritten");
+        assert!(!shown.ends_with('\n'), "an ended line is printed and stays above the table: {shown:?}");
         stream.paint(&markdown, &mut out, false).unwrap();
         let shown = String::from_utf8(out).unwrap();
         assert!(shown.contains("No") && shown.contains("200") && !shown.contains("Writing a table"), "{shown}");
@@ -4530,6 +4633,66 @@ mod renderer_text_tests {
             assert_eq!(rows[3..], expected, "round {round}");
         }
         super::VIEWPORT_ACTIVE.store(false, Relaxed);
+    }
+
+    /// Outside the viewport, rows that scrolled away or were wrapped by the terminal stay as
+    /// they are: a reply streamed while the window is resized still says each word once.
+    #[test]
+    fn a_reply_longer_than_a_resized_window_is_shown_once() {
+        let numbers: String = (1001..1300).map(|n| format!("n{n} ")).collect();
+        let code: String = (0..30).map(|n| format!("    line{n} = [a{n}, b{n}]\n")).collect();
+        let table = "| One | Two |\n|---|---|\n| first cell | second cell |\n";
+        let text = format!("Now **bold {numbers}** and `code`:\n\n```\n{code}```\n\n{table}\n1. {numbers}\n2. end");
+        let letters = |text: &str| super::letters(text).iter().map(|letter| letter.0).collect::<String>();
+        let mut seed = 7usize;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+            (seed >> 8) % n
+        };
+        for round in 0..60 {
+            let markdown = Markdown::with_styles(true);
+            let mut stream = StreamText::default();
+            let (mut pending, mut rows) = (Vec::new(), Vec::new());
+            let (mut at, mut width) = (0, 80);
+            while at < text.len() {
+                at = (at + 1 + random(200)).min(text.len());
+                if random(4) == 0 {
+                    width = [44, 60, 80, 100][random(4)];
+                }
+                let next = markdown.render(&text[..at], width, "assistant", at < text.len());
+                stream.show(next, width, Some(5), &mut pending).unwrap();
+                let rewind = crate::turn_input::apply_progress_rewrites(&mut pending);
+                assert!(rewind <= 5, "round {round}: {rewind} rows up");
+                rows.truncate(rows.len() - rewind);
+                let end = pending.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                let done: Vec<u8> = pending.drain(..end).collect();
+                rows.extend(String::from_utf8(done).unwrap().lines().map(str::to_owned));
+            }
+            rows.push(String::from_utf8(pending).unwrap());
+            let shown = letters(&rows.join("\n"));
+            for n in 1001..1300 {
+                assert_eq!(shown.matches(&format!("n{n}")).count(), 2, "round {round}: n{n} in {shown}");
+            }
+            for n in 0..30 {
+                assert_eq!(shown.matches(&format!("line{n}=[a{n},b{n}]")).count(), 1, "round {round}: line {n} in {shown}");
+            }
+            assert_eq!(shown.matches("secondcell").count(), 1, "round {round}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_new_layout_goes_on_after_the_words_already_shown() {
+        let on = |before: &str, next: &str| super::rest_of(next, super::after_words(before, next));
+        assert_eq!(on(" one two\n three\n", " one two three four\n five"), " four\n five");
+        assert_eq!(on(" one\n\n", " one\n\n two"), " two");
+        // A finished formula further up is shorter than what was shown.
+        let long = "the quick brown fox jumps over the lazy dog";
+        assert_eq!(on(&format!(" \\frac{{a}}{{b}} {long}\n"), &format!(" a/b {long} again")), " again");
+        // Nothing to hold on to: rather say it again than lose it.
+        assert_eq!(on(" \\sum x\n", " total of x"), " total of x");
+        // Styles go on, and a table row is shown whole.
+        assert_eq!(on(" \x1b[1mbig\n", " \x1b[1mbig words\x1b[22m"), " \x1b[1mwords\x1b[22m");
+        assert_eq!(on("│ one │\n", "│ one two │\n"), "│ one two │\n");
     }
 
     /// A width change re-wraps rows already shown. In the viewport every changed row

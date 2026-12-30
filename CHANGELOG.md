@@ -25,6 +25,7 @@
 - **Fixed: `/aside off` also closes the answer box, and drops an answer still on its way.** The box says how to hide it.
 - **Fixed: the goal line shows `follow-up 2/8` once Typo has gone on by itself,** instead of `step 1/9` beside the task count.
 - **Fixed: switching from full screen to regular in `/settings` keeps the conversation on screen.**
+- **Fixed: in regular mode, a long reply is no longer repeated when you resize the window while it is written.** Lines already shown keep their line breaks, and the reply goes on in the new width.
 - **Fixed: in regular mode, making the window smaller no longer fills tmux's scrollback with copies of the message box** and the line above it.
 - **Fixed: if Typo is killed while `/undo` restores files, the next start in that folder says so.** `/undo back` then puts every file back as it was, also from a new session.
 - **Fixed: `/journal` knows what you took back with `/undo`,** so it no longer tells you to commit it.

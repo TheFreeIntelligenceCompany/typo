@@ -307,16 +307,18 @@ impl Hooks {
     pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
-        let rewind = if viewport {
-            apply_progress_rewrites(&mut stream)
-        } else {
-            0
-        };
+        let mut rewind = apply_progress_rewrites(&mut stream);
+        let mut output = Vec::new();
+        if !viewport && rewind > 0 {
+            // Text replaced before it was printed is gone already; the rows above are on screen.
+            output = format!("\r\x1b[{rewind}A\x1b[J").into_bytes();
+            rewind = 0;
+        }
         if finish {
             if !stream.is_empty() && !stream.ends_with(b"\n") {
                 stream.push(b'\n');
             }
-            let mut output = std::mem::take(&mut *stream);
+            output.append(&mut stream);
             let mut deferred = self.deferred.lock().unwrap();
             output.append(&mut deferred.0);
             deferred.1 = None;
@@ -328,7 +330,6 @@ impl Hooks {
             return (rewind, output);
         }
         self.shell.lock().unwrap().changed = false;
-        let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
         }

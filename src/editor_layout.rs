@@ -617,6 +617,10 @@ impl Frame {
         self.col = 0;
     }
 
+    pub(crate) fn rows(&self) -> usize {
+        self.rows
+    }
+
     pub fn clear(&self, out: &mut impl Write) -> io::Result<()> {
         self.move_to_top(out)?;
         out.write_all(ERASE_BELOW)

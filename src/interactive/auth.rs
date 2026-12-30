@@ -597,6 +597,20 @@ fn save_login(
     pre_persisted_freepi: bool,
 ) -> Result<(), Error> {
     resources::update_auth_json(dir, |doc| {
+        // One Codex account is saved as Pi saves it; only another account is recorded beside it.
+        if provider == crate::plan_usage::CODEX && crate::account_records::needs_records(doc, provider, stored) {
+            // Another ChatGPT account is kept beside the one in use, never put in its place silently.
+            crate::account_records::reconcile(doc, provider);
+            if doc[provider] != *previous && !(previous.is_null() && !doc[provider].is_object()) {
+                return Err("Credentials changed during sign-in. Sign in again to continue.".into());
+            }
+            // The same workspace and user updates that account; any other is added and used,
+            // with the previous one parked. One write, under this lock.
+            let mut next = stored.clone();
+            crate::connection::keep_extra_keys(previous, &mut next);
+            crate::account_records::add(doc, provider, &next, true)?;
+            return Ok(true);
+        }
         update_login_record(doc, provider, previous, stored, pre_persisted_freepi)?;
         Ok(true)
     })?;
@@ -1363,7 +1377,17 @@ pub(super) fn logout(agent: &mut Agent) -> Result<(), Error> {
 /// Asks, then forgets a provider's keys or sign-in. Its address and models stay.
 pub(super) fn remove_key(agent: &mut Agent, dir: &Path, auth: &Value, id: &str, name: &str, oauth: bool) -> Result<bool, Error> {
     let keys = crate::connection::key_count(&auth[id]);
-    let question = if oauth || crate::freepi::is_freepi_provider(id) {
+    // Codex: the account confirmed is named, and only it is signed out, by its id.
+    let codex = id == crate::plan_usage::CODEX;
+    let confirmed = codex.then(|| crate::account_records::read(dir, id).ok()).flatten().map(|doc| {
+        let accounts = crate::account_records::accounts(&doc, id);
+        let label = crate::accounts::label(name, &accounts, &accounts.active);
+        (crate::account_records::in_use(&doc, id), label, accounts.list.len() > 1)
+    });
+    let question = if let Some((_, label, others)) = &confirmed {
+        let rest = if *others { " Your other Codex accounts stay." } else { "" };
+        format!("Sign out of {label}? You can sign in again at any time.{rest}")
+    } else if oauth || crate::freepi::is_freepi_provider(id) {
         format!("Sign out of {name}? You can sign in again at any time.")
     } else if keys > 1 {
         format!("Remove all {keys} {name} keys? Typo forgets them. You can paste them again at any time.")
@@ -1379,10 +1403,17 @@ pub(super) fn remove_key(agent: &mut Agent, dir: &Path, auth: &Value, id: &str, 
         super::emit_notice(agent.settings.fullscreen, format!("{msg}{next}"));
         return Ok(true);
     }
-    resources::update_auth_json(dir, |doc| {
-        doc.remove(id);
-        Ok(true)
-    })?;
+    if let Some((account, ..)) = &confirmed {
+        crate::account_records::change(dir, id, |doc| crate::account_records::logout(doc, id, account.as_deref()))?;
+        if let Some(account) = account {
+            crate::plan_usage::forget(&crate::plan_usage::key(id, account));
+        }
+    } else {
+        resources::update_auth_json(dir, |doc| {
+            doc.remove(id);
+            Ok(true)
+        })?;
+    }
     super::provider_setup::keep_without_key(dir, id)?;
     let next = after_removal(agent, id)?;
     if oauth {

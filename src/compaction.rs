@@ -739,6 +739,36 @@ pub(crate) struct Hooks<'a, Start, Before, Route> {
     pub route: Route,
 }
 
+/// A custom message between a call and its result is otherwise a legal cut.
+/// Walk back to the matching call, including any other pairs the move crosses.
+/// Consume IDs at their nearest call so later turns can reuse them.
+fn keep_tool_pairs(rows: &[Row<'_>], mut cut: usize) -> usize {
+    let mut results = std::collections::HashMap::new();
+    for (i, (_, message)) in rows.iter().enumerate().rev() {
+        if i < cut && results.is_empty() {
+            break;
+        }
+        match message["role"].as_str() {
+            Some("toolResult") => {
+                if let Some(id) = message["toolCallId"].as_str() {
+                    results.entry(id).or_insert(i);
+                }
+            }
+            Some("assistant") => {
+                for call in message["content"].members().filter(|b| b["type"] == "toolCall") {
+                    if let Some(id) = call["id"].as_str()
+                        && results.remove(id).is_some_and(|end| end >= cut)
+                    {
+                        cut = cut.min(i);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    cut
+}
+
 pub fn checkpoint(
     session: &Session,
     connection: Option<&Connection>,
@@ -827,6 +857,7 @@ pub fn checkpoint(
             break;
         }
     }
+    cut = keep_tool_pairs(&rows, cut);
     let raw_index = branch
         .iter()
         .position(|e| e["id"] == rows[cut].0["id"])
@@ -1219,19 +1250,11 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn idle_checkpoint_preserves_recent_messages_without_a_model() {
-        let mut session = Session::memory(None).unwrap();
-        let old = "Inspect the original work. ".repeat(1200);
-        session.record(&object! {role:"user",content:old}).unwrap();
-        session
-            .record(&object! {role:"user",content:"Keep this recent question"})
-            .unwrap();
-        let recent = session.leaf_id().clone();
-        let result = checkpoint(
-            &session,
+    fn idle_checkpoint(session: &Session, keep: u64) -> Value {
+        checkpoint(
+            session,
             None,
-            &Settings::from_compaction(object! {keepRecentTokens:1}),
+            &Settings::from_compaction(object! {keepRecentTokens:keep}),
             "",
             &provider::Cancellation::default(),
             Hooks {
@@ -1242,7 +1265,19 @@ mod tests {
                 route: |conn: &Connection, _: &Value| Ok(conn.clone()),
             },
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    #[test]
+    fn idle_checkpoint_preserves_recent_messages_without_a_model() {
+        let mut session = Session::memory(None).unwrap();
+        let old = "Inspect the original work. ".repeat(1200);
+        session.record(&object! {role:"user",content:old}).unwrap();
+        session
+            .record(&object! {role:"user",content:"Keep this recent question"})
+            .unwrap();
+        let recent = session.leaf_id().clone();
+        let result = idle_checkpoint(&session, 1);
         assert_eq!(result["firstKeptEntryId"], recent);
         assert!(
             result["summary"]
@@ -1422,6 +1457,30 @@ mod tests {
                 .dump()
                 .contains("read the large file")
         );
+    }
+
+    #[test]
+    fn cut_keeps_a_tool_call_across_a_custom_progress_message() {
+        let mut session = Session::memory(None).unwrap();
+        user(&mut session, &"past ".repeat(4000));
+        user(&mut session, "read file");
+        let call = appended_message(
+            &mut session,
+            object! {role:"assistant",stopReason:"toolUse",content:json::array![
+                object! {type:"toolCall",id:"r",name:"read",arguments:{path:"one"}}
+            ]},
+        );
+        appended(
+            &mut session,
+            object! {type:"custom_message",customType:"progress",content:"progress",display:true},
+        );
+        appended_message(
+            &mut session,
+            object! {role:"toolResult",toolCallId:"r",toolName:"read",isError:false,
+                content:json::array![object! {type:"text",text:"result".repeat(1000)}]},
+        );
+        let result = idle_checkpoint(&session, 1000);
+        assert_eq!(result["firstKeptEntryId"], call);
     }
 
     // Upstream: session-context-edit.test.ts omitted-assistant recovery suffix.

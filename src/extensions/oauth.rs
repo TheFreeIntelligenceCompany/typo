@@ -254,15 +254,30 @@ pub fn token(
     dir: &Path,
     cancel: &Cancellation,
 ) -> Result<String, Error> {
+    token_for(provider, registrations, dir, cancel, None)
+}
+
+/// The token of the account `pin` names (id, name), or of the one in use without a pin.
+pub(crate) fn token_for(
+    provider: &str,
+    registrations: &ProviderRegistrations,
+    dir: &Path,
+    cancel: &Cancellation,
+    pin: Option<(&str, &str)>,
+) -> Result<String, Error> {
     token_with_validity(
         provider,
         registrations,
         dir,
         cancel,
         Validity::new(DEFAULT_MINIMUM_VALIDITY_MS),
+        pin,
     )?
     .ok_or_else(|| "OAuth provider returned an empty API key".into())
 }
+
+const CANCELLED: &str = "Request cancelled";
+
 
 pub(crate) fn credential_with_validity(
     provider: &str,
@@ -270,6 +285,7 @@ pub(crate) fn credential_with_validity(
     dir: &Path,
     cancel: &Cancellation,
     validity: Validity,
+    pin: Option<(&str, &str)>,
 ) -> Result<Value, Error> {
     let models = registrations.disk_config(dir);
     let gateway = crate::radius_catalog::gateway(provider, &models["providers"][provider])
@@ -297,12 +313,41 @@ pub(crate) fn credential_with_validity(
     // provider request and the write, so both implementations share one
     // rotation and a concurrent in-place Pi write cannot be read halfway.
     let (path, lock) = resources::lock_auth_json(dir, || cancel.aborted())?;
-    let mut credential = resources::auth_config(dir)?.remove(provider);
+    let mut doc = resources::auth_config(dir)?;
+    // Several accounts are Codex's alone; every other provider keeps its one record as before.
+    let accounts = provider == crate::plan_usage::CODEX;
+    if accounts {
+        crate::account_records::reconcile(&mut doc, provider);
+    }
+    // The account whose sign-in this is: the one the request's turn fixed, else the one in use.
+    // One that was removed since stops the request; another is never taken in its place.
+    let account = match pin {
+        _ if !accounts => None,
+        Some((id, name)) => {
+            if !crate::account_records::accounts(&doc, provider).list.iter().any(|a| a.id == id) {
+                return Err(crate::accounts::gone("Codex", id, name).into());
+            }
+            Some(id.to_owned())
+        }
+        None => crate::account_records::in_use(&doc, provider),
+    };
+    let mut credential = match &account {
+        Some(id) => crate::account_records::record(&doc, provider, id).clone(),
+        None => doc[provider].clone(),
+    };
     // The stored credential is not validated here: the JavaScript store only
     // requires an object record, and a token that is not due for refresh is
     // handed to the provider's toAuth unchanged. Only refreshed credentials
     // (which this process received from a provider) are validated.
     if expires_soon(&credential, validity.trigger()) {
+        // Once an exchange is sent, the old refresh token may be spent: each of Typo's own runs to
+        // its time limit (curl `--max-time`) whatever the request does meanwhile, and its new token
+        // is saved before a cancellation counts (`oauth_http::until_sent`). Before every further
+        // attempt, retry, delay or discovery request the request's cancellation counts. An
+        // extension's refresh runs as it did.
+        if cancel.aborted() {
+            return Err(CANCELLED.into());
+        }
         let refreshed = if let Some(gateway) = gateway {
             crate::radius_oauth::refresh(gateway, &credential, cancel)
         } else if openrouter {
@@ -322,22 +367,18 @@ pub(crate) fn credential_with_validity(
         } else {
             operation("oauth_refresh", &credential)
         };
-        let next = refreshed.map_err(|error| sign_in_again(error, provider))?;
-        let latest = resources::update_json_if_locked(
-            &lock,
-            &path,
-            "auth.json",
-            || resources::auth_config(dir),
-            |doc| {
-                // Preserve a new login or logout which completed during the provider callback.
-                if doc[provider] != credential {
-                    return Ok(false);
-                }
-                doc[provider] = next;
-                Ok(true)
-            },
-        )?;
-        credential = latest[provider].clone();
+        let next = match refreshed {
+            Err(_) if cancel.aborted() => return Err(CANCELLED.into()),
+            refreshed => refreshed.map_err(|error| sign_in_again(error, provider))?,
+        };
+        let latest = save_refreshed(dir, &path, &lock, provider, account.as_deref(), &credential, next)?;
+        credential = match &account {
+            Some(id) => crate::account_records::record(&latest, provider, id).clone(),
+            None => latest[provider].clone(),
+        };
+        if cancel.aborted() {
+            return Err(CANCELLED.into());
+        }
         if validity.required && expires_soon(&credential, validity.trigger()) {
             return Err(format!(
                 "OAuth refresh returned a token that expires too soon for {provider}"
@@ -348,14 +389,49 @@ pub(crate) fn credential_with_validity(
     Ok(credential)
 }
 
+/// Saves the answer of a refresh that was sent, under the auth lock the refresh holds: only the
+/// record it came from is written (Codex: the pinned account's, parked or in use), and a login
+/// or logout that happened meanwhile is kept. Returns the file as it is then.
+pub(crate) fn save_refreshed(
+    dir: &Path,
+    path: &Path,
+    lock: &resources::JsonLock,
+    provider: &str,
+    account: Option<&str>,
+    credential: &Value,
+    next: Value,
+) -> Result<Value, Error> {
+    let accounts = provider == crate::plan_usage::CODEX;
+    resources::update_json_if_locked(
+        lock,
+        path,
+        "auth.json",
+        || resources::auth_config(dir),
+        |doc| {
+            // Preserve a new login or logout which completed during the provider callback,
+            // and every other account's sign-in: only the record it came from is written.
+            if !accounts {
+                if doc[provider] != *credential {
+                    return Ok(false);
+                }
+                doc[provider] = next.clone();
+                return Ok(true);
+            }
+            crate::account_records::reconcile(doc, provider);
+            Ok(crate::account_records::write_back(doc, provider, account, credential, &next))
+        },
+    )
+}
+
 pub(crate) fn token_with_validity(
     provider: &str,
     registrations: &ProviderRegistrations,
     dir: &Path,
     cancel: &Cancellation,
     validity: Validity,
+    pin: Option<(&str, &str)>,
 ) -> Result<Option<String>, Error> {
-    let credential = credential_with_validity(provider, registrations, dir, cancel, validity)?;
+    let credential = credential_with_validity(provider, registrations, dir, cancel, validity, pin)?;
     let (descriptor, _) = registrations.describe_provider(dir, provider)?;
     let native = !registrations.has_extension_oauth(provider);
     // `toAuth` maps a falsy stored access value to an absent API key; other
@@ -399,6 +475,43 @@ fn sign_in_again(error: crate::Error, provider: &str) -> crate::Error {
 
 #[cfg(test)]
 mod refresh_hint_tests {
+    use crate::provider::Cancellation;
+
+    #[test]
+    fn another_providers_sign_in_is_read_and_written_back_as_one_record() {
+        // OpenRouter's refresh keeps its record as it is, so the whole path runs without a server.
+        let dir = std::env::temp_dir().join(format!("typo-oauth-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = json::object! {"type":"oauth",access:"made-up-access",refresh:"made-up-refresh",expires:1};
+        std::fs::write(dir.join("auth.json"), json::object! {openrouter: record.clone()}.dump()).unwrap();
+        for _ in 0..2 {
+            let got = super::credential_with_validity("openrouter", &Default::default(), &dir, &Cancellation::default(), super::Validity::new(0), None).unwrap();
+            assert_eq!(got, record, "found again after it was due and written back");
+        }
+        // No account bookkeeping is added for it: only Codex has several accounts.
+        let saved = json::parse(&std::fs::read_to_string(dir.join("auth.json")).unwrap()).unwrap();
+        assert!(!saved.has_key(crate::account_records::PARKED), "{saved}");
+        let mut doc = saved.clone();
+        assert!(!crate::account_records::reconcile(&mut doc, "openrouter") && doc == saved);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_stopped_request_sends_no_refresh_of_any_built_in_provider() {
+        // Stopped before: nothing is sent, so nothing can be spent, and it says so at once.
+        let stopped = Cancellation::default();
+        stopped.abort();
+        let record = json::object! {"type":"oauth",access:"made-up-access",refresh:"made-up-refresh",expires:1,clientId:"made-up-client"};
+        let started = std::time::Instant::now();
+        for refresh in [crate::kimi_oauth::refresh, crate::copilot_oauth::refresh, crate::xai_oauth::refresh,
+            crate::meta_oauth::refresh, crate::chatgpt_oauth::refresh, crate::codex_oauth::refresh] {
+            assert!(refresh(&record, &stopped).is_err());
+        }
+        assert!(crate::radius_oauth::refresh("127.0.0.1:9", &record, &stopped).is_err());
+        assert!(started.elapsed() < std::time::Duration::from_secs(1), "no request was started");
+    }
+
     #[test]
     fn a_refused_refresh_names_the_command_to_run() {
         let said = |error: &str| super::sign_in_again(error.into(), "openai-codex").to_string();

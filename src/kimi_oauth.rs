@@ -47,7 +47,7 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
         let reply = request(
             "token",
             &[("grant_type", "refresh_token"), ("refresh_token", refresh)],
-            || cancel.aborted(),
+            oauth_http::until_sent(|| cancel.aborted()),
         );
         let (status, body) = match reply {
             Err(_) if attempt < 3 && !cancel.aborted() => continue,

@@ -18,7 +18,7 @@ pub(crate) fn lock_shared(path: &Path) -> Result<Option<fs::File>, Error> {
 
 #[cfg(not(unix))]
 pub(crate) fn lock_shared(path: &Path) -> Result<Option<fs::File>, Error> {
-    lock(path, false)
+    std_lock(path, false, true)
 }
 
 /// Take an exclusive lock on `path` (created if need be, mode 0600). With `wait` it blocks until the
@@ -38,8 +38,26 @@ pub(crate) fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
 }
 
 #[cfg(not(unix))]
-pub(crate) fn lock(path: &Path, _wait: bool) -> Result<Option<fs::File>, Error> {
-    Ok(Some(fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?))
+pub(crate) fn lock(path: &Path, wait: bool) -> Result<Option<fs::File>, Error> {
+    std_lock(path, wait, false)
+}
+
+/// [`lock`] and [`lock_shared`] where there is no `flock`: std's own file locks (`LockFileEx` on
+/// Windows), with the same meaning. Built everywhere so that its tests run on every system.
+#[cfg_attr(unix, allow(dead_code))]
+fn std_lock(path: &Path, wait: bool, shared: bool) -> Result<Option<fs::File>, Error> {
+    let file = fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
+    let taken = match (wait, shared) {
+        (true, false) => file.lock().map_err(fs::TryLockError::Error),
+        (true, true) => file.lock_shared().map_err(fs::TryLockError::Error),
+        (false, false) => file.try_lock(),
+        (false, true) => file.try_lock_shared(),
+    };
+    match taken {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 /// Write `bytes` to `path` through a temporary file in the same folder, so a reader never sees a
@@ -75,6 +93,23 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_lock_without_flock_really_locks() {
+        let dir = std::env::temp_dir().join(format!("typo-std-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("accounts.lock");
+        let held = std_lock(&path, false, false).unwrap().expect("free");
+        assert!(std_lock(&path, false, false).unwrap().is_none(), "a second holder waits");
+        assert!(std_lock(&path, false, true).unwrap().is_none(), "a shared one too");
+        drop(held);
+        let shared = std_lock(&path, false, true).unwrap().expect("free again");
+        assert!(std_lock(&path, false, true).unwrap().is_some(), "shared holders share");
+        assert!(std_lock(&path, false, false).unwrap().is_none());
+        drop(shared);
+        assert!(std_lock(&path, true, false).unwrap().is_some(), "waiting takes it once free");
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn writes_are_complete_private_and_replace_the_old_file() {

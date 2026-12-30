@@ -38,6 +38,15 @@ pub(crate) fn form_response(
     crate::mcp::post_cancellable(&config, cancel)
 }
 
+/// What one token exchange of a refresh is given to stop on: `cancelled` counts when it is
+/// asked first, right before the exchange is sent, and never after, so an exchange that was
+/// sent runs to its time limit and the token it brings back is saved. Every further attempt,
+/// retry, delay or discovery request asks the request's own cancellation again.
+pub(crate) fn until_sent(mut cancelled: impl FnMut() -> bool) -> impl FnMut() -> bool {
+    let mut asked = false;
+    move || !std::mem::replace(&mut asked, true) && cancelled()
+}
+
 pub(crate) fn wait(
     duration: std::time::Duration,
     mut cancel: impl FnMut() -> bool,
@@ -104,6 +113,15 @@ pub(crate) fn callback_request(stream: impl Read) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sent_exchange_is_never_stopped_but_one_not_yet_sent_is() {
+        let mut stopped = super::until_sent(|| true);
+        assert!(stopped(), "asked before sending: the cancellation counts");
+        assert!(!stopped(), "after sending: it runs to its end");
+        let mut running = super::until_sent(|| false);
+        assert!(!running() && !running());
+    }
+
     use std::io::{Read, Write};
 
     #[test]

@@ -12,7 +12,7 @@ use crate::connection::Connection;
 use crate::events::Events;
 use crate::harness::process;
 use json::{JsonValue as Value, object};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -292,6 +292,11 @@ fn digest_all(messages: &[Value]) -> u64 {
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) struct Known {
     session: String,
+    /// The account whose folder holds the conversation; `accounts::FIRST` in older entries.
+    pub(crate) account: String,
+    /// The config folder Claude Code kept it in; empty in older entries, which were the first
+    /// account's.
+    pub(crate) folder: String,
     /// The messages Claude was sent.
     count: usize,
     sent: u64,
@@ -316,6 +321,8 @@ impl Known {
         object! {
             sessionId: self.session.as_str(), messages: self.count, sent: format!("{:016x}", self.sent),
             reply: self.reply.map(|reply| format!("{reply:016x}")),
+            account: self.account.as_str(),
+            folder: self.folder.as_str(),
         }
     }
 
@@ -324,8 +331,38 @@ impl Known {
         Some(Self {
             session: data["sessionId"].as_str()?.to_owned(), count: data["messages"].as_usize()?,
             sent: number(&data["sent"])?, reply: number(&data["reply"]),
+            account: data["account"].as_str().filter(|id| !id.is_empty()).unwrap_or(crate::accounts::FIRST).to_owned(),
+            folder: data["folder"].as_str().unwrap_or_default().to_owned(),
         })
     }
+}
+
+/// The conversation to continue on `account`: only that account's own, never one from another
+/// folder. The one that was in use is kept for when its account is chosen again.
+/// Only one kept in this very folder is continued: an account id alone is not enough, as the
+/// first account's folder comes from the environment and can differ between runs.
+pub(crate) fn known_for(known: &mut Option<Known>, earlier: &mut BTreeMap<String, Known>, account: &str, folder: &str) {
+    if known.as_ref().is_some_and(|known| known.account != account)
+        && let Some(previous) = known.take()
+    {
+        earlier.insert(previous.account.clone(), previous);
+    }
+    if known.is_none() {
+        *known = earlier.remove(account);
+    }
+    let same = |known: &Known| known.folder == folder || known.folder.is_empty() && known.account == crate::accounts::FIRST;
+    if known.as_ref().is_some_and(|known| !same(known)) {
+        *known = None;
+    }
+}
+
+/// The folder Claude Code keeps an account's conversations in: its own, or the environment's
+/// `CLAUDE_CONFIG_DIR`, or `~/.claude`.
+pub(crate) fn effective_folder(config: Option<&Path>) -> String {
+    config.map(Path::to_path_buf)
+        .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from))
+        .or_else(|| crate::path_input::home_dir().map(|home| home.join(".claude")))
+        .map(|dir| dir.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 /// Messages Claude Code never had, as one message: what was said, then what the user says now.
@@ -383,13 +420,41 @@ fn handed_over(messages: &[Value]) -> Vec<Value> {
     content
 }
 
-fn about(seconds: u64) -> String {
+pub(crate) fn about(seconds: u64) -> String {
     let (count, unit) = match seconds.div_ceil(60) {
         minutes @ ..=90 => (minutes, "minute"),
         minutes @ ..=2880 => (minutes.div_ceil(60), "hour"),
         minutes => (minutes.div_ceil(1440), "day"),
     };
     format!("about {count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// How the message about a reached limit begins.
+pub(crate) const LIMIT_REACHED: &str = "Claude Code has reached its";
+
+/// Whether a failed reply's message says the account in use reached its limit.
+pub(crate) fn is_limit(message: &str) -> bool {
+    message.contains(LIMIT_REACHED)
+}
+
+/// Another Claude account to offer when `current`, the request's account, is at its limit; see
+/// [`crate::accounts::other_account_at_limit`].
+pub(crate) fn other_account_at_limit(current: Option<&str>) -> Option<(String, Option<String>)> {
+    let mut accounts = crate::accounts::claude(&crate::resources::agent_dir().ok()?);
+    if let Some(id) = current {
+        accounts.active = id.to_owned();
+    }
+    crate::accounts::other_account_at_limit(PROVIDER, "Claude", &accounts, |id| status_of(id).is_some_and(|status| !status.signed_in))
+}
+
+/// The user chose another Claude account: it is used from the next message.
+pub(crate) fn use_account(id: &str) -> Result<(), Error> {
+    let dir = crate::resources::agent_dir()?;
+    crate::accounts::change(&dir, PROVIDER, |accounts| {
+        if accounts.choose(id) { Ok(()) } else { Err("That Claude account is no longer saved.".into()) }
+    })?;
+    read_limits_soon();
+    Ok(())
 }
 
 /// Why a request failed, in plain words. `limit` is the last `rate_limit_info` Claude Code sent.
@@ -419,7 +484,7 @@ pub(crate) fn plain_error(text: &str, limit: &Value) -> String {
             // Claude Code's own sentence names the time when the event did not.
             None => text.trim().to_owned(),
         };
-        return format!("Claude Code has reached its {which}usage limit. {reset} You can go on with another model from /model.");
+        return format!("{LIMIT_REACHED} {which}usage limit. {reset} You can go on with another model from /model.");
     }
     if text.trim().is_empty() { "Claude Code could not answer.".to_owned() } else { text.trim().to_owned() }
 }
@@ -429,6 +494,8 @@ pub(crate) struct Host {
     cwd: PathBuf,
     claude: Option<Claude>,
     pub(crate) known: Option<Known>,
+    /// Conversations of other accounts, for when one of them is chosen again.
+    pub(crate) earlier: BTreeMap<String, Known>,
     /// Claude Code keeps the conversation too, so that it can be continued after a restart.
     saved: bool,
     /// The last request came to an end that Claude Code reported itself.
@@ -441,13 +508,14 @@ pub(crate) type Shared = Arc<Mutex<Host>>;
 
 impl Host {
     pub(crate) fn new(cwd: PathBuf, saved: bool, edits: usize) -> Self {
-        Self { cwd, claude: None, known: None, saved, settled: false, edits }
+        Self { cwd, claude: None, known: None, earlier: BTreeMap::new(), saved, settled: false, edits }
     }
 
     /// After an edit of an earlier message, Claude is given the conversation again.
     pub(crate) fn edited(&mut self, edits: usize) {
         if std::mem::replace(&mut self.edits, edits) != edits {
             self.known = None;
+            self.earlier.clear();
             self.claude = None;
         }
     }
@@ -462,7 +530,12 @@ impl Host {
         let prompt = request["system"].members().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n\n");
         let tools = mcp_tools(&request["tools"]);
         let args = arguments(conn, self.saved);
-        let use_key = billing()?;
+        // The account this request's turn fixed; one removed since stops it, it is never replaced.
+        let account = crate::accounts::claude_account(&crate::resources::agent_dir()?, conn.accounts.pin(PROVIDER))?;
+        // What pays is asked about the first account only: an added folder never has the key.
+        let use_key = if account.dir.is_some() { None } else { billing()? };
+        let config = account.dir.clone();
+        known_for(&mut self.known, &mut self.earlier, &account.id, &effective_folder(config.as_deref()));
         let start = self.known.as_ref().and_then(|known| known.unseen(messages));
         let new = &messages[start.unwrap_or(0)..];
         let is_result = |block: &&Value| block["type"] == "tool_result";
@@ -473,7 +546,8 @@ impl Host {
         let fits = start.is_some() && only_user && self.claude.as_mut().is_some_and(|claude| {
             // A new thinking level or another payer waits for the end of a turn whose calls are open: a restart
             // would leave them without a result.
-            claude.alive() && claude.prompt == prompt && (claude.args == args && claude.use_key == use_key || !claude.open.is_empty() && claude.model == conn.model)
+            // Another account chosen since: a running reply kept its account, the next one starts anew.
+            claude.alive() && claude.config == config && claude.prompt == prompt && (claude.args == args && claude.use_key == use_key || !claude.open.is_empty() && claude.model == conn.model)
                 && results.len() == claude.open.len() && claude.open.iter().all(|id| results.contains_key(id))
         });
         if fits && let Some(claude) = &mut self.claude {
@@ -488,12 +562,14 @@ impl Host {
         self.claude = None;
         // A resumed conversation says that a call without a result was interrupted, and Claude runs
         // it again. Typo's own record has the call and its result.
+        // What was said elsewhere since, through another model or account, is handed over on
+        // top of the resumed conversation.
         if start.is_none() || !results.is_empty() {
             self.known = None;
         }
         let new = if self.known.is_none() { messages } else { new };
         let resume = self.known.as_ref().map(|known| known.session.as_str());
-        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume)?;
+        let mut claude = Claude::start(&self.cwd, &conn.model, args, use_key, prompt, tools, resume, Some(&account))?;
         claude.wait_until_ready(sink)?;
         claude.say(if only_user && results.is_empty() { said } else { handed_over(new) })?;
         self.claude = Some(claude);
@@ -598,6 +674,10 @@ fn billing() -> Result<Option<bool>, Error> {
 /// Claude Code asks this in its own terminal and not when a program starts it: there a key in
 /// the environment always pays. Asked once, before the first message. `false`: do not send.
 pub(crate) fn choose_sign_in() -> Result<bool, Error> {
+    // Only the first account has the terminal's key to choose.
+    if in_use_id() != crate::accounts::FIRST {
+        return Ok(true);
+    }
     ask_payer(false)
 }
 
@@ -622,20 +702,32 @@ pub(crate) fn ask_payer(again: bool) -> Result<bool, Error> {
             settings[USE_KEY] = key.into();
             Ok(())
         })?;
-        crate::plan_usage::forget(PROVIDER);
+        // What pays changed for the account in use: its figures only.
+        crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, &in_use_id()));
         read_limits_soon();
     }
     Ok(true)
 }
 
-/// When a key in the terminal could pay: the answer saved about it, if any.
+/// When a key in the terminal could pay for the account in use: the answer saved about it, if any.
 pub(crate) fn payer_choice() -> Option<Option<bool>> {
-    key_in_env().map(|_| use_key().ok().flatten())
+    payer_choice_for(&in_use_id())
 }
 
-/// Who pays for Claude Code, as it said itself the last time it ran in this process.
-/// With the answer it ran under: after another answer nobody knows yet.
-static PAYER: Mutex<Option<(Payer, Option<bool>)>> = Mutex::new(None);
+/// The same for account `id`: only the first account has the terminal's key to choose; an added
+/// folder is signed in by its folder alone, so it never offers it.
+pub(crate) fn payer_choice_for(id: &str) -> Option<Option<bool>> {
+    (id == crate::accounts::FIRST).then(key_in_env).flatten().map(|_| use_key().ok().flatten())
+}
+
+/// The answer about the terminal's key that account `id` runs under: an added folder has none.
+fn answer_for(id: &str) -> Option<bool> {
+    if id == crate::accounts::FIRST { use_key().ok().flatten() } else { None }
+}
+
+/// Who pays for Claude Code, per account, as it said itself the last time it ran for that
+/// account in this process. With the answer it ran under: after another answer nobody knows yet.
+static PAYER: Mutex<BTreeMap<String, (Payer, Option<bool>)>> = Mutex::new(BTreeMap::new());
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Payer { Subscription, ApiKey, Cloud }
@@ -654,31 +746,49 @@ impl Payer {
         }
     }
 
-    fn note(payer: Option<Self>) {
-        // It may be another account than before.
-        crate::plan_usage::forget(PROVIDER);
-        let answer = use_key().ok().flatten();
-        *PAYER.lock().unwrap_or_else(|e| e.into_inner()) = payer.map(|payer| (payer, answer));
+    /// What account `id` said pays; another sign-in than before forgets that account's figures.
+    fn note(id: &str, payer: Self) {
+        let answer = answer_for(id);
+        let before = PAYER.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_owned(), (payer, answer));
+        if before != Some((payer, answer)) {
+            crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+        }
     }
 }
 
-fn payer() -> Option<Payer> {
-    let known = *PAYER.lock().unwrap_or_else(|e| e.into_inner());
-    known.filter(|(_, answer)| use_key().is_ok_and(|now| now == *answer)).map(|(payer, _)| payer)
+impl Payer {
+    /// The account did not say: what pays for it is not known.
+    fn forget(id: &str) {
+        if PAYER.lock().unwrap_or_else(|e| e.into_inner()).remove(id).is_some() {
+            crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+        }
+    }
 }
 
-/// Whether replies cost the user money per token, so that the spending limit covers them.
-pub(crate) fn billed() -> bool {
-    match payer() {
+fn payer_of(id: &str) -> Option<Payer> {
+    let known = PAYER.lock().unwrap_or_else(|e| e.into_inner()).get(id).copied();
+    known.filter(|(_, answer)| answer_for(id) == *answer).map(|(payer, _)| payer)
+}
+
+/// Whether account `id`'s replies cost money per token: what it said last, else what its
+/// environment would do.
+fn billed_for(id: &str, said: Option<Payer>) -> bool {
+    match said.or_else(|| payer_of(id)) {
         Some(payer) => payer != Payer::Subscription,
-        // It has not run yet: a cloud account or a key pays unless the user said otherwise.
-        None => cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false),
+        // It has not run yet: on the first account a cloud account or a key pays unless the user
+        // said otherwise; an added folder has the terminal's key and cloud switches left out.
+        None => id == crate::accounts::FIRST && (cloud(in_env) || key_in_env().is_some() && use_key().ok().flatten() != Some(false)),
     }
 }
 
-/// Who pays, for the footer and for the price column of `/model`.
+/// Whether the account in use's replies cost the user money per token, for the footer and the page.
+pub(crate) fn billed() -> bool {
+    billed_for(&in_use_id(), None)
+}
+
+/// Who pays for the account in use, for the footer and for the price column of `/model`.
 pub(crate) fn paid_by() -> (&'static str, &'static str) {
-    match payer() {
+    match payer_of(&in_use_id()) {
         Some(Payer::Subscription) => ("Claude subscription", "your subscription"),
         Some(Payer::ApiKey) => ("Claude API key", "your API key"),
         Some(Payer::Cloud) => ("Claude cloud account", "your cloud account"),
@@ -731,6 +841,12 @@ pub(crate) fn after_read(empty: bool, retries: u8) -> (Duration, u8) {
     if empty && retries < LIMITS_RETRIES { (LIMITS_RETRY, retries + 1) } else { (LIMITS_EVERY, 0) }
 }
 
+/// Whether an account gives no limits: it was asked again as often as it is, and the answer
+/// still had none. Asked once a minute after that, as any account.
+pub(crate) fn gave_no_limits(empty: bool, retries: u8) -> bool {
+    empty && retries >= LIMITS_RETRIES
+}
+
 /// Whether a `get_usage` answer has limits but did not give them.
 fn limits_withheld(answer: &Value) -> bool {
     answer["rate_limits_available"] == true && answer["rate_limits"].is_null()
@@ -754,28 +870,49 @@ struct Limits {
     /// Until the next read, and how often it was asked again for limits it withheld.
     wait: Option<Duration>,
     retries: u8,
+    /// Every answer, also after asking again, had no limits.
+    none_given: bool,
 }
 
-static LIMITS: Mutex<Limits> = Mutex::new(Limits { checked: None, read: None, running: None, wait: None, retries: 0 });
+/// By account id: the reads of each account are timed, retried and stopped on their own.
+static LIMITS: Mutex<BTreeMap<String, Limits>> = Mutex::new(BTreeMap::new());
+/// At most this many `claude` read limits at once.
+const LIMITS_AT_ONCE: usize = 2;
 
 /// Claude Code withheld its limits, and Typo is about to ask again.
 pub(crate) fn limits_withheld_now() -> bool {
-    limits().retries > 0
+    limits().get(&in_use_id()).is_some_and(|state| state.retries > 0)
+}
+
+fn in_use_id() -> String {
+    crate::resources::agent_dir().map(|dir| crate::accounts::claude_in_use(&dir).id).unwrap_or_else(|_| crate::accounts::FIRST.into())
 }
 
 /// Read again as soon as the page asks, as after a new answer about what pays.
 pub(crate) fn read_limits_soon() {
-    let mut state = limits();
-    (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+    for state in limits().values_mut() {
+        (state.checked, state.read, state.wait, state.retries) = (None, None, None, 0);
+    }
 }
 
-fn limits() -> std::sync::MutexGuard<'static, Limits> {
+fn limits() -> std::sync::MutexGuard<'static, BTreeMap<String, Limits>> {
     LIMITS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether Claude Code gives no limits for account `id`, after asking again.
+pub(crate) fn no_limits_given(id: &str) -> bool {
+    limits().get(id).is_some_and(|state| state.none_given) && crate::plan_usage::all().iter().all(|(key, _)| *key != crate::plan_usage::key(PROVIDER, id))
 }
 
 /// Whether the limits are being read now.
 pub(crate) fn reading_limits() -> bool {
-    limits().running.as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+    limits().values().any(Limits::running)
+}
+
+impl Limits {
+    fn running(&self) -> bool {
+        self.running.as_ref().is_some_and(|(_, thread)| !thread.is_finished())
+    }
 }
 
 /// Whether Claude Code has run in Typo before: it left the models it reported.
@@ -785,25 +922,41 @@ pub(crate) fn ran_before() -> bool {
 
 /// Read the limits in the background, while `/provider` is open. `in_use` is the model in use
 /// when Claude Code is the provider in use. Nothing is sent but `initialize` and `get_usage`.
+/// Every Claude account is read on its own: at most two at once, each at most once a minute,
+/// and only accounts the user added or, for the first, has used in Typo.
 pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
-    let mut state = limits();
-    let running = state.running.as_ref().is_some_and(|(_, thread)| !thread.is_finished());
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    let accounts = crate::accounts::claude(&dir);
+    let mut all = limits();
+    // Accounts the user removed stop being read.
+    all.retain(|id, state| accounts.list.iter().any(|account| &account.id == id) || state.running());
+    for account in &accounts.list {
+        if all.values().filter(|state| state.running()).count() >= LIMITS_AT_ONCE {
+            return;
+        }
+        let state = all.entry(account.id.clone()).or_default();
+        refresh_account(&dir, cwd, account, in_use.filter(|_| account.id == accounts.active), offline, state);
+    }
+}
+
+fn refresh_account(dir: &Path, cwd: &Path, account: &crate::accounts::Account, in_use: Option<&str>, offline: bool, state: &mut Limits) {
+    let running = state.running();
     if running || state.checked.is_some_and(|at| at.elapsed() < LIMITS_CHECK) {
         return;
     }
     state.checked = Some(Instant::now());
-    let Ok(dir) = crate::resources::agent_dir() else { return };
     let answer = use_key().ok().flatten();
+    let added = account.id != crate::accounts::FIRST;
     let check = LimitsCheck {
         installed: installed(),
         in_use: in_use.is_some(),
-        ran_before: dir.join(CACHE).is_file(),
-        unanswered_key: key_in_env().is_some() && answer.is_none(),
+        ran_before: added || dir.join(CACHE).is_file(),
+        unanswered_key: !added && key_in_env().is_some() && answer.is_none(),
         offline: crate::resources::offline(offline),
-        billed: billed(),
+        billed: billed_for(&account.id, None),
         running,
         read_ago: state.read.map(|at| at.elapsed()),
-        figures_ago: crate::plan_usage::updated(PROVIDER).map(|at| at.elapsed()),
+        figures_ago: crate::plan_usage::updated(&crate::plan_usage::key(PROVIDER, &account.id)).map(|at| at.elapsed()),
         wait: state.wait,
     };
     if !may_read_limits(&check) {
@@ -811,7 +964,7 @@ pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
     }
     // The model changes nothing here; a normal request names one too.
     let model = in_use.map(str::to_owned).unwrap_or_else(|| {
-        cache(&dir)["models"].members().filter_map(|m| m["value"].as_str()).find(|id| *id != "default").unwrap_or("sonnet").to_owned()
+        cache(dir)["models"].members().filter_map(|m| m["value"].as_str()).find(|id| *id != "default").unwrap_or("sonnet").to_owned()
     });
     state.read = Some(Instant::now());
     if let Some((_, thread)) = state.running.take() {
@@ -820,21 +973,23 @@ pub(crate) fn refresh_limits(cwd: &Path, in_use: Option<&str>, offline: bool) {
     let cancel = crate::provider::Cancellation::default();
     let stop = cancel.clone();
     let cwd = cwd.to_path_buf();
-    let thread = std::thread::spawn(move || read_limits(&cwd, &model, answer, &cancel));
+    let account = account.clone();
+    let thread = std::thread::spawn(move || read_limits(&cwd, &model, answer, &cancel, &account));
     state.running = Some((stop, thread));
 }
 
 /// The page closed: the read stops, and the program is stopped and reaped in the background.
 pub(crate) fn stop_limits() {
-    if let Some((stop, _)) = &limits().running {
+    STATUS_STOP.store(true, std::sync::atomic::Ordering::SeqCst);
+    for (stop, _) in limits().values().filter_map(|state| state.running.as_ref()) {
         stop.abort();
     }
 }
 
 /// Typo is leaving: wait until the program has been stopped and reaped.
 pub(crate) fn end_limits() {
-    let running = limits().running.take();
-    if let Some((stop, thread)) = running {
+    let running: Vec<_> = limits().values_mut().filter_map(|state| state.running.take()).collect();
+    for (stop, thread) in running {
         stop.abort();
         let _ = thread.join();
     }
@@ -850,8 +1005,8 @@ fn limit_arguments(model: &str) -> Vec<String> {
     args
 }
 
-fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation) {
-    let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None) else { return };
+fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::provider::Cancellation, account: &crate::accounts::Account) {
+    let Ok(mut claude) = Claude::start(cwd, model, limit_arguments(model), use_key, String::new(), Value::new_array(), None, Some(account)) else { return };
     let deadline = Instant::now() + LIMITS_TIMEOUT;
     let mut withheld = false;
     while Instant::now() < deadline && !stop.aborted() {
@@ -859,16 +1014,18 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
             Ok(line) => {
                 let id = &line["response"]["request_id"];
                 if line["type"] == "control_response" && *id == "typo-2" {
-                    withheld = limits_withheld(&line["response"]["response"]);
+                    // Withheld, or not given at all, as some accounts always answer.
+                    withheld = limits_withheld(&line["response"]["response"]) || line["response"]["response"]["rate_limits"].is_null();
                 }
                 if line["type"] == "rate_limit_event" {
-                    crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                    crate::plan_usage::claude_event(&claude.account, &line["rate_limit_info"]);
                 }
                 if line["type"] == "control_response" && *id == "typo-1" {
                     // Only another account forgets what is known: the same one keeps its figures.
-                    let now = Payer::of(&line["response"]["response"]["account"]);
-                    if now.is_some() && now != payer() {
-                        Payer::note(now);
+                    // What pays is said for the account that ran, and kept for it alone.
+                    if let Some(now) = Payer::of(&line["response"]["response"]["account"]) {
+                        claude.payer = Some(now);
+                        Payer::note(&account.id, now);
                     }
                 }
                 let last = line["type"] == "control_response" && *id == "typo-2";
@@ -882,8 +1039,13 @@ fn read_limits(cwd: &Path, model: &str, use_key: Option<bool>, stop: &crate::pro
     }
     // Dropping it closes its input, then stops its process group and reaps it.
     drop(claude);
-    let mut state = limits();
-    let (wait, retries) = after_read(withheld && !stop.aborted(), state.retries);
+    let mut all = limits();
+    let state = all.entry(account.id.clone()).or_default();
+    let empty = withheld && !stop.aborted();
+    if !stop.aborted() {
+        state.none_given = gave_no_limits(empty, state.retries) || state.none_given && empty;
+    }
+    let (wait, retries) = after_read(empty, state.retries);
     (state.wait, state.retries) = (Some(wait), retries);
 }
 
@@ -903,7 +1065,9 @@ fn follow(
     let mut limit = Value::Null;
     let reached = |host: &mut Host, reply: Option<u64>| {
         if let Some(session) = host.claude.as_ref().and_then(|claude| claude.session.clone()) {
-            host.known = Some(Known { session, count: messages.len(), sent: digest_all(messages), reply });
+            let account = host.claude.as_ref().map(|claude| claude.account_id.clone()).unwrap_or_else(|| crate::accounts::FIRST.into());
+            let folder = effective_folder(host.claude.as_ref().and_then(|claude| claude.config.as_deref()));
+            host.known = Some(Known { session, account, folder, count: messages.len(), sent: digest_all(messages), reply });
             host.settled = true;
         }
     };
@@ -997,12 +1161,13 @@ fn follow(
             }
             Some("rate_limit_event") => {
                 limit = line["rate_limit_info"].clone();
-                crate::plan_usage::claude_event(&limit);
+                crate::plan_usage::claude_event(&claude.account, &limit);
             }
             Some("system") if line["subtype"] == "init" => {
                 claude.session = line["session_id"].as_str().map(str::to_owned);
                 if let Some(payer) = Payer::of(&line) {
-                    Payer::note(Some(payer));
+                    claude.payer = Some(payer);
+                    Payer::note(&claude.account_id, payer);
                 }
             }
             _ => claude.serve(&line)?,
@@ -1018,6 +1183,178 @@ fn as_message(reply: &Value) -> Value {
     object! { role: "assistant", content: content }
 }
 
+/// Set when `/provider` closes: an open `claude auth status` is stopped.
+static STATUS_STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What `claude auth status` last said of an account, and when it was last asked.
+struct Asked {
+    at: Instant,
+    /// Still waiting for the answer.
+    open: bool,
+    /// The last answer; it stays while asking again, and when that fails.
+    status: Option<crate::accounts::Status>,
+}
+
+/// By account id.
+static STATUSES: Mutex<BTreeMap<String, Asked>> = Mutex::new(BTreeMap::new());
+
+/// The account to ask next: one at a time, each at most once a minute, also after a failure, so
+/// that an account that never answers does not keep the others waiting.
+fn next_to_ask<'a>(accounts: &'a [crate::accounts::Account], asked: &BTreeMap<String, Asked>) -> Option<&'a crate::accounts::Account> {
+    if asked.values().any(|asked| asked.open) {
+        return None;
+    }
+    // The first account too once there are several: each row says whether it is signed in.
+    accounts.iter().filter(|account| account.dir.is_some() || accounts.len() > 1)
+        .find(|account| asked.get(&account.id).is_none_or(|asked| asked.at.elapsed() >= LIMITS_EVERY))
+}
+
+/// While `/provider` is open: asks each account added in Typo whether it is signed in, in the
+/// background, at most once a minute and one account at a time. Never offline.
+pub(crate) fn refresh_statuses(offline: bool) {
+    let Ok(dir) = crate::resources::agent_dir() else { return };
+    if crate::resources::offline(offline) || !installed() {
+        return;
+    }
+    STATUS_STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    let accounts = crate::accounts::claude(&dir);
+    let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(account) = next_to_ask(&accounts.list, &all).cloned() else { return };
+    let started = Instant::now();
+    let status = all.remove(&account.id).and_then(|asked| asked.status);
+    all.insert(account.id.clone(), Asked { at: started, open: true, status });
+    std::thread::spawn(move || {
+        let answer = account_status(account.dir.as_deref(), true);
+        let mut all = STATUSES.lock().unwrap_or_else(|e| e.into_inner());
+        // Forgotten meanwhile, as its sign-in changed: this answer is of the one before.
+        let Some(asked) = all.get_mut(&account.id).filter(|asked| asked.open && asked.at == started) else { return };
+        asked.open = false;
+        asked.at = Instant::now();
+        match answer {
+            Ok(status) => asked.status = Some(status),
+            // Stopped as the page closed: asked again as soon as it is next open.
+            Err(_) if asked.status.is_none() && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst) => { all.remove(&account.id); }
+            Err(_) => {}
+        }
+    });
+}
+
+/// What is known of an account's sign-in.
+pub(crate) fn status_of(id: &str) -> Option<crate::accounts::Status> {
+    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).get(id).and_then(|asked| asked.status.clone())
+}
+
+/// What Claude Code reads instead of a folder's own sign-in, from Anthropic's authentication
+/// precedence (code.claude.com/docs/en/authentication, env-vars): an OAuth token or the
+/// refresh token `claude auth login` would exchange, a bearer token or an API key, a named
+/// Anthropic profile or federation, the address a key or token is meant for, and the switches
+/// to a cloud provider (Bedrock, Mantle, Agent Platform, Foundry, Claude Platform on AWS, Claude
+/// on Google Cloud), which come before every sign-in.
+const SIGN_IN_ENV: &[&str] = &[
+    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "CLAUDE_CODE_OAUTH_SCOPES",
+    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE",
+    "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_BASE_URL",
+    // First in that order: a cloud provider, which would bill the cloud under this account's name.
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE",
+];
+
+/// The one place that decides the environment of every `claude` Typo starts: a request, a
+/// read of the limits, `auth status`, `auth login` and `auth logout`. An account with its own
+/// folder (`config`) is signed in by that folder alone: nothing in the terminal that would
+/// replace its sign-in is passed on, removed by name, never read. The first account
+/// (`config` is `None`) keeps the terminal's, with the user's answer on what pays (`use_key`).
+fn sign_in_env(command: &mut Command, config: Option<&Path>, use_key: Option<bool>) {
+    for name in REMOVED_ENV {
+        command.env_remove(name);
+    }
+    match config {
+        Some(dir) => {
+            for name in SIGN_IN_ENV {
+                command.env_remove(name);
+            }
+            command.env("CLAUDE_CONFIG_DIR", dir);
+        }
+        // With the address, or the sign-in would go to the server the key is for.
+        None if use_key == Some(false) => {
+            for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
+                command.env_remove(name);
+            }
+        }
+        None => {}
+    }
+}
+
+/// The external Claude harness's sign-in: the account the child's turn fixed (`pins`, as a
+/// parent passes them on), by its folder alone through [`sign_in_env`]; the first account keeps
+/// the terminal's, with the saved answer on what pays. A pinned account that is gone stops it
+/// with the sentence a request gets.
+pub(crate) fn harness_sign_in(command: &mut Command, agent_dir: &Path, pins: &str) -> Result<(), Error> {
+    let pins = crate::accounts::Pins::parse(pins, agent_dir);
+    let account = crate::accounts::claude_account(agent_dir, pins.pin(PROVIDER))?;
+    let use_key = if account.dir.is_some() { None } else { use_key()? };
+    sign_in_env(command, account.dir.as_deref(), use_key);
+    Ok(())
+}
+
+/// `claude auth <what>` for the account in `config`, with Typo's secrets kept out.
+pub(crate) fn auth_command(config: Option<&Path>, what: &str) -> Result<Command, Error> {
+    let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
+    let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
+    let mut command = Command::new(program);
+    command.args(&spec.args).args(["auth", what]);
+    // `auth` has no question on what pays; the first account's terminal is left as it is.
+    sign_in_env(&mut command, config, None);
+    process::scrub_typo_secrets(&mut command);
+    Ok(command)
+}
+
+/// The sign-in of an account changed: ask again at once, and read its limits soon.
+/// The sign-in of account `id` changed or it was removed: what is known of that account alone
+/// is forgotten, its figures, its read timers and a read still running. A switch forgets nothing.
+pub(crate) fn forget_status(id: &str) {
+    STATUSES.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
+    if let Some(state) = limits().remove(id)
+        && let Some((stop, _)) = &state.running
+    {
+        stop.abort();
+    }
+    crate::plan_usage::forget(&crate::plan_usage::key(PROVIDER, id));
+}
+
+/// Asks the installed `claude` whether the account in `config` is signed in (`claude auth
+/// status`). Claude Code reads its own folder; Typo only reads the answer. Never offline.
+/// `page`: asked for `/provider`, and stopped when it closes.
+pub(crate) fn account_status(config: Option<&Path>, page: bool) -> Result<crate::accounts::Status, Error> {
+    account_status_until(config, || page && STATUS_STOP.load(std::sync::atomic::Ordering::SeqCst))
+}
+
+/// [`account_status`], ended at once, with everything it started, when `stop` says so.
+pub(crate) fn account_status_until(config: Option<&Path>, stop: impl Fn() -> bool) -> Result<crate::accounts::Status, Error> {
+    if crate::process_env::offline_enabled() {
+        return Err("offline".into());
+    }
+    let mut command = auth_command(config, "status")?;
+    command.arg("--json");
+    process::configure_isolated_process_group(&mut command);
+    // At most 20 seconds and 64 KiB, with everything it started ended at the limit, when the
+    // page closes, or when Typo exits; the answer is read from a file, never a pipe left open.
+    let answer = crate::proc::capture_until(command, "", std::time::Duration::from_secs(20), 64 * 1024, stop)
+        .map_err(|_| "Claude Code did not answer")?;
+    if answer.truncated {
+        return Err("Claude Code's answer was not understood".into());
+    }
+    Ok(crate::accounts::Status::of(&json::parse(&answer.stdout).map_err(|_| "Claude Code's answer was not understood")?))
+}
+
+/// `claude auth logout` for the folder Typo made, bounded and tracked as [`account_status`] is.
+pub(crate) fn sign_out(config: &Path) -> Result<(), Error> {
+    let mut command = auth_command(Some(config), "logout")?;
+    process::configure_isolated_process_group(&mut command);
+    crate::proc::capture_until(command, "", std::time::Duration::from_secs(20), 64 * 1024, || false)
+        .map(|_| ()).map_err(|_| "Claude Code did not answer".into())
+}
+
 /// One running `claude`. Dropping it ends the program and everything it started.
 struct Claude {
     child: Child,
@@ -1030,6 +1367,14 @@ struct Claude {
     model: String,
     args: Vec<String>,
     use_key: Option<bool>,
+    /// The account's config folder it runs in; `None` for the first account.
+    config: Option<PathBuf>,
+    /// Where its figures are kept: `plan_usage::key` of its account.
+    account: String,
+    /// Its account's id.
+    account_id: String,
+    /// Who pays, as this process said itself; `None` until it has.
+    payer: Option<Payer>,
     prompt: String,
     tools: Value,
     /// Counts how often Claude Code asked for the tools.
@@ -1046,7 +1391,8 @@ struct Claude {
 }
 
 impl Claude {
-    fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>) -> Result<Self, Error> {
+    #[allow(clippy::too_many_arguments)] // What a `claude` process is started with, each its own.
+    fn start(cwd: &Path, model: &str, args: Vec<String>, use_key: Option<bool>, prompt: String, tools: Value, resume: Option<&str>, account: Option<&crate::accounts::Account>) -> Result<Self, Error> {
         let spec = configured(&crate::resources::agent_dir()?).ok_or(NOT_INSTALLED)?;
         let program = on_path(&spec.command, std::env::var_os("PATH").as_deref()).ok_or(NOT_INSTALLED)?;
         let mut command = Command::new(program);
@@ -1055,16 +1401,13 @@ impl Claude {
         if let Some(id) = resume {
             command.args(["--resume", id]);
         }
-        for name in REMOVED_ENV {
-            command.env_remove(name);
-        }
-        if use_key == Some(false) {
-            // With the address, or the sign-in would go to the server the key is for.
-            for name in KEY_ENV.iter().chain(&["ANTHROPIC_BASE_URL"]) {
-                command.env_remove(name);
-            }
-        }
         command.envs(loadout().1.iter().copied());
+        // The account the user chose on `/provider`; the first account keeps the environment's.
+        let chosen = account.cloned().unwrap_or_else(|| crate::accounts::claude_in_use(&crate::resources::agent_dir().unwrap_or_default()));
+        let config = chosen.dir.clone();
+        sign_in_env(&mut command, config.as_deref(), use_key);
+        let account = crate::plan_usage::key(PROVIDER, &chosen.id);
+        let account_id = chosen.id.clone();
         process::scrub_typo_secrets(&mut command);
         process::configure_isolated_process_group(&mut command);
         let mut child = command.spawn().map_err(|error| match error.kind() {
@@ -1098,7 +1441,7 @@ impl Claude {
             }
         }));
         let mut claude = Self {
-            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, prompt, tools,
+            pid: child.id(), stdin: child.stdin.take(), child, lines, stderr, stderr_thread, requests: 0, model: model.to_owned(), args, use_key, config, account, account_id, payer: None, prompt, tools,
             listed: 0, session: None, spent: resume.is_none().then_some(0.0), unpriced: 0.0, open: Vec::new(), called: HashMap::new(), results: HashMap::new(),
         };
         let first = object! { subtype: "initialize", sdkMcpServers: [SERVER], systemPrompt: claude.prompt.as_str() };
@@ -1115,7 +1458,11 @@ impl Claude {
                 Ok(line) => {
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
-                        Payer::note(Payer::of(&line["response"]["response"]["account"]));
+                        self.payer = Payer::of(&line["response"]["response"]["account"]);
+                        match self.payer {
+                            Some(payer) => Payer::note(&self.account_id, payer),
+                            None => Payer::forget(&self.account_id),
+                        }
                         return Ok(());
                     }
                 }
@@ -1203,16 +1550,21 @@ impl Claude {
         self.spent = Some(total.max(before));
     }
 
+    /// Whether this process's replies cost money: what it said itself, else its account's.
+    fn billed(&self) -> bool {
+        billed_for(&self.account_id, self.payer)
+    }
+
     /// What no reply has been given yet, when a key or a cloud account pays.
     fn take_cost(&mut self) -> f64 {
         let cost = std::mem::take(&mut self.unpriced);
-        if billed() { cost } else { 0.0 }
+        if self.billed() { cost } else { 0.0 }
     }
 
     /// What the step before a tool call cost. Claude Code knows the price of every model it runs, and
     /// is asked after each step, so that the spending limit can stop a long turn.
     fn cost_of_step(&mut self, sink: &Events) -> Result<f64, Error> {
-        if !billed() {
+        if !self.billed() {
             return Ok(0.0);
         }
         self.request(object! { subtype: "get_usage", skip_behaviors: true })?;
@@ -1223,7 +1575,7 @@ impl Claude {
             match self.lines.recv_timeout(Duration::from_millis(50)) {
                 Ok(line) => {
                     if line["type"] == "rate_limit_event" {
-                        crate::plan_usage::claude_event(&line["rate_limit_info"]);
+                        crate::plan_usage::claude_event(&self.account, &line["rate_limit_info"]);
                     }
                     self.serve(&line)?;
                     if line["type"] == "control_response" && line["response"]["request_id"] == id.as_str() {
@@ -1241,8 +1593,8 @@ impl Claude {
         let answer = &line["response"]["response"];
         if line["type"] == "control_response" && !answer["session"].is_null() {
             self.count(&answer["session"]["total_cost_usd"]);
-            if !billed() {
-                crate::plan_usage::claude_report(answer);
+            if !self.billed() {
+                crate::plan_usage::claude_report(&self.account, answer);
             }
         }
         if line["type"] == "control_response" && line["response"]["request_id"] == "typo-1" {
@@ -1320,6 +1672,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_account_that_never_answers_does_not_keep_the_others_waiting() {
+        let account = |id: &str| crate::accounts::Account { id: id.into(), name: id.into(), dir: Some(id.into()) };
+        let list = [account("a"), account("b")];
+        let next = |asked: &BTreeMap<String, Asked>| next_to_ask(&list, asked).map(|account| account.id.clone());
+        let mut asked = BTreeMap::new();
+        assert_eq!(next(&asked).as_deref(), Some("a"));
+        asked.insert("a".to_owned(), Asked { at: Instant::now(), open: true, status: None });
+        assert_eq!(next(&asked), None, "one at a time");
+        // It failed: the other one is next, and it is not asked again before its time.
+        asked.get_mut("a").unwrap().open = false;
+        assert_eq!(next(&asked).as_deref(), Some("b"));
+        asked.insert("b".to_owned(), Asked { at: Instant::now(), open: false, status: Some(Default::default()) });
+        assert_eq!(next(&asked), None);
+    }
+
+    #[test]
     fn claude_is_started_for_its_limits_only_when_the_user_chose_it() {
         let chosen = LimitsCheck { installed: true, in_use: true, ..LimitsCheck::default() };
         assert!(may_read_limits(&chosen));
@@ -1346,6 +1714,9 @@ mod tests {
         assert_eq!(after_read(true, 1), (LIMITS_RETRY, 2));
         assert_eq!(after_read(true, 2), (LIMITS_EVERY, 0));
         assert_eq!(after_read(false, 1), (LIMITS_EVERY, 0));
+        // Only after asking again as often as it is: no limits given for this account.
+        assert!(!gave_no_limits(true, 0) && !gave_no_limits(true, 1) && gave_no_limits(true, 2));
+        assert!(!gave_no_limits(false, 2));
         assert!((10..=15).contains(&LIMITS_RETRY.as_secs()));
         // As Claude Code answered on 2026-12-29: limits exist, none given.
         assert!(limits_withheld(&object! {rate_limits_available: true, rate_limits: Value::Null}));
@@ -1486,6 +1857,128 @@ mod tests {
     }
 
     #[test]
+    fn who_pays_is_kept_per_account_and_per_process() {
+        let (work, home) = ("a-payer-test-work", "a-payer-test-home");
+        Payer::note(work, Payer::Subscription);
+        Payer::note(home, Payer::ApiKey);
+        assert_eq!(payer_of(work), Some(Payer::Subscription), "one account's answer never becomes another's");
+        assert_eq!(payer_of(home), Some(Payer::ApiKey));
+        assert!(!billed_for(work, None) && billed_for(home, None));
+        // A process counts what it said itself, whatever another process of the account said since.
+        assert!(billed_for(work, Some(Payer::ApiKey)));
+        assert!(!billed_for(home, Some(Payer::Subscription)));
+        Payer::forget(home);
+        assert_eq!(payer_of(home), None);
+        // An added folder that has not run yet: the terminal's key and cloud switches are left out.
+        assert!(!billed_for(home, None));
+        assert_eq!(payer_choice_for(work), None, "an added folder never offers the terminal's key");
+        Payer::forget(work);
+    }
+
+    #[test]
+    fn the_external_harness_runs_on_the_pinned_folder_and_stops_when_it_is_gone() {
+        let dir = std::env::temp_dir().join(format!("typo-harness-pin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let work = crate::accounts::change(&dir, PROVIDER, |now| Ok(now.add("work", Some(dir.join("work"))))).unwrap();
+        let pins = format!("{PROVIDER}={work}");
+        let mut command = Command::new("claude");
+        command.env("ANTHROPIC_API_KEY", "made-up-key");
+        harness_sign_in(&mut command, &dir, &pins).unwrap();
+        let env: HashMap<_, _> = command.get_envs().map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned()))).collect();
+        assert_eq!(env["CLAUDE_CONFIG_DIR"].as_deref(), Some(dir.join("work").to_string_lossy().as_ref()));
+        assert_eq!(env["ANTHROPIC_API_KEY"], None, "the terminal's key is left out for an added folder");
+        crate::accounts::change(&dir, PROVIDER, |now| { now.remove(&work); Ok(()) }).unwrap();
+        let error = harness_sign_in(&mut Command::new("claude"), &dir, &pins).unwrap_err().to_string();
+        // The child got the id alone; its name went with the account.
+        assert_eq!(error, crate::accounts::gone("Claude", &work, ""));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_account_with_its_own_folder_is_signed_in_by_that_folder_alone() {
+        let env = |config: Option<&Path>, use_key| {
+            let mut command = Command::new("claude");
+            sign_in_env(&mut command, config, use_key);
+            command.get_envs().map(|(name, value)| (name.to_string_lossy().into_owned(), value.map(|v| v.to_string_lossy().into_owned()))).collect::<HashMap<_, _>>()
+        };
+        let removed = |env: &HashMap<String, Option<String>>, name: &str| env.get(name) == Some(&None);
+        let folder = env(Some(Path::new("/f/work")), Some(true));
+        // Every variable Anthropic documents as replacing a stored sign-in, whatever was answered.
+        for name in ["CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_OAUTH_REFRESH_TOKEN", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD", "CLAUDE_CODE_USE_MANTLE"] {
+            assert!(removed(&folder, name), "{name}");
+        }
+        assert_eq!(folder.get("CLAUDE_CONFIG_DIR"), Some(&Some("/f/work".to_owned())));
+        assert!(removed(&folder, "CLAUDECODE"));
+        // The first account keeps the terminal's sign-in, and the key unless the user said no.
+        for answer in [None, Some(true)] {
+            let first = env(None, answer);
+            assert!(SIGN_IN_ENV.iter().all(|name| !first.contains_key(*name)), "{first:?}");
+            assert!(!first.contains_key("CLAUDE_CONFIG_DIR") && removed(&first, "CLAUDECODE"));
+        }
+        let no_key = env(None, Some(false));
+        assert!(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL"].iter().all(|name| removed(&no_key, name)));
+        assert!(!no_key.contains_key("CLAUDE_CODE_OAUTH_TOKEN"));
+    }
+
+    #[test]
+    fn a_conversation_belongs_to_its_account_and_folder() {
+        let first = crate::accounts::FIRST;
+        let on = |account: &str, session: &str| Known { session: session.into(), account: account.into(), folder: format!("/f/{account}"), count: 1, sent: 0, reply: None };
+        // An entry of an older Typo has no account or folder: it is the first account's.
+        let old = object! {sessionId:"s",messages:1,sent:"0000000000000000"};
+        let old = Known::from_json(&old).unwrap();
+        assert_eq!((old.account.as_str(), old.folder.as_str()), (first, ""));
+        let (mut known, mut earlier) = (Some(old), BTreeMap::new());
+        known_for(&mut known, &mut earlier, first, "/home/me/.claude");
+        assert!(known.is_some(), "an older entry continues on the first account");
+        assert_eq!(Known::from_json(&on("a2", "w").to_json()).unwrap(), on("a2", "w"));
+        // Switching to work: personal's conversation is kept, work has none to resume.
+        let (mut known, mut earlier) = (Some(on(first, "p")), BTreeMap::new());
+        known_for(&mut known, &mut earlier, "a2", "/f/a2");
+        assert_eq!((known.clone(), earlier.len()), (None, 1));
+        known = Some(on("a2", "w"));
+        // Back to personal: its own conversation, never work's.
+        known_for(&mut known, &mut earlier, first, "/f/first");
+        assert_eq!(known.as_ref().map(|k| k.session.as_str()), Some("p"));
+        assert_eq!(earlier[&"a2".to_owned()].session, "w");
+        // The same id in another folder (the environment changed, or an id came back): never resumed.
+        known_for(&mut known, &mut earlier, first, "/elsewhere");
+        assert!(known.is_none());
+        known_for(&mut known, &mut earlier, "a2", "/f/another");
+        assert!(known.is_none());
+    }
+
+    #[test]
+    fn back_on_an_account_its_conversation_resumes_and_gets_what_was_said_elsewhere() {
+        let said = |role: &str, text: &str| object! {role:role,content:[{"type":"text",text:text}]};
+        let messages = [said("user", "one"), said("assistant", "on personal"), said("user", "two"), said("assistant", "on work"), said("user", "three")];
+        // Personal's Claude had the first two messages.
+        let personal = Known { session: "p".into(), account: crate::accounts::FIRST.into(), folder: String::new(), count: 1, sent: digest_all(&messages[..1]), reply: Some(digest(&messages[1])) };
+        let start = personal.unseen(&messages).unwrap();
+        assert_eq!(start, 2, "resumed: only what came after is new");
+        let handed = handed_over(&messages[start..]).iter().map(Value::dump).collect::<String>();
+        assert!(handed.contains("on work") && handed.contains("three") && !handed.contains("on personal"), "{handed}");
+        // After a rewind or an edit of earlier text it no longer fits: everything is handed over.
+        assert_eq!(personal.unseen(&[said("user", "other")]), None);
+    }
+
+    #[test]
+    fn an_empty_account_folder_is_not_signed_in() {
+        // The real `claude` when installed; it reads only its own folder.
+        if on_path("claude", std::env::var_os("PATH").as_deref()).is_none() || crate::process_env::offline_enabled() {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("typo-claude-account-{}", std::process::id()));
+        let made = crate::accounts::new_claude_folder(&dir, "a2").unwrap();
+        let status = account_status(Some(&made), false).unwrap();
+        assert!(!status.signed_in);
+        assert_eq!(status.words(), "not signed in");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn claude_code_says_who_pays() {
         // The first three as Claude Code 2.1.358 reported them.
         assert_eq!(Payer::of(&object! {subscriptionType:"Claude Ultra",apiProvider:"firstParty"}), Some(Payer::Subscription));
@@ -1531,7 +2024,7 @@ mod tests {
         let call = object! {role:"assistant",content:[{"type":"text",text:"Looking."},{"type":"tool_use",id:"t1",name:"read",input:{path:"a"}}]};
         let result = |text: &str| object! {role:"user",content:[{"type":"tool_result",tool_use_id:"t1",content:[{"type":"text",text:text}],is_error:false}]};
         let mut messages = vec![said("user", "one"), call, result("whole file"), said("assistant", "Done."), said("user", "two")];
-        let known = Known { session: "s".into(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
+        let known = Known { session: "s".into(), account: crate::accounts::FIRST.into(), folder: String::new(), count: 3, sent: digest_all(&messages[..3]), reply: Some(digest(&messages[3])) };
         assert_eq!(known.unseen(&messages), Some(4));
         assert_eq!(Known::from_json(&known.to_json()), Some(known.clone()));
         // A shortened old result is the same conversation; other words are not.
@@ -1543,7 +2036,7 @@ mod tests {
         messages[0] = said("user", "other");
         assert_eq!(known.unseen(&messages), None);
         // A stopped reply was never kept: what follows is new.
-        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into() };
+        let stopped = Known { reply: None, count: 1, sent: digest_all(&[said("user", "one")]), session: "s".into(), account: crate::accounts::FIRST.into(), folder: String::new() };
         assert_eq!(stopped.unseen(&[said("user", "one"), said("user", "again")]), Some(1));
     }
 

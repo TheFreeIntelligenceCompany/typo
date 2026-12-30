@@ -169,7 +169,15 @@ pub(crate) fn sentence(figures: &[Figure], now: u64, offset_ms: i64) -> Option<S
 
 /// The tightest limit of a plan: the one with the least left.
 pub(crate) fn tightest(windows: &[Window], now: u64) -> Option<&Window> {
-    windows.iter().min_by(|a, b| left(a, now).total_cmp(&left(b, now)))
+    // When several are used up, the first reset still leaves the plan used up.
+    windows.iter().min_by(|a, b| {
+        let (a_left, b_left) = (left(a, now), left(b, now));
+        if a_left == 0.0 && b_left == 0.0 {
+            b.resets.cmp(&a.resets)
+        } else {
+            a_left.total_cmp(&b_left)
+        }
+    })
 }
 
 /// Providers whose balance Typo may read, with the only address it is sent to.

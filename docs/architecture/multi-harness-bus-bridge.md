@@ -162,6 +162,7 @@ External harnesses receive **messaging and discovery tools only** (never `subage
 - **Pre-registration + `pending_mailboxes`**: Before spawning any external harness, `SubagentManager` pre-registers the peer on `LocalUdsBusServer`. Messages sent before `typo mcp bus-bridge` finishes booting buffer (up to 64/peer; further direct messages are refused with an error) and flush automatically upon `auth_ok`. A peer that stops reading for 3 seconds is disconnected, and a direct message that reaches no one, including one to a peer that has finished or disconnected, returns an error to the sender.
 - **Reconnect-safe sequence numbers**: `auth_ok` returns `"nextSeq"` from `ReplayGuard`, preventing false replay errors if a harness restarts its MCP server mid-run.
 - **Pointer-safe disconnect cleanup**: Stale connection threads only remove their own writer entry (`Arc::ptr_eq`), never clobbering a freshly reconnected bridge.
+- **Bounded authentication handshakes**: A connection that does not finish its initial auth frame within 5 seconds receives `auth_err` and is closed, so abandoned partial handshakes do not retain a connection thread indefinitely.
 
 ---
 

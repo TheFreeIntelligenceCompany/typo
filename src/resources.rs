@@ -976,7 +976,11 @@ pub(crate) fn update_json_with_indent_locked(
                 )?;
             }
         }
-        if let Ok(meta) = fs::metadata(&path) {
+        // Credentials are owner-only on every write, whatever mode the file had; other files
+        // keep theirs.
+        if name != "auth.json"
+            && let Ok(meta) = fs::metadata(&path)
+        {
             output.set_permissions(meta.permissions())?;
         }
         output.sync_all()?;
@@ -1621,7 +1625,7 @@ impl Resources {
     }
 }
 pub fn read_text(path: &Path) -> Option<String> {
-    match fs::read(path) {
+    match read_regular(path) {
         Ok(bytes) => Some(
             String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                 .into_owned(),
@@ -1822,6 +1826,23 @@ fn frontmatter(text: &str) -> Result<(yaml_rust::Yaml, String), Error> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn auth_json_is_owner_only_after_every_write() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-auth-mode-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("auth.json"), "{}").unwrap();
+        fs::set_permissions(dir.join("auth.json"), fs::Permissions::from_mode(0o644)).unwrap();
+        update_auth_json(&dir, |doc| {
+            doc["x"] = json::object! {"type":"api_key",key:"made-up"};
+            Ok(true)
+        }).unwrap();
+        assert_eq!(fs::metadata(dir.join("auth.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     use super::*;
     use json::object;
 

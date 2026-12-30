@@ -1676,6 +1676,7 @@ mod unix_uds {
         let mut reader = BufReader::new(stream);
 
         // First line MUST be authenticated hello handshake.
+        let auth_deadline = Instant::now() + Duration::from_secs(5);
         let auth_line = loop {
             if shutdown.load(Ordering::Relaxed) {
                 return;
@@ -1689,6 +1690,13 @@ mod unix_uds {
                         || msg.contains("temporarily unavailable")
                         || msg.contains("timed out") =>
                 {
+                    if Instant::now() >= auth_deadline {
+                        let _ = write_json_line(
+                            &mut writer.lock().unwrap(),
+                            &object! {"type":"auth_err","error":"authentication timed out"},
+                        );
+                        return;
+                    }
                     continue;
                 }
                 Err(_) => return,
@@ -2933,6 +2941,43 @@ mod tests {
             let _ = done.send(failed);
         });
         assert!(result.recv_timeout(Duration::from_secs(30)).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn half_open_auth_socket_is_closed_after_timeout() {
+        let server = LocalUdsBusServer::start(AgentAddress::local_coordinator("fuzz-half"), None).unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(server.socket_path()).unwrap();
+        stream.write_all(b"{\"type\":\"auth\"").unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(stream).read_line(&mut line).unwrap();
+        assert!(line.contains("authentication timed out"), "{line:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bus_socket_rejects_an_oversized_frame_and_closes_connection() {
+        let server = LocalUdsBusServer::start(AgentAddress::local_coordinator("fuzz-oversize"), None).unwrap();
+        let address = AgentAddress {
+            node_id: "local".into(), session_id: "fuzz-oversize".into(),
+            agent_id: "sa-oversize".into(), handle: "oversize".into(), depth: 1,
+            trust_tier: TrustTier::Subagent,
+        };
+        let mut reader = authenticate(&server, &address);
+        // Set first: macOS refuses it on a connection the other side has closed.
+        reader.get_mut().set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        // The server may close while this is still being sent, which ends the write or loses the reply.
+        let sent = reader.get_mut().write_all(&vec![b'x'; MAX_PAYLOAD_BYTES + 32 * 1024]).and_then(|()| reader.get_mut().write_all(b"\n"));
+        let mut answer = String::new();
+        let closed = std::io::Read::read_to_string(&mut reader, &mut answer);
+        assert!(
+            closed.as_ref().map_or_else(|error| matches!(error.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe), |_| true),
+            "connection should close: {closed:?}"
+        );
+        assert!(sent.is_err() || closed.is_err() || answer.contains("payload too large"), "{answer}");
     }
 
     #[test]

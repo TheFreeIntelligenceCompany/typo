@@ -32,6 +32,15 @@ impl Tone {
     }
 }
 
+/// A hairline: what is left in the line's own colour, plain while healthy, and the rest faint,
+/// so that a full and an empty one never look alike.
+fn paint_meter(tone: Tone, meter: &str) -> String {
+    let (left, rest) = meter.split_at(meter.find('─').unwrap_or(meter.len()));
+    let tone = if tone == Tone::Dim { Tone::Plain } else { tone };
+    let left = if left.is_empty() { String::new() } else { tone.paint(left) };
+    if rest.is_empty() { left } else { format!("{left}{}", crate::canvas::dim(rest)) }
+}
+
 /// One line of a detail pane; it is wrapped to the pane.
 pub(crate) type Line = (Tone, String);
 
@@ -126,6 +135,9 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
             if text.trim().is_empty() {
                 return vec![String::new()];
             }
+            if text.chars().all(|c| matches!(c, '━' | '─')) && visible_width(&text) <= width {
+                return vec![paint_meter(*tone, &text)];
+            }
             // Code keeps its spacing when it fits.
             if visible_width(&text) <= width {
                 return vec![tone.paint(&text)];
@@ -139,12 +151,64 @@ pub(crate) fn wrap(lines: &[Line], width: usize) -> Vec<String> {
         .collect()
 }
 
+/// `text` in `width` columns, cut in the middle: its start and its end both stay.
+pub(crate) fn middle(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    if visible_width(text) <= width {
+        return text.to_owned();
+    }
+    if width < 2 {
+        return "…".repeat(width);
+    }
+    let room = width - 1;
+    let (head_w, tail_w) = (room / 2, room - room / 2);
+    let mut head = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = c.width().unwrap_or(0);
+        if used + w > head_w {
+            break;
+        }
+        used += w;
+        head.push(c);
+    }
+    let mut tail: Vec<char> = Vec::new();
+    used = 0;
+    for c in text.chars().rev() {
+        let w = c.width().unwrap_or(0);
+        if used + w > tail_w {
+            break;
+        }
+        used += w;
+        tail.push(c);
+    }
+    format!("{head}…{}", tail.into_iter().rev().collect::<String>())
+}
+
+/// A name that does not fit: an email loses the end of its domain first, then the middle goes, so that
+/// two accounts still differ where they differ. The right side of the page shows it whole.
+pub(crate) fn shortened(name: &str, width: usize) -> String {
+    if visible_width(name) <= width {
+        return name.to_owned();
+    }
+    let name = match name.rsplit_once('@') {
+        // Enough of the domain to tell `me@work.com` from `me@home.com`.
+        Some((local, _)) if visible_width(local) + 5 <= width => return crate::session_picker::clipped_ellipsis(name, width),
+        Some((local, _)) => format!("{local}@…"),
+        None => name.to_owned(),
+    };
+    middle(&name, width)
+}
+
+/// The least a name keeps before a value beside it is cut.
+const MIN_TITLE: usize = 10;
+
 fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: usize) -> String {
     let note = clean(&item.note.1);
     if let Some(left) = item.meter {
         // Without a hairline the value may use the rest of the row.
         let notes = if left < 0.0 { width.saturating_sub(5 + title_col + 1).max(notes) } else { notes };
-        let title = fit(&clean(&item.title), title_col);
+        let title = fit(&shortened(&clean(&item.title), title_col), title_col);
         let value = crate::session_picker::clipped_ellipsis(&note, notes);
         let value = format!("{}{value}", " ".repeat(notes.saturating_sub(visible_width(&value))));
         let room = width.saturating_sub(5 + title_col + 2 + notes);
@@ -153,15 +217,18 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
         let gap = " ".repeat(width.saturating_sub(5 + title_col + 1 + visible_width(&meter) + notes).max(1));
         let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
         return if selected {
-            crate::canvas::selected_row(&fit(&format!("→ {mark} {title} {meter}{gap}{value}"), width))
+            // The figures keep their colours: a used up limit is as red here as elsewhere.
+            let tone = if item.note.0 == Tone::Dim { Tone::Plain } else { item.note.0 };
+            let name = crate::canvas::bold_accent(&format!("→ {mark} {title} "));
+            crate::canvas::selected_bg_row(&fit_styled(&format!("{name}{}{gap}{}", paint_meter(tone, &meter), tone.paint(&value)), width))
         } else {
             let tone = item.note.0;
-            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), tone.paint(&meter), tone.paint(&value)), width)
+            fit_styled(&format!("  {} {title} {}{gap}{}", item.mark.0.paint(mark), paint_meter(tone, &meter), tone.paint(&value)), width)
         };
     }
     // Without a note the title may use the whole row.
     let title_w = if note.is_empty() { width.saturating_sub(5) } else { title_col };
-    let title = fit(&clean(&item.title), title_w);
+    let title = fit(&shortened(&clean(&item.title), title_w), title_w);
     let note = crate::session_picker::clipped_ellipsis(&note, width.saturating_sub(5 + title_w));
     let mark = if item.mark.1.is_empty() { " " } else { item.mark.1 };
     if selected {
@@ -236,9 +303,52 @@ mod meter_tests {
         }
     }
 
+    #[test]
+    fn a_long_name_gives_way_and_every_value_stays_whole() {
+        let item = |title: &str, note: &str, meter| Item { id: title.into(), group: "Subscriptions".into(), title: title.into(), note: (Tone::Dim, note.into()), meter, ..Item::default() };
+        let items = vec![
+            item("Claude · someone.with.a.long.name@example-company.com", "88%", Some(88.0)),
+            item("Claude · someone.with.a.long.other@example-company.com", "not read yet", Some(-1.0)),
+            item("OpenRouter", "$47.12", Some(-1.0)),
+            item("Anthropic", "key from your environment", None),
+        ];
+        // The list's share of a page 80, 100 and 120 columns wide, and the whole of each.
+        for width in [44, 55, 66, 80, 100, 120] {
+            let list = List { items: &items, selected: 9, detail: &[], full: true, scroll: 0, empty: &[] };
+            let rows: Vec<String> = list_rows(&list, width, 20).into_iter().map(|(r, _)| crate::interactive::strip_ansi_and_controls(&r, false)).collect();
+            let all = rows.join("\n");
+            for value in ["88%", "not read yet", "$47.12", "key from your environment", "OpenRouter", "Anthropic"] {
+                assert!(all.contains(value), "{width}: {value} cut in\n{all}");
+            }
+            // The names are shortened in the middle: the two accounts are still told apart.
+            let names: Vec<&String> = rows.iter().filter(|r| r.contains("Claude")).collect();
+            assert_eq!(names.len(), 2);
+            let name = |row: &str| row.trim_start().split(['━', '─']).next().unwrap_or_default().split("  ").next().unwrap_or_default().trim().to_owned();
+            assert_ne!(name(names[0]), name(names[1]), "{width}: {names:?}");
+            assert!(rows.iter().all(|r| visible_width(r) <= width), "{width}: {rows:#?}");
+        }
+        // The page's right side has the whole name.
+        let list = List { items: &items, selected: 0, detail: &[], full: false, scroll: 0, empty: &[] };
+        let page: String = body(&list, 118, 20).rows.iter().map(|r| crate::interactive::strip_ansi_and_controls(r, false)).collect::<Vec<_>>().join(" ");
+        assert!(page.split_whitespace().collect::<String>().contains("someone.with.a.long.name@example-company.com"), "{page}");
+        assert_eq!(middle("someone@example.com", 12), "someo…le.com");
+        assert_eq!(middle("short", 12), "short");
+        assert_eq!(shortened("Codex · me@example.com", 14), "Codex · me@…");
+        // The same name at two companies.
+        assert_ne!(shortened("Codex · me@work.com", 16), shortened("Codex · me@home.com", 16));
+    }
+
     fn row(left: f64, width: usize) -> String {
         let item = Item { title: "Codex".into(), note: (Tone::Dim, "76%".into()), meter: Some(left), ..Item::default() };
         crate::interactive::strip_ansi_and_controls(&item_row(&item, false, width, 8, 4), false)
+    }
+
+    #[test]
+    fn an_empty_hairline_never_looks_like_a_full_one() {
+        let faint = crate::canvas::dim("────");
+        assert_eq!(paint_meter(Tone::Bad, "────"), faint);
+        assert_eq!(paint_meter(Tone::Dim, "━━━━"), "━━━━");
+        assert_eq!(paint_meter(Tone::Warn, "━───"), format!("{}{}", Tone::Warn.paint("━"), crate::canvas::dim("───")));
     }
 
     #[test]
@@ -262,10 +372,12 @@ mod meter_tests {
 /// The list with its group headings, cut to `height` around the selection.
 fn list_rows(list: &List, width: usize, height: usize) -> Vec<(String, Option<usize>)> {
     let mut rows: Vec<(String, Option<usize>)> = Vec::new();
-    // Notes start in one column, and always keep up to a third of the row.
-    let widest = |of: fn(&Item) -> &str| list.items.iter().filter(|i| !i.note.1.is_empty()).map(|i| visible_width(&clean(of(i)))).max().unwrap_or(0);
-    let notes = widest(|i| &i.note.1).min(width / 3);
-    let title_col = widest(|i| &i.title).min(width.saturating_sub(5 + notes)).max(4);
+    // What is left is the point of the page: every value keeps its whole text, and the names
+    // give way, down to `MIN_TITLE` columns. Values beside a hairline share one column.
+    let widest = |keep: fn(&Item) -> bool, of: fn(&Item) -> &str| list.items.iter().filter(|i| !i.note.1.is_empty() && keep(i)).map(|i| visible_width(&clean(of(i)))).max().unwrap_or(0);
+    let longest_note = widest(|_| true, |i| &i.note.1).min(width.saturating_sub(5 + 1 + MIN_TITLE));
+    let notes = widest(|i| i.meter.is_some_and(|m| m >= 0.0), |i| &i.note.1).min(longest_note);
+    let title_col = widest(|_| true, |i| &i.title).min(width.saturating_sub(5 + 1 + longest_note)).max(4);
     let mut group = "";
     for (i, item) in list.items.iter().enumerate() {
         if item.group != group {
@@ -317,17 +429,19 @@ pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
         body.rows.truncate(height);
         return body;
     };
+    // The pane names the item in full, over more lines when it must: the row may shorten it.
     let title = |w: usize| {
         let note = clean(&item.note.1);
         let title = clean(&item.title);
-        if note.is_empty() || visible_width(&title) + visible_width(&note) + 3 > w {
-            return Tone::Head.paint(&crate::session_picker::clipped_ellipsis(&title, w));
+        // Beside a hairline the limits just below say it, with their names.
+        if note.is_empty() || item.meter.is_some_and(|m| m >= 0.0) || visible_width(&title) + visible_width(&note) + 3 > w {
+            return wrap(&[(Tone::Head, title)], w);
         }
-        format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))
+        vec![format!("{}   {}", Tone::Head.paint(&title), item.note.0.paint(&note))]
     };
     let pane = |w: usize, h: usize| {
         // "Nothing is running" is already the list's row: once is enough.
-        let mut rows = if item.id == "idle" { Vec::new() } else { vec![title(w), String::new()] };
+        let mut rows = if item.id == "idle" { Vec::new() } else { let mut head = title(w); head.push(String::new()); head };
         let (lines, max) = scrolled(wrap(list.detail, w), list.scroll, h.saturating_sub(rows.len()));
         rows.extend(lines);
         rows.truncate(h);

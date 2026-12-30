@@ -501,6 +501,11 @@ impl AgentSession {
         self.agent.set_child_spend_limit(left);
     }
 
+    /// The accounts its parent's turn uses, for an agent running in the parent's process.
+    pub(crate) fn set_parent_accounts(&mut self, accounts: crate::accounts::Pins) {
+        self.agent.set_parent_accounts(accounts);
+    }
+
     /// Access the live [`crate::subagent::SubagentManager`] (tree state, bus
     /// messages, workspace peer bus, and cancellation controls).
     pub fn subagents(&self) -> &Arc<crate::subagent::SubagentManager> {

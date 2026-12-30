@@ -38,9 +38,39 @@ with tempfile.TemporaryDirectory() as temp:
     def send(keys, *needles):
         buf.clear(); os.write(m, keys if isinstance(keys, bytes) else keys.encode()); wait(*needles)
     def click(x, y): return f"\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m"
+    def exit_chat():
+        os.write(m, b"/exit \r")
+        end = time.monotonic() + 8
+        while p.poll() is None and time.monotonic() < end:
+            if select.select([m], [], [], 0.05)[0]:
+                try: os.read(m, 65536)
+                except OSError: break
+        assert p.wait(timeout=3) == 0
     try:
         # `typo panel` starts on Now.
         wait("1 Now", "Nothing is running", "2 files not committed", "Esc close")
+        if sys.argv[2:] == ["accounts"]:
+            def save(names):
+                rows = [{"id": "first", "name": "Personal"}]
+                rows += [{"id": ident, "name": name, "dir": str(root / ident)} for ident, name in names]
+                path = agent / "next.json"
+                path.write_text(json.dumps({"claude-code": {"active": "first", "accounts": rows}}))
+                path.replace(agent / "accounts.json")
+            save([("a1", "Redwood"), ("a2", "Seaside")])
+            send(b"\x1b", "no model")
+            send("/provider\r", "Claude · Redwood", "Claude · Seaside")
+            send(b"\x1b[B", str(root / "a1"))
+            # Change the selected row in another window, without pressing a key here.
+            buf.clear()
+            save([("a2", "Harbour")])
+            wait("Claude · Harbour", timeout=5)
+            # A second edit also has to appear, even if the minute just changed.
+            buf.clear()
+            save([("a2", "Orchard"), ("a3", "Valley")])
+            wait("Claude · Orchard", "Claude · Valley", timeout=5)
+            send(b"\x1b", "no model")
+            exit_chat()
+            sys.exit(0)
         # Changes: the diff, then stage and commit exactly one file.
         send("3", "one.txt", "-one", "+two", "Space stage")
         assert "\x1b[31mred" not in buf.decode("utf8", "replace"), "a file name must not colour the screen"
@@ -103,13 +133,7 @@ with tempfile.TemporaryDirectory() as temp:
         # Esc on a dialog gives the conversation back, not an empty screen.
         send("/permissions\r", "What may Typo do without asking?")
         send(b"\x1b", "Started background command")
-        os.write(m, b"/exit \r")
-        end = time.monotonic() + 8
-        while p.poll() is None and time.monotonic() < end:
-            if select.select([m], [], [], 0.05)[0]:
-                try: os.read(m, 65536)
-                except OSError: break
-        assert p.wait(timeout=3) == 0
+        exit_chat()
     finally:
         if p.poll() is None: p.kill(); p.wait()
         os.close(m)
@@ -126,4 +150,16 @@ fn panel_command_checks_its_section_and_needs_a_terminal() {
     let out = Command::new(env!("CARGO_BIN_EXE_typo")).arg("panel").stdin(std::process::Stdio::null()).output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("needs a terminal"));
+}
+
+#[test]
+#[ignore = "requires Claude Code installed on PATH, no sign-in"]
+fn an_open_provider_page_updates_when_an_account_is_removed_elsewhere() {
+    let out = Command::new("python3")
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .args(["-c", SCRIPT, env!("CARGO_BIN_EXE_typo"), "accounts"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
 }

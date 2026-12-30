@@ -69,7 +69,7 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
     let (status, body) = request(
         TOKEN,
         &[("grant_type", "refresh_token"), ("refresh_token", refresh)],
-        || cancel.aborted(),
+        oauth_http::until_sent(|| cancel.aborted()),
     )?;
     if !(200..300).contains(&status) {
         return Err(failure("token refresh", status, &body));

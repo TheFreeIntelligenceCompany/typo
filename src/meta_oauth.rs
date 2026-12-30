@@ -63,7 +63,7 @@ fn mint(identity: &str, cancel: impl FnMut() -> bool) -> Result<Value, Error> {
 pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Error> {
     mint(
         field(stored, "refresh").ok_or("Missing Meta identity token")?,
-        || cancel.aborted(),
+        crate::oauth_http::until_sent(|| cancel.aborted()),
     )
 }
 #[cfg(any(unix, windows))]

@@ -34,6 +34,18 @@ pub(crate) fn cut_error_page(body: &str) -> std::borrow::Cow<'_, str> {
     truncate_error_body(body)
 }
 
+/// Whether an answer repeats the key it was sent. A short one is a placeholder for a local
+/// server (`ollama`), an ordinary word in an error.
+fn repeats_key(text: &str, key: &str) -> bool {
+    key.len() >= 16 && text.contains(key)
+}
+
+/// The key taken out of a finished message, where JSON escapes are already read.
+fn without_key(error: Error, key: &str) -> Error {
+    let text = error.to_string();
+    if repeats_key(&text, key) { text.replace(key, "[key hidden]").into() } else { error }
+}
+
 pub(crate) fn error_value_present(value: &Value) -> bool {
     match value {
         Value::Null => false,
@@ -89,6 +101,17 @@ mod error_body_tests {
         }
         assert!(crate::codex_responses::http_error(502, "Bad Gateway", &body).to_string().len() < 4100);
         assert_eq!(cut_error_page(&"a".repeat(4001)).len(), 4001);
+    }
+
+    #[test]
+    fn a_provider_key_echoed_by_an_http_error_is_not_shown() {
+        let key = "provider-secret-key-98431";
+        for body in [r#"{"error":{"message":"invalid key provider-secret-key-98431"}}"#, r#"{"error":{"message":"invalid key \u0070rovider-secret-key-98431"}}"#, "bad provider-secret-key-98431"] {
+            let error = without_key(native_http_error(&object! {api:"openai-completions"}, 401, "Unauthorized", body), key);
+            assert!(!error.to_string().contains(key) && error.to_string().contains("[key hidden]"), "{error}");
+        }
+        let error = without_key("ollama is not running".into(), "ollama");
+        assert_eq!(error.to_string(), "ollama is not running");
     }
 }
 
@@ -1351,8 +1374,11 @@ fn complete_inner(
     };
     if codex && connection.transport != "sse" {
         use crate::codex_responses::websocket;
-        let account = crate::codex_responses::account_id(&key)
+        // A cached connection belongs to one account: its id, and the workspace and user. A
+        // token that names no user is told apart by itself, so it is never shared.
+        let workspace = crate::codex_responses::account_id(&key)
             .ok_or("Failed to extract accountId from token")?;
+        let account = socket_key(&workspace, crate::codex_responses::identity(&key), connection.accounts.get(crate::plan_usage::CODEX), &key);
         let ws = websocket::Options::new(connection, options.cache_session(), &headers, &account)?;
         if let Some(result) = websocket::complete(
             ws,
@@ -1462,7 +1488,11 @@ fn complete_inner(
                         saw_http_error = true;
                         let mut body = Vec::new();
                         reader.read_to_end(&mut body)?;
-                        let body = String::from_utf8_lossy(&body);
+                        let mut body = String::from_utf8_lossy(&body);
+                        if repeats_key(&body, &key) {
+                            // It is also kept for diagnosis.
+                            body = body.replace(&*key, "[key hidden]").into();
+                        }
                         if let Some(paid) = &paid {
                             may_be_paid = headers["x-should-retry"] == "false";
                             if status == 409 {
@@ -1500,6 +1530,7 @@ fn complete_inner(
                         } else {
                             native_http_error(model, status, &reason, &body)
                         };
+                        let error = without_key(error, &key);
                         return Err(match &key_hint {
                             Some(hint) if matches!(status, 401 | 403) => format!("{error}\n{hint}").into(),
                             _ => error,
@@ -1523,6 +1554,7 @@ fn complete_inner(
                     headerless,
                     options.sdk_hooks,
                 )
+                .map_err(|error| without_key(error, &key))
             };
             response = if let Some(hooks) = fetch_hooks {
                 match hooks.fetch_stream(
@@ -2376,5 +2408,29 @@ mod open_response_tests {
         std::fs::remove_dir_all(dir).unwrap();
         result.unwrap();
         assert!(elapsed < std::time::Duration::from_secs(5), "{elapsed:?}");
+    }
+}
+
+/// The key of a cached Codex connection: the account's id, then its workspace and user, or
+/// for a token without a user a digest of that token, so that two people never share one.
+fn socket_key(workspace: &str, identity: Option<(String, String)>, account: Option<&str>, token: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let who = match identity {
+        Some((workspace, user)) => format!("{workspace}/{user}"),
+        None => format!("{workspace}/token:{}", Sha256::digest(token.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect::<String>()),
+    };
+    format!("{}#{who}", account.unwrap_or("-"))
+}
+
+#[cfg(test)]
+mod socket_key_tests {
+    #[test]
+    fn two_accounts_never_share_a_cached_connection() {
+        let key = |identity: Option<(&str, &str)>, account, token| super::socket_key("w", identity.map(|(w, u)| (w.into(), u.into())), account, token);
+        // Two people of one workspace whose tokens name no user: apart, by account and by token.
+        assert_ne!(key(None, Some("ca"), "made-up-a"), key(None, Some("cb"), "made-up-b"));
+        assert_ne!(key(None, None, "made-up-a"), key(None, None, "made-up-b"));
+        assert_ne!(key(Some(("w", "u1")), Some("ca"), "t"), key(Some(("w", "u1")), Some("cb"), "t"));
+        assert_eq!(key(Some(("w", "u1")), Some("ca"), "t1"), key(Some(("w", "u1")), Some("ca"), "t2"), "the same account reuses it");
     }
 }

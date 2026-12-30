@@ -1600,6 +1600,14 @@ mod tests {
     }
 
     #[test]
+    fn text_cannot_be_reversed_and_an_unfinished_code_hides_nothing() {
+        let markdown = Markdown::with_styles(false);
+        let rendered = markdown.render("safe \u{202e}reversed\u{202c} text \u{1b}] still \u{90}here", 80, "assistant", false);
+        assert!(!rendered.contains(['\u{202c}', '\u{202e}']), "{rendered:?}");
+        assert!(rendered.contains("still") && rendered.contains("here"), "{rendered:?}");
+    }
+
+    #[test]
     fn a_dollar_before_code_or_a_url_with_one_leaves_the_line_formatted() {
         let theme = Markdown::with_styles(false);
         for source in ["Unlike $HOME, `$XDG_CONFIG_HOME` is **optional**.", "Costs $5 (see `$PRICE`) **now**", "Pay $5 (at http://x.io/a_$b) **now**"] {

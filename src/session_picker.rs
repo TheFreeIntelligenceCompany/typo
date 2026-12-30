@@ -335,6 +335,16 @@ fn rows(items: &[Item], filter: &Filter) -> Vec<(usize, usize)> {
     result
 }
 
+fn renamed_selection(items: &[Item], filter: &mut Filter, renamed: &Path) -> Option<usize> {
+    let index = items.iter().position(|item| item.path == renamed)?;
+    let position = |filter: &Filter| rows(items, filter).iter().position(|&(i, _)| i == index);
+    position(filter).or_else(|| {
+        // A search for the old name may now hide the renamed session.
+        filter.query.clear();
+        position(filter)
+    })
+}
+
 /// The message box holds an unsent message (set by the editor when it draws).
 pub(crate) static DRAFT_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Keys typed while an approval was open. The editor takes them back before it reads more.
@@ -1322,14 +1332,29 @@ pub(crate) fn price_label(id: &str, cost: &json::JsonValue) -> String {
         return String::new();
     };
     if input > 0.0 || output > 0.0 {
-        let money = |value: f64| {
-            let text = format!("{value:.3}");
-            format!("${}", text.strip_suffix('0').unwrap_or(&text))
-        };
-        return format!("{} in  {} out", money(input.max(0.0)), money(output.max(0.0)));
+        return format!("{} in  {} out", price_amount(input), price_amount(output));
     }
     let free = input == 0.0 && output == 0.0 && (id.ends_with(":free") || id.ends_with("/free"));
     if free { "free".into() } else { String::new() }
+}
+
+fn price_amount(value: f64) -> String {
+    let value = value.max(0.0);
+    let text = if value >= 1e9 || (value > 0.0 && value < 1e-6) {
+        format!("{value:.3e}")
+    } else {
+        let precision = if value > 0.0 && value < 0.001 { 6 } else { 3 };
+        let mut text = format!("{value:.precision$}");
+        while text.ends_with('0')
+            && text
+                .split_once('.')
+                .is_some_and(|(_, fraction)| fraction.len() > 2)
+        {
+            text.pop();
+        }
+        text
+    };
+    format!("${text}")
 }
 
 /// The input and output halves of a `price_label`, when it has both.
@@ -2302,6 +2327,18 @@ fn opens_key_field(label: &str) -> bool {
         .any(|row| label.starts_with(row))
 }
 
+/// What a live list is told now and then: a new title and labels, or `None` for no change.
+/// The labels keep their order and number; only their words change.
+pub(crate) type Refresh<'a> = &'a mut dyn FnMut() -> Option<(String, Vec<String>)>;
+
+/// The provider picker for a list whose labels fill in while it is open, such as emails that
+/// arrive one by one. Typing filters it as in every menu; the selection stays on its entry and
+/// the filter applies again to the new words. Esc with a search clears it first.
+pub(crate) fn select_live(title: &str, labels: &[String], refresh: Refresh<'_>) -> Result<Option<usize>, Error> {
+    Ok(select_preference_live(crate::terminal::Mode::Selector, title, labels, &[], &mut String::new(), None, false, Some(refresh))?
+        .map(|(index, _)| index))
+}
+
 fn select_preference(
     mode: crate::terminal::Mode,
     title: &str,
@@ -2311,9 +2348,25 @@ fn select_preference(
     current: Option<usize>,
     new: bool,
 ) -> Result<Option<(usize, bool)>, Error> {
+    select_preference_live(mode, title, labels, scoped, query, current, new, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn select_preference_live(
+    mode: crate::terminal::Mode,
+    title: &str,
+    labels: &[String],
+    scoped: &[bool],
+    query: &mut String,
+    current: Option<usize>,
+    new: bool,
+    mut refresh: Option<Refresh<'_>>,
+) -> Result<Option<(usize, bool)>, Error> {
     let thinking = mode == crate::terminal::Mode::ThinkingSelector;
     let mut term = Terminal::open(mode)?;
-    let search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
+    let mut title = title.to_owned();
+    let mut labels: Vec<String> = labels.to_vec();
+    let mut search: Vec<_> = labels.iter().map(|s| s.to_lowercase()).collect();
     let has_scope = scoped.iter().any(|&included| included);
     let mut only_scoped = has_scope;
     let mut highlight_current = true;
@@ -2439,7 +2492,21 @@ fn select_preference(
             modal.rows.push(crate::canvas::muted(&format!("{empty}. Ctrl+U clears the search.")));
         }
         modal.draw(&mut term)?;
-        let key = term.key()?;
+        let key = match refresh.as_mut() {
+            None => term.key()?,
+            Some(refresh) => match term.wait_key(std::time::Duration::from_millis(100))? {
+                Some(key) => key,
+                None => {
+                    if let Some((now_title, now)) = refresh().filter(|(_, now)| now.len() == labels.len()) {
+                        title = now_title;
+                        search = now.iter().map(|s| s.to_lowercase()).collect();
+                        labels = now;
+                        retain_selection = rows.get(cursor).map(|r| r.0);
+                    }
+                    continue;
+                }
+            },
+        };
         if !matches!(key, Key::Resize) {
             key_note.clear();
         }
@@ -2448,7 +2515,7 @@ fn select_preference(
                 only_scoped = !only_scoped;
                 highlight_current = true;
             }
-
+            // A live list clears its search first; Esc again goes back.
             Key::Delete | Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
             key @ (Key::Enter | Key::Sort) => {
                 if let Some(&(i, _)) = rows.get(cursor) {
@@ -3006,9 +3073,7 @@ pub fn select(
                             let renamed = path.clone();
                             items = scan(args, all)?;
                             // The new name can rank elsewhere; Enter must still open this one.
-                            selected = rows(&items, &filter)
-                                .iter()
-                                .position(|&(i, _)| items[i].path == renamed)
+                            selected = renamed_selection(&items, &mut filter, &renamed)
                                 .unwrap_or(selected);
                         }
                         Err(e) => status = e.to_string(),
@@ -3405,6 +3470,13 @@ mod tests {
     }
 
     #[test]
+    fn model_prices_keep_tiny_and_huge_costs_distinguishable() {
+        let price = |value: f64| price_label("provider/model", &json::object! {input:value, output:value});
+        assert_eq!(price(0.0004), "$0.0004 in  $0.0004 out");
+        assert_eq!(price(1e100), "$1.000e100 in  $1.000e100 out");
+    }
+
+    #[test]
     fn the_model_footer_has_one_wording_at_every_width() {
         for width in [52, 92, 200] {
             let hint = model_picker_hint("Esc", width, false);
@@ -3454,6 +3526,31 @@ mod tests {
         assert!(query.session_score("about pyn", "").is_some());
         // Only the session's own name still matches with letters skipped.
         assert!(query.session_score(talk, "python notes").is_some());
+    }
+
+    #[test]
+    fn rename_keeps_the_same_session_selected_when_its_old_name_was_the_filter() {
+        let named = |path: &str, name: &str| Item {
+            path: path.into(),
+            name: name.into(),
+            search: name.into(),
+            ..item("/work", 2, 1)
+        };
+        let items = [named("other", "autumn two"), named("chosen", "winter")];
+        let mut filter = Filter {
+            query: "autumn".into(),
+            named: true,
+            ..Filter::default()
+        };
+        let selected = renamed_selection(&items, &mut filter, Path::new("chosen"));
+        assert_eq!(selected.map(|i| rows(&items, &filter)[i].0), Some(1));
+        assert!(filter.named);
+        filter.query = "win".into();
+        assert_eq!(
+            renamed_selection(&items, &mut filter, Path::new("chosen")),
+            Some(0)
+        );
+        assert_eq!(filter.query, "win");
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! what may reach the model.
 
 use super::repo;
-use super::rules::{linked_protected, path_problem, written_name_problem};
+use super::rules::{dotted, linked_protected, path_problem, written_name_problem};
 use std::path::Path;
 
 /// One word as the shell will pass it, and whether any of it was quoted.
@@ -273,8 +273,8 @@ const GIT: &[(&str, Spec)] = &[
     ("branch", Spec { max_operands: 0, ..spec(&["-a", "--all", "-v", "--verbose", "-r", "--remotes", "--show-current"], &[]) }),
     // Only a new branch where it is: switching to another one overwrites ignored files.
     ("switch", Spec { max_operands: 0, ..spec(&["-q", "--quiet"], &["-c", "--create"]) }),
+    // No `stash show`: it prints whole changes, for a bare `--` too.
     ("stash list", NO_OPTIONS),
-    ("stash show", spec(&["-p", "--patch", "--stat"], &[])),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -544,6 +544,14 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
     if sub == "grep" && operands.is_empty() {
         return Some("`git grep` needs the files to search, so hidden files are not read.".into());
     }
+    if sub == "grep"
+        && let Some(why) = tracked_hidden_problem(operands, root)
+    {
+        return Some(why);
+    }
+    if let Some(why) = printed_hidden_problem(sub, parsed, operands, root) {
+        return Some(why);
+    }
     if sub == "add" && operands.is_empty() {
         return Some("`git add` needs the files it stages.".into());
     }
@@ -564,6 +572,82 @@ fn git_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Op
         }
     }
     None
+}
+
+/// `git grep` reads every tracked file under its operands, `.env` and `.github/` too, which
+/// `cat .env` would send to the user. Ask git which files the operands cover; an operand that
+/// is not a file or folder here (a revision such as `HEAD`) covers all of them.
+fn tracked_hidden_problem(operands: &[&str], root: &Path) -> Option<String> {
+    let hidden = "`git grep` would read hidden files, where settings, hooks and secrets live.".to_owned();
+    if operands.iter().any(|o| std::fs::symlink_metadata(root.join(o)).is_err()) {
+        return Some(hidden);
+    }
+    let listed = repo::git_command()
+        .args(["--literal-pathspecs", "ls-files", "-z", "--cached", "--"])
+        .args(operands)
+        .current_dir(root)
+        .output()
+        .ok()
+        .filter(|out| out.status.success());
+    let Some(listed) = listed else { return Some(hidden) };
+    listed
+        .stdout
+        .split(|b| *b == 0)
+        .any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted))
+        .then_some(hidden)
+}
+
+/// `git diff`, `show` and `log -p` print what is in the files of a change, a tracked `.env`
+/// too. Only names and counts of commits are always fine.
+fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &Path) -> Option<String> {
+    if !(matches!(sub, "diff" | "show") || sub == "log" && parsed.has(&["-p", "--patch"])) {
+        return None;
+    }
+    let hidden = Some(format!("`git {sub}` could print hidden files, where settings, hooks and secrets live."));
+    let git = |args: &[&str]| repo::git_command().args(args).current_dir(root).output().ok().filter(|out| out.status.success()).map(|out| out.stdout);
+    // An object id can be a file's or a folder's: only commits, ranges of them, paths that are
+    // here, and `HEAD:src/lib.rs`, a file judged by its name.
+    let commit = |rev: &str| rev.is_empty() || git(&["rev-parse", "--verify", "--quiet", "--end-of-options", &format!("{rev}^{{commit}}")]).is_some();
+    let (mut revs, mut paths, mut files) = (Vec::new(), Vec::new(), 0);
+    for operand in operands {
+        if operand.contains(':') {
+            if git(&["cat-file", "-t", operand]).is_none_or(|kind| kind != b"blob\n") {
+                return hidden;
+            }
+            files += 1;
+            continue;
+        }
+        match std::fs::symlink_metadata(root.join(operand)) {
+            Ok(meta) => {
+                files += usize::from(!meta.is_dir());
+                paths.push(*operand);
+            }
+            Err(_) if operand.replace("...", "..").split("..").all(commit) => revs.push(*operand),
+            // A deleted file: a plain name that is no object.
+            Err(_) if !operand.contains("..") && !operand.contains(['^', '~', '@', '*', '?', '[']) && git(&["rev-parse", "--verify", "--quiet", "--end-of-options", operand]).is_none() => {
+                paths.push(*operand);
+            }
+            Err(_) => return hidden,
+        }
+    }
+    if sub == "log" {
+        // Listing every commit's files could take minutes: named files only.
+        return if files > 0 && files == paths.len() { None } else { hidden };
+    }
+    if revs.is_empty() && paths.is_empty() && files > 0 || parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) {
+        return None;
+    }
+    let mut args = vec!["--literal-pathspecs", sub, "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"];
+    if sub == "show" {
+        args.push("--format=");
+    } else if parsed.has(&["--cached", "--staged"]) {
+        args.push("--cached");
+    }
+    args.extend(revs);
+    args.push("--");
+    args.extend(paths);
+    let Some(names) = git(&args) else { return hidden };
+    names.split(|b| *b == 0).any(|file| Path::new(&*String::from_utf8_lossy(file)).components().any(dotted)).then_some(hidden).flatten()
 }
 
 /// `cp` and `mv`: no options, two plain operands, a source that is not a link (and for

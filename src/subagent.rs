@@ -294,7 +294,7 @@ fn subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "subagent",
-            "description": "Delegate one task or a group. Supply exactly one of task, tasks (parallel), chain (sequential, use {previous} for prior output), or workflow (planner, workers and reviewer; the reviewer can send work back to the workers up to 3 times and you accept the result). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
+            "description": "Delegate one task or several at once. Supply exactly one of task or tasks (parallel). Send only that one field for a group, e.g. {\"tasks\":[{\"agent\":\"scout\",\"task\":\"...\"}]}. For one task, background returns a handle immediately for wait_subagent and send_message.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -355,7 +355,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Ignored for `chain` and `workflow`, which run in the foreground. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Defaults to false."
                     },
                     "persistent": {
                         "type": "boolean",
@@ -368,12 +368,12 @@ fn subagent_definition() -> Value {
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks, chain or workflow it applies to each child."
+                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum LLM turns for the subagent. With tasks, chain or workflow it applies to each child. Only native and Claude Code children can be limited this way."
+                        "description": "Optional maximum LLM turns for the subagent. With tasks it applies to each child. Only native and Claude Code children can be limited this way."
                     }
                 }
             }
@@ -446,7 +446,7 @@ fn wait_subagent_definition() -> Value {
         "type": "function",
         "function": {
             "name": "wait_subagent",
-            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks, chain or workflow.",
+            "description": "Await completion of one or all background subagents, inspect current status, or abort a running subagent. Without subagent_id it returns as soon as some agents finish, with the results you do not have yet, long ones shortened: tell the user briefly what came in, then call it again for the rest. With subagent_id it returns that agent's full report, including agents from tasks or a workflow.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -958,6 +958,8 @@ pub struct SubagentManager {
     /// `None` (no connection, a client that answers approvals itself) sends every question up.
     /// With the `provider/model` it asks, so a switch can be checked.
     coordinator: Mutex<Option<(String, answer::Coordinator)>>,
+    /// The accounts of the parent's turn (`accounts::Pins`): every agent started now gets them.
+    accounts: Mutex<crate::accounts::Pins>,
     /// The user's own recent messages, given to the coordinator.
     user_said: Mutex<Vec<String>>,
     /// The parent session waits for a go-ahead on a `/plan`.
@@ -1053,6 +1055,7 @@ impl SubagentManager {
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
+            accounts: Mutex::default(),
             user_said: Mutex::default(),
             parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
@@ -1162,6 +1165,7 @@ impl SubagentManager {
             held: Mutex::default(),
             parent_scope: Mutex::default(),
             coordinator: Mutex::default(),
+            accounts: Mutex::default(),
             user_said: Mutex::default(),
             parent_planning: AtomicBool::new(false),
             newest_provider: Mutex::default(),
@@ -1808,6 +1812,11 @@ impl SubagentManager {
         *self.coordinator.lock().unwrap() = coordinator;
     }
 
+    /// The accounts the parent's turn uses; agents started from now on use them too.
+    pub(crate) fn set_accounts(&self, accounts: crate::accounts::Pins) {
+        *self.accounts.lock().unwrap() = accounts;
+    }
+
     /// The `provider/model` that answers agents' questions now, if any.
     #[cfg(test)]
     pub(crate) fn coordinator_model(&self) -> Option<String> {
@@ -1850,7 +1859,13 @@ impl SubagentManager {
             return (PromptChoice::Deny, None);
         }
         // Read when the question arrives: the session's model as it is now.
-        let coordinator = self.coordinator.lock().unwrap().as_ref().map(|(_, c)| c.clone());
+        // The child's own accounts, saved when it started. When the one the coordinator's provider
+        // would use is no longer saved, the question goes to the user.
+        let dir = crate::resources::agent_dir().ok();
+        let pins = dir.as_deref().map(|dir| crate::accounts::Pins::parse(&spec.accounts, dir)).unwrap_or_default();
+        let coordinator = self.coordinator.lock().unwrap().as_ref()
+            .filter(|(key, _)| dir.as_deref().is_some_and(|dir| crate::accounts::pin_saved(dir, &pins, key.split('/').next().unwrap_or(""))))
+            .map(|(_, c)| c.clone());
         // Checked when the question arrives: while a `/plan` waits, nothing that changes
         // the project is answered by the model.
         let planning = self.parent_planning.load(Ordering::Relaxed);
@@ -1889,7 +1904,7 @@ impl SubagentManager {
                     if replaces == Ok(true) {
                         prompt.push_str("\n\nThis write replaces a file that exists; the agent read or wrote it earlier.");
                     }
-                    let (verdict, usage) = answer::ask_coordinator(coordinator, &prompt, stopped);
+                    let (verdict, usage) = answer::ask_coordinator(coordinator, &pins, &prompt, stopped);
                     // The side call's cost counts in the session like the agent's own.
                     self.update_record_and_emit(&spec.id, None, |r| r.usage.add_from_value(&usage), on_update);
                     let entry = |outcome, reason: &str| answer::Answered {
@@ -3267,18 +3282,7 @@ impl SubagentManager {
     where
         F: Fn(Value) + Send + Sync + 'static,
     {
-        // 1. Depth guard
-        if self.config.depth >= self.max_depth() {
-            return Err(format!(
-                "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
-                self.max_depth(), self.config.depth
-            )
-            .into());
-        }
-
-        if cancel.aborted() {
-            return Err("Operation aborted".into());
-        }
+        self.may_delegate(cancel)?;
         let args = &tidy_arguments(args);
         match workflow::parse(args)? {
             workflow::Request::Single => {
@@ -3288,18 +3292,43 @@ impl SubagentManager {
             workflow::Request::Parallel(tasks) if workflow::wants_background(args) => Ok(group::start_background(
                 self, &tasks, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
             )),
-            request => {
-                let mut result = group::execute(
-                    self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
-                )?;
-                if workflow::wants_background(args)
-                    && let Some(text) = result["content"][0]["text"].as_str()
-                {
-                    result["content"][0]["text"] = format!("{text}\n\n{}", workflow::FOREGROUND).into();
-                }
-                Ok(result)
-            }
+            request => group::execute(
+                self, request, parent_tools, inherited_provider, cancel, Arc::new(on_update), args,
+            ),
         }
+    }
+
+    fn may_delegate(&self, cancel: &Cancellation) -> Result<(), Error> {
+        if self.config.depth >= self.max_depth() {
+            return Err(format!(
+                "Maximum subagent recursion depth ({}) reached at depth {}. Complete the task directly or use send_message to coordinate with peers.",
+                self.max_depth(), self.config.depth
+            )
+            .into());
+        }
+        if cancel.aborted() {
+            return Err("Operation aborted".into());
+        }
+        Ok(())
+    }
+
+    /// The built-in `build` workflow: a planner, its workers and a reviewer.
+    pub fn run_build<F>(
+        self: &Arc<Self>,
+        goal: &str,
+        parent_tools: &[String],
+        inherited_provider: &InheritedProvider,
+        cancel: &Cancellation,
+        on_update: F,
+    ) -> Result<Value, Error>
+    where
+        F: Fn(Value) + Send + Sync + 'static,
+    {
+        self.may_delegate(cancel)?;
+        let goal = workflow::bounded_text(&goal.into(), "The `build` workflow needs inputs.goal: nonempty text.")?;
+        group::execute(
+            self, workflow::Request::Workflow(goal), parent_tools, inherited_provider, cancel, Arc::new(on_update), &Value::Null,
+        )
     }
 
     /// The folder a child asked to work in.
@@ -3772,6 +3801,11 @@ impl SubagentManager {
             .flatten();
 
         let spawn_spec = ChildLaunchSpec {
+            // The parent's turn's, else those in use now (a manager no turn has told yet).
+            accounts: {
+                let pins = self.accounts.lock().unwrap().clone();
+                if pins.is_empty() { crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default() } else { pins }.text()
+            },
             policy: ParentPolicy { spend_left, ..policy },
             workflow,
             plan,
@@ -4822,6 +4856,7 @@ impl SubagentManager {
             .env(ENV_BUS_TOKEN, &bus_token)
             .env(ENV_SUBAGENT_RULE_ANCHOR, self.rule_anchor())
             .env(ENV_SUBAGENT_ID, &spec.id)
+            .env(crate::accounts::ENV_PINS, &spec.accounts)
             .env(ENV_SUBAGENT_HANDLE, &spec.handle)
             .env(ENV_SUBAGENT_PARENT, &self.config.self_id)
             .env(ENV_SUBAGENT_ROOT, &self.config.root_id)
@@ -5458,6 +5493,8 @@ impl SubagentManager {
 
         let mut session = builder.build_with_subagent_manager(child_mgr, spec.policy.mode)?;
         session.set_child_spend_limit(spec.policy.spend_left);
+        // In this process there is no environment to pass them in: the child is given them.
+        session.set_parent_accounts(crate::accounts::Pins::parse(&spec.accounts, &crate::resources::agent_dir()?));
         crate::freepi::register_subagent(session.cache_session_id().unwrap_or(&session_id), &spec.id);
         let mut tool_starts: HashMap<String, Instant> = HashMap::new();
         let mgr_ref = self.clone();
@@ -5633,6 +5670,9 @@ pub(crate) struct ChildLaunchSpec {
     pub result_file: Option<PathBuf>,
     /// Session file that lets `send_message` continue this child after it finishes.
     conversation: Option<PathBuf>,
+    /// The subscription accounts in use when it started (`accounts::pins`): a continued agent
+    /// keeps them.
+    pub(crate) accounts: String,
     pub coordinator_profile: Option<String>,
 }
 
@@ -6436,7 +6476,7 @@ mod tests {
                 provider: provider.into(), model: "m".into(), thinking: None, service_tier: None, api_key: None,
                 custom_base_url: None, custom_api: None, known_providers: vec![], custom_providers: vec![],
             },
-            background: false, persistent_session_id: Some("keep-1".into()), result_file: None, conversation: None,
+            background: false, persistent_session_id: Some("keep-1".into()), result_file: None, conversation: None, accounts: String::new(),
             coordinator_profile: None,
         };
         mgr.resumable.lock().unwrap().insert("sa-1".into(), spec);

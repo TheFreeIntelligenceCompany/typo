@@ -1062,27 +1062,15 @@ impl Session {
         }
     }
     pub fn branch(&self, target: Option<&str>, cwd: &Path) -> Result<Self, Error> {
-        Self::branch_from(
+        self.branch_at(target.map(Value::from), cwd)
+    }
+    pub fn branch_at(&self, target: Option<Value>, cwd: &Path) -> Result<Self, Error> {
+        Self::branch_from_value(
             cwd,
             &self.transcript,
             (!self.ephemeral).then_some(self.path.as_path()),
             target,
             None,
-        )
-    }
-    pub fn branch_from(
-        cwd: &Path,
-        transcript: &[Value],
-        source_file: Option<&Path>,
-        target: Option<&str>,
-        directory: Option<&Path>,
-    ) -> Result<Self, Error> {
-        Self::branch_from_value(
-            cwd,
-            transcript,
-            source_file,
-            target.map(Value::from),
-            directory,
         )
     }
     pub(crate) fn branch_from_value(

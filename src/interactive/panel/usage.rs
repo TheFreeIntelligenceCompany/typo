@@ -21,6 +21,14 @@ pub(crate) fn tone(left: f64) -> Tone {
     }
 }
 
+/// `76% left`, `under 1% left`, `used up`: never a bare number, which does not say of what.
+fn left_words(left: f64) -> String {
+    match left {
+        l if l <= 0.0 => "used up".to_owned(),
+        l => crate::plan_usage::percent_left(l),
+    }
+}
+
 /// A subscription's limits as `/provider` shows them: name and what is left, the
 /// hairline, then when it runs out or comes back.
 /// `grow` is how far the hairlines have grown in, from 0 to 1.
@@ -29,7 +37,7 @@ pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64,
     for window in &plan.windows {
         let left = crate::balance::left(window, now);
         let tone = tone(left);
-        let value = format!("{left:.0}% left");
+        let value = left_words(left);
         let name = window.name();
         let pad = width.saturating_sub(crate::width::visible_width(&name) + value.len()).max(2);
         let back = (window.resets > now).then_some(window.resets);
@@ -50,10 +58,15 @@ pub(crate) fn plan_lines(plan: &crate::plan_usage::Plan, width: usize, now: u64,
     lines
 }
 
-/// The list row of a subscription: its tightest limit.
-pub(crate) fn plan_row(plan: &crate::plan_usage::Plan, now: u64) -> Option<(f64, String, Tone)> {
-    let left = crate::balance::left(crate::balance::tightest(&plan.windows, now)?, now);
-    Some((left, format!("{left:.0}%"), tone(left)))
+/// The list row of a subscription: its tightest limit, and when a used up one is back.
+pub(crate) fn plan_row(plan: &crate::plan_usage::Plan, now: u64, offset: i64) -> Option<(f64, String, Tone)> {
+    let window = crate::balance::tightest(&plan.windows, now)?;
+    let left = crate::balance::left(window, now);
+    let words = match left {
+        l if l <= 0.0 && window.resets > now => format!("used up until {}", crate::balance::about(window.resets, now, offset)),
+        l => left_words(l),
+    };
+    Some((left, words, tone(left)))
 }
 
 /// Model, tokens, dollars and whether its price is known; running agents included.
@@ -99,8 +112,24 @@ fn tokens(ctx: &Ctx) -> (u64, u64, u64) {
     (n("cacheRead"), n("input").saturating_add(n("cacheWrite")), n("output"))
 }
 
-fn plan_name(provider: &str) -> &'static str {
-    if provider == crate::plan_usage::CODEX { "Codex" } else { "Claude" }
+/// The title of a figures key (`provider` or `provider#account`): the provider, and the
+/// account's saved name when it has several. None for an account that is no longer saved.
+fn plan_name(key: &str) -> Option<String> {
+    let dir = crate::resources::agent_dir().ok();
+    plan_title(key, |provider| dir.as_ref().map(|dir| crate::accounts::of_provider(dir, provider)))
+}
+
+fn plan_title(key: &str, accounts_of: impl Fn(&str) -> Option<crate::accounts::Accounts>) -> Option<String> {
+    let (provider, id) = key.split_once('#').unwrap_or((key, crate::accounts::FIRST));
+    let label = match provider {
+        crate::plan_usage::CODEX => "Codex",
+        crate::claude_code::PROVIDER => "Claude",
+        other => other,
+    };
+    match accounts_of(provider).filter(|_| crate::accounts::several(provider)) {
+        Some(accounts) => accounts.list.iter().any(|a| a.id == id).then(|| crate::accounts::label(label, &accounts, id)),
+        None => Some(label.to_owned()),
+    }
 }
 
 pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
@@ -122,8 +151,9 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     items.extend(models(ctx).into_iter().map(|(name, _, cost, known)| row(&format!("model:{name}"), "By model", &name, price(cost, known))));
     let now = crate::session::millis() / 1000;
     items.extend(crate::plan_usage::all().into_iter().filter_map(|(provider, plan)| {
-        let (left, value, tone) = plan_row(&plan, now)?;
-        Some(Item { note: (tone, format!("{value} left")), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", plan_name(provider), String::new()) })
+        let (left, value, tone) = plan_row(&plan, now, crate::session::local_utc_offset_ms().unwrap_or(0))?;
+        let title = plan_name(&provider)?;
+        Some(Item { note: (tone, value), meter: Some(left), ..row(&format!("plan:{provider}"), "Subscriptions", &title, String::new()) })
     }));
     if let Some(credits) = &ctx.credits {
         let note = match credits {
@@ -209,7 +239,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
             _ => vec![dim("Reading…")],
         },
         _ if id.starts_with("plan:") => {
-            let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(*name) == id.strip_prefix("plan:")) else { return Vec::new() };
+            let Some((_, plan)) = crate::plan_usage::all().into_iter().find(|(name, _)| Some(name.as_str()) == id.strip_prefix("plan:")) else { return Vec::new() };
             plan_lines(&plan, 46, crate::session::millis() / 1000, crate::session::local_utc_offset_ms().unwrap_or(0), 1.0)
         }
         _ => {
@@ -242,7 +272,11 @@ mod tests {
         use super::Tone;
         let window = |minutes, used, resets| crate::plan_usage::Window { key: (minutes, String::new()), used, resets };
         let plan = crate::plan_usage::Plan { windows: vec![window(300, 91.0, 28_000), window(10_080, 40.0, 0)], reset_credits: 0 };
-        assert_eq!(super::plan_row(&plan, 19_000), Some((9.0, "9%".to_owned(), Tone::Bad)));
+        assert_eq!(super::plan_row(&plan, 19_000, 0), Some((9.0, "9% left".to_owned(), Tone::Bad)));
+        let row = |used, resets| super::plan_row(&crate::plan_usage::Plan { windows: vec![window(300, used, resets)], reset_credits: 0 }, 0, 0).unwrap().1;
+        assert_eq!(row(100.0, 10 * 86_400), "used up until January 11");
+        assert_eq!(row(100.0, 0), "used up");
+        assert_eq!(row(99.7, 0), "under 1% left");
         let lines = super::plan_lines(&plan, 40, 19_000, 0, 1.0);
         assert_eq!(super::plan_lines(&plan, 40, 19_000, 0, 0.0)[1].1, "─".repeat(40));
         assert_eq!(lines[0].1, format!("5 hours{}9% left", " ".repeat(40 - 7 - 7)));
@@ -273,5 +307,48 @@ mod tests {
         assert_eq!(super::plan_lines(&fast, 40, 2 * day, 0, 1.0)[2].1, "Runs out around Tuesday, back on Thursday");
         let today = crate::plan_usage::Plan { windows: vec![window(10_080, 90.0, 7 * day)], reset_credits: 0 };
         assert_eq!(super::plan_lines(&today, 40, 4 * day, 0, 1.0)[2].1, "Runs out around 10:40, back on Thursday");
+    }
+
+    #[test]
+    fn plan_rows_do_not_round_partial_availability_to_full() {
+        let row = |used| {
+            super::plan_row(
+                &crate::plan_usage::Plan {
+                    windows: vec![crate::plan_usage::Window {
+                        key: (300, String::new()),
+                        used,
+                        resets: 0,
+                    }],
+                    reset_credits: 0,
+                },
+                0,
+                0,
+            )
+            .unwrap()
+            .1
+        };
+
+        assert_eq!(row(0.5), "over 99% left");
+        assert_eq!(row(0.01), "over 99% left");
+        assert_eq!(row(0.0), "100% left");
+    }
+}
+
+#[cfg(test)]
+mod plan_title_tests {
+    use crate::accounts::{Account, Accounts, FIRST};
+
+    #[test]
+    fn a_subscription_row_names_its_provider_and_account() {
+        let codex = Accounts::of(vec![
+            Account { id: "c1".into(), name: "personal".into(), dir: None },
+            Account { id: "c2".into(), name: "work".into(), dir: None },
+        ], "c1".into());
+        let claude = Accounts::of(vec![Account { id: FIRST.into(), name: "main".into(), dir: None }], FIRST.into());
+        let of = |provider: &str| Some(if provider == "openai-codex" { codex.clone() } else { claude.clone() });
+        assert_eq!(super::plan_title("openai-codex#c2", of).as_deref(), Some("Codex · work"));
+        assert_eq!(super::plan_title("openai-codex#c1", of).as_deref(), Some("Codex · personal"));
+        assert_eq!(super::plan_title("claude-code", of).as_deref(), Some("Claude"));
+        assert_eq!(super::plan_title("openai-codex#gone", of), None, "a removed account has no row");
     }
 }

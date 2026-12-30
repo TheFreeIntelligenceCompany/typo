@@ -1,4 +1,6 @@
 //! Guided interactive setup for adding providers, API keys, and custom models.
+mod claude_accounts;
+mod codex_accounts;
 mod endpoint;
 pub(crate) use endpoint::{crosses_internet_in_clear, is_local_host};
 mod keys;
@@ -1372,6 +1374,15 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let picked = match overview::show(&saved, &mut typed, &mut at, &said, &agent.prompt_resources.providers, args.offline, claude)? {
             None => return Ok(false),
             Some(overview::Pick::Provider(index)) => Some(index),
+            Some(overview::Pick::AddAccount(index)) => {
+                let dir = resources::agent_dir()?;
+                note = if saved[index].id == crate::plan_usage::CODEX {
+                    codex_accounts::add(&dir)?.unwrap_or_default()
+                } else {
+                    claude_accounts::add_from_page(agent.settings.fullscreen, &dir)?
+                };
+                continue;
+            }
             Some(overview::Pick::Connect) => {
                 let title = "Connect";
                 let _esc = crate::modal::esc_says("back");
@@ -1390,6 +1401,19 @@ pub(super) fn run(agent: &mut Agent, args: &Args, arg: &str, sink: &Events) -> R
         let done = match picked {
             None => return Ok(false),
             Some(index) if saved.get(index).is_some_and(|p| p.id == crate::claude_code::PROVIDER) => claude_menu(agent, args, sink)?,
+            // A row of one of several Codex accounts: that account's menu.
+            Some(index) if saved.get(index).is_some_and(|p| p.id == crate::plan_usage::CODEX) && overview::opened_account().is_some() => {
+                let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == crate::plan_usage::CODEX);
+                match codex_accounts::menu(agent.settings.fullscreen, overview::opened_account().as_deref(), has_models)? {
+                    codex_accounts::Then::Model => {
+                        let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+                        let before = model(agent);
+                        super::select_model(agent, args, agent.settings.fullscreen, &format!("{}/", crate::plan_usage::CODEX), sink)?;
+                        before != model(agent)
+                    }
+                    _ => false,
+                }
+            }
             Some(index) if index < saved.len() => {
                 let provider = &saved[index];
                 // It may be renamed in there before it is removed.
@@ -1463,6 +1487,10 @@ fn saved_providers(agent: &Agent) -> Result<Vec<SavedProvider>, Error> {
         .filter(|(_, record)| matches!(record["type"].as_str(), Some("api_key" | "oauth")))
         .map(|(id, _)| id)
         .collect();
+    // Codex accounts parked beside no sign-in in use (after /logout) stay reachable here.
+    if !ids.contains(&crate::plan_usage::CODEX) && auth[crate::account_records::PARKED][crate::plan_usage::CODEX].is_object() {
+        ids.push(crate::plan_usage::CODEX);
+    }
     for (id, provider) in disk["providers"].entries() {
         if !ids.contains(&id) && provider["baseUrl"].is_string() {
             ids.push(id);
@@ -1573,34 +1601,39 @@ fn claude_choices(has_models: bool, payer: Option<Option<bool>>) -> Vec<&'static
     }
 }
 
-/// Claude Code signs itself in. Choosing a model is all there is to do here.
+/// Claude's accounts and models. Claude Code signs itself in; Typo lends it the terminal.
 fn claude_menu(agent: &mut Agent, args: &Args, sink: &Events) -> Result<bool, Error> {
     let id = crate::claude_code::PROVIDER;
     let has_models = catalog::available(&agent.prompt_resources.providers)?.iter().any(|m| m["provider"] == id);
-    let choices = claude_choices(has_models, crate::claude_code::payer_choice());
+    let account = overview::opened_account();
+    // What pays is a question of the first account alone: an added folder never has the key.
+    let shown = match &account {
+        Some(id) => id.clone(),
+        None => crate::accounts::claude_in_use(&crate::resources::agent_dir()?).id,
+    };
+    let choices = claude_choices(has_models, crate::claude_code::payer_choice_for(&shown));
     if choices.is_empty() {
         super::emit_notice(agent.settings.fullscreen, crate::claude_code::NOT_INSTALLED);
         return Ok(false);
     }
-    let (_, by) = crate::claude_code::paid_by();
-    let pays = if choices.first() == Some(&CHOOSE_PAYER) {
-        "the key in this terminal or your Claude sign-in pays, as you choose".to_owned()
-    } else {
-        format!("{by} pays")
-    };
-    let title = format!("Claude\nClaude Code signs itself in and {pays}; Typo stores nothing for it.\nTo use another account, run `claude auth login` in a terminal.");
-    let labels: Vec<String> = choices.iter().map(|c| (*c).to_owned()).collect();
-    let _esc = crate::modal::esc_says("back");
-    let Some(picked) = select_provider(&title, &labels, "")? else { return Ok(false) };
-    if matches!(choices.get(picked), Some(&(CHOOSE_PAYER | CHANGE_PAYER))) {
-        // Back on the page, on Claude's row; a new answer reads its limits at once.
-        crate::claude_code::ask_payer(true)?;
-        return Ok(false);
+    // What pays, after the account's own entries; first with one account while unanswered.
+    let payer: Vec<&'static str> = choices.iter().copied().filter(|c| *c != "Choose a model").collect();
+    let unanswered = choices.first() == Some(&CHOOSE_PAYER);
+    let (then, _) = claude_accounts::menu(agent.settings.fullscreen, account.as_deref(), has_models, &payer, unanswered)?;
+    match then {
+        claude_accounts::Then::Nothing => Ok(false),
+        claude_accounts::Then::Payer => {
+            // Back on the page, on Claude's row; a new answer reads its limits at once.
+            crate::claude_code::ask_payer(true)?;
+            Ok(false)
+        }
+        claude_accounts::Then::Model => {
+            let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
+            let before = model(agent);
+            super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
+            Ok(before != model(agent))
+        }
     }
-    let model = |agent: &Agent| agent.connection.as_ref().map(|c| (c.provider.clone(), c.model.clone()));
-    let before = model(agent);
-    super::select_model(agent, args, agent.settings.fullscreen, &format!("{id}/"), sink)?;
-    Ok(before != model(agent))
 }
 
 pub(super) fn has_saved(agent: &Agent) -> Result<bool, Error> {
@@ -1628,6 +1661,7 @@ fn provider_menu(
         RemoveKey,
         Edit,
         Account,
+        AddAccount,
         Remove,
     }
     let id = provider.id.as_str();
@@ -1640,6 +1674,9 @@ fn provider_menu(
     }
     if provider.account {
         choices.push(("Sign in again", Do::Account));
+        if id == crate::plan_usage::CODEX {
+            choices.push(("Add another account", Do::AddAccount));
+        }
     } else {
         if setup::can_list(id)? {
             choices.push(("Load its models", Do::Reload));
@@ -1723,6 +1760,10 @@ fn provider_menu(
         Do::Account => {
             super::auth::login_account(agent, args, id, sink)
         }
+        Do::AddAccount => {
+            note = codex_accounts::add(&resources::agent_dir()?)?.unwrap_or_default();
+            Ok(false)
+        }
         // Once removed, the check below goes back to the list. Esc on the question stays here.
         Do::Remove => remove_provider(agent, provider).map(|_| false),
     }?;
@@ -1778,15 +1819,26 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         _ => forgets.to_owned(),
     };
     let in_use = if provider.active { " You are using it now, so you will need to choose another model." } else { "" };
+    // Codex: the account confirmed, by its id; another one in its place by then is not removed.
+    let codex = id == crate::plan_usage::CODEX;
+    let confirmed = codex.then(|| crate::account_records::read(&dir, id).ok().and_then(|doc| crate::account_records::in_use(&doc, id))).flatten();
     if !crate::session_picker::confirm(&format!(
         "Remove {name}? Typo forgets its {forgets}.{in_use} You can connect it again at any time."
     ))? {
         return Ok(false);
     }
-    resources::update_auth_json(&dir, |doc| {
-        doc.remove(id);
-        Ok(true)
-    })?;
+    match &confirmed {
+        Some(account) => {
+            crate::account_records::change(&dir, id, |doc| crate::account_records::remove_confirmed(doc, id, account))?;
+            crate::plan_usage::forget(&crate::plan_usage::key(id, account));
+        }
+        None => {
+            resources::update_auth_json(&dir, |doc| {
+                doc.remove(id);
+                Ok(true)
+            })?;
+        }
+    }
     // Written only when something changes, so the file keeps its comments and layout.
     resources::update_json_if(
         &dir,

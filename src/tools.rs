@@ -352,7 +352,8 @@ pub(crate) fn execute_prepared(
             // after the question is not checked. Pass the call id here if that matters.
             if let Some(before) = take_allowed(&path, content)
                 && before != stamp(&path)
-                && !fs::read(&path).is_ok_and(|now| now == content.as_bytes())
+                // Ordinary files only: reading what is now a FIFO would never end.
+                && !crate::resources::read_regular(&path).is_ok_and(|now| now == content.as_bytes())
             {
                 return Err(format!("Did not write {name}: it changed after the user was asked about this write. Read it again, then write from what it contains now.").into());
             }
@@ -519,6 +520,51 @@ mod tests {
         });
         fs::remove_dir_all(&dir).unwrap();
         assert_eq!(read, big.len());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_approved_write_does_not_block_when_the_file_becomes_a_fifo() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!(
+            "typo-write-raced-fifo-{}-{}",
+            std::process::id(),
+            crate::session::millis()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("target");
+        fs::write(&target, "before approval").unwrap();
+        let args = object! {path:"target",content:"approved content"};
+        AskedWrite::new(&dir, &args).unwrap().allowed();
+        fs::remove_file(&target).unwrap();
+        let fifo = dir.join("pipe");
+        assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
+        std::os::unix::fs::symlink("pipe", &target).unwrap();
+
+        let mut settings = crate::shell::Settings::default();
+        settings.cwd.clone_from(&dir);
+        let cancel = crate::provider::Cancellation::default();
+        let (sent, received) = mpsc::channel();
+        let worker_args = args.clone();
+        std::thread::spawn(move || {
+            let result = execute_prepared(
+                "write",
+                &worker_args,
+                &cancel,
+                &JsonValue::Null,
+                false,
+                &settings,
+                None,
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string());
+            let _ = sent.send(result);
+        });
+        let result = received.recv_timeout(Duration::from_secs(10)).expect("write blocked checking a file replaced by a FIFO");
+        assert!(result.is_err(), "changed FIFO was written: {result:?}");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(unix)]

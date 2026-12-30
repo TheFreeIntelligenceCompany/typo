@@ -60,7 +60,7 @@ pub(crate) fn refresh(stored: &Value, cancel: &Cancellation) -> Result<Value, Er
             ("grant_type", "refresh_token"),
             ("refresh_token", required(stored, "refresh")?),
         ],
-        || cancel.aborted(),
+        crate::oauth_http::until_sent(|| cancel.aborted()),
     )
 }
 

@@ -1031,7 +1031,8 @@ pub(crate) fn extension_registry_snapshot(
                 .map(|group| group.provider),
         )
         .chain(configs["providers"].entries().map(|(id, _)| id))
-        .chain(auth.entries().map(|(id, _)| id));
+        // Sign-ins parked beside the one in use are not a provider.
+        .chain(auth.entries().map(|(id, _)| id).filter(|id| *id != crate::account_records::PARKED));
     for id in names {
         if providers.has_key(id) {
             continue;
@@ -1491,6 +1492,7 @@ fn refresh_network_credential(
             dir,
             cancel,
             crate::extensions::oauth::Validity::new(0),
+            None,
         )
         .map(Some);
     }

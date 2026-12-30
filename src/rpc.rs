@@ -1753,19 +1753,7 @@ impl Server {
         let (target, selected_text) = if position == "at" {
             (Some(entry_id), None)
         } else {
-            let entry = self
-                .entries
-                .iter()
-                .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
-                .filter(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
-                .ok_or("Invalid entry ID for forking")?;
-            let parent = entry["parentId"].clone();
-            let parent = (!parent.is_null()
-                && parent != false
-                && parent != ""
-                && parent.as_f64() != Some(0.0))
-            .then_some(parent);
-            let text = crate::session_message::user_text(&entry["message"]);
+            let (parent, text) = crate::session_message::fork_point(&self.entries, entry_id)?;
             (parent, Some(text))
         };
         let file = self.state["sessionFile"].as_str().map(std::path::Path::new);

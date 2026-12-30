@@ -142,7 +142,9 @@ pub(crate) struct Reply {
 }
 
 /// The parent session's side call: (system, prompt, stopped) → reply.
-pub(crate) type Coordinator = std::sync::Arc<dyn Fn(&str, &str, &dyn Fn() -> bool) -> Reply + Send + Sync>;
+/// Asked with the asking agent's own accounts (`accounts::Pins`), the system text, the prompt
+/// and whether to stop.
+pub(crate) type Coordinator = std::sync::Arc<dyn Fn(&crate::accounts::Pins, &str, &str, &dyn Fn() -> bool) -> Reply + Send + Sync>;
 
 /// Whether the session may answer its agents at all: in "Ask me first" or "Ask when
 /// risky", with a person at a terminal, as a top-level session (a child sends its own
@@ -264,8 +266,10 @@ pub(crate) fn reply_parts(
 /// switched away from. The request runs on its own thread so a stop or the time limit
 /// ends the wait at once; the usage it had counted by then is still returned.
 pub(crate) fn live(conn: crate::connection::Connection) -> Coordinator {
-    std::sync::Arc::new(move |system: &str, prompt: &str, stopped: &dyn Fn() -> bool| {
-        let conn = conn.clone();
+    std::sync::Arc::new(move |accounts: &crate::accounts::Pins, system: &str, prompt: &str, stopped: &dyn Fn() -> bool| {
+        // A child's question is answered on the child's accounts, never on the session's newer ones.
+        let mut conn = conn.clone();
+        conn.accounts = accounts.clone();
         let messages = json::array![
             json::object! { role: "system", content: system },
             json::object! { role: "user", content: prompt }
@@ -440,11 +444,11 @@ pub(crate) fn parse(reply: &str) -> Result<Verdict, ()> {
 
 /// Ask the coordinator, failing closed: an error, a timeout or a bad answer is `AskUser`.
 /// The usage it cost is returned whatever the answer, so the session counts it.
-pub(crate) fn ask_coordinator(coordinator: &Coordinator, prompt: &str, stopped: &dyn Fn() -> bool) -> (Verdict, Value) {
+pub(crate) fn ask_coordinator(coordinator: &Coordinator, accounts: &crate::accounts::Pins, prompt: &str, stopped: &dyn Fn() -> bool) -> (Verdict, Value) {
     let started = std::time::Instant::now();
     let late = || started.elapsed() > ANSWER_TIMEOUT;
     let stop = || stopped() || late();
-    let reply = coordinator(SYSTEM, prompt, &stop);
+    let reply = coordinator(accounts, SYSTEM, prompt, &stop);
     (verdict(reply.text, late(), stopped()), reply.usage)
 }
 
@@ -501,6 +505,10 @@ mod tests {
     use json::object;
     use std::path::PathBuf;
 
+    fn commit(dir: &Path, message: &str) {
+        git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message]);
+    }
+
     fn git(dir: &Path, args: &[&str]) {
         let status = repo::git_command().args(args).current_dir(dir).status().unwrap();
         assert!(status.success(), "git {args:?}");
@@ -553,8 +561,44 @@ mod tests {
     }
 
     #[test]
+    fn git_grep_does_not_read_tracked_hidden_files() {
+        let dir = project("grep-hidden");
+        std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::create_dir_all(dir.join("src/.cfg")).unwrap();
+        std::fs::write(dir.join("src/.cfg/k"), "x").unwrap();
+        git(&dir, &["add", "-f", ".env", "src/.cfg/k"]);
+        asks(&dir, &["git grep -n SECRET .", "git grep SECRET -- .", "git grep -n x src", "git grep -n x HEAD", "git grep -n x src/lib.rs ."]);
+        answers(&dir, &["git grep -n foo src/lib.rs", "git grep -n foo README src/lib.rs"]);
+    }
+
+    #[test]
+    fn git_does_not_print_tracked_hidden_files() {
+        let dir = project("print-hidden");
+        commit(&dir, "one");
+        std::fs::write(dir.join("src/lib.rs"), "fn a() {}\n").unwrap();
+        git(&dir, &["add", "src/lib.rs"]);
+        answers(&dir, &["git diff --cached", "git diff HEAD", "git show HEAD", "git show HEAD:src/lib.rs", "git log -p -- src/lib.rs"]);
+        std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
+        git(&dir, &["add", "-f", ".env"]);
+        asks(&dir, &["git diff --cached", "git diff --staged -w", "git diff HEAD", "git log -p", "git log -p src", "git stash show -p", "git diff --cached --check"]);
+        answers(&dir, &["git diff", "git diff --cached --stat", "git diff --cached src/lib.rs", "git show HEAD", "git log --stat"]);
+        commit(&dir, "two");
+        // A file moved out of hiding still prints what it held; an object id can be a file's.
+        let blob = repo::git_command().args(["rev-parse", "HEAD:.env"]).current_dir(&dir).output().unwrap();
+        let blob = String::from_utf8(blob.stdout).unwrap();
+        let blob = blob.trim();
+        asks(&dir, &["git show", "git show HEAD", "git diff HEAD~1", "git diff HEAD~1..HEAD", &format!("git show {blob}"), &format!("git diff {blob} HEAD:README"), &format!("git show -s {blob}"), "git diff HEAD~1: HEAD:", "git log -p README 's*'", "git stash show --"]);
+        answers(&dir, &["git show --stat", "git show HEAD~1", "git show HEAD -- src/lib.rs"]);
+        std::fs::remove_file(dir.join("README")).unwrap();
+        answers(&dir, &["git diff -- README", "git diff README", "git diff --stat README"]);
+        git(&dir, &["mv", ".env", "plain"]);
+        asks(&dir, &["git diff --cached"]);
+    }
+
+    #[test]
     fn routine_commands_may_be_answered_by_the_coordinator() {
         let cwd = project("routine");
+        commit(&cwd, "one");
         // A Windows path has backslashes, which always go to the user.
         let home = if cfg!(unix) { cwd.display().to_string() } else { ".".into() };
         let here = format!("cd {home} && cargo test --locked");
@@ -596,6 +640,8 @@ mod tests {
     #[test]
     fn literal_quotes_counts_pipes_and_revisions_are_read_as_the_shell_reads_them() {
         let cwd = project("literal");
+        commit(&cwd, "one");
+        commit(&cwd, "two");
         answers(&cwd, &[
             "git commit -m \"fix(tui): x\"",
             "git commit -m 'fix: a; b | c $d'",

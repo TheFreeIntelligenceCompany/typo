@@ -31,15 +31,124 @@ use std::{
 
 static RUN_SEQ: AtomicU64 = AtomicU64::new(1);
 
-pub const TOOL_NAMES: [&str; 4] = [
-    "workflow_save",
-    "workflow_list",
-    "workflow_run",
-    "workflow_status",
-];
+/// The one tool the model has for workflows, loaded on demand.
+pub const TOOL_NAME: &str = "workflow";
 
-pub fn is_workflow_tool(name: &str) -> bool {
-    TOOL_NAMES.contains(&name)
+/// The built-in workflow: `SubagentManager::run_build`, not a step graph. The name is reserved.
+pub const BUILD: &str = "build";
+
+const BUILD_DESCRIPTION: &str =
+    "A planner splits the goal into tasks, workers do them in parallel, and a reviewer can send work back.";
+
+/// How the name of a run of steps that were never saved begins; a digest of the steps follows, so
+/// that such a run is only resumed with the same steps. The space keeps it from being a saved one's.
+pub(crate) const UNSAVED: &str = "unsaved steps";
+
+/// `show` for the built-in workflow.
+pub(crate) fn build_summary() -> String {
+    format!(
+        "Workflow: {BUILD} (built-in)\n  {BUILD_DESCRIPTION}\n  Inputs:\n    - goal [required]: What to build.\n  Steps:\n    - planner (start): splits the goal into tasks\n    - workers (after planner): do the tasks in parallel\n    - reviewer (after workers): checks the result, and can send work back up to 3 times"
+    )
+}
+
+/// The lines of `/workflow list` and `typo workflow list`: the built-in first, then the saved ones.
+pub(crate) fn listing(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Vec<String> {
+    let mut lines = vec![format!("{BUILD} [built-in] — {BUILD_DESCRIPTION}")];
+    let saved = list_workflows(agent_dir, cwd, project_trusted);
+    if saved.is_empty() {
+        lines.push(format!(
+            "No saved workflows yet. Ask the agent to save one, or add JSON under {}.",
+            global_workflows_dir(agent_dir).display()
+        ));
+    }
+    for wf in saved {
+        let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
+        let description = if wf.spec.description.is_empty() { "(no description)" } else { wf.spec.description.as_str() };
+        lines.push(format!(
+            "{} [{}] — {description} ({} steps: {})",
+            wf.spec.name,
+            wf.scope,
+            wf.spec.steps.len(),
+            step_ids.join(" → ")
+        ));
+    }
+    lines
+}
+
+/// The goal of a `build` run, whose only input it is.
+pub(crate) fn build_goal(inputs: &BTreeMap<String, String>) -> Result<String, Error> {
+    if let Some(key) = inputs.keys().find(|key| *key != "goal") {
+        return Err(format!("unknown input \"{key}\"; this workflow takes goal").into());
+    }
+    match inputs.get("goal").map(|goal| goal.trim()).filter(|goal| !goal.is_empty()) {
+        Some(goal) => Ok(goal.to_owned()),
+        None => Err("The `build` workflow needs a goal: inputs {\"goal\":\"...\"}, or `/workflow run build goal=\"...\"`.".into()),
+    }
+}
+
+/// What one `workflow` tool call asks for.
+pub(crate) enum Call {
+    List,
+    Status { run_id: Option<String>, limit: usize },
+    Save { spec: Box<WorkflowSpec>, scope: String },
+    Build(String),
+    Run { target: Target, inputs: BTreeMap<String, String>, resume: Option<String> },
+}
+
+pub(crate) enum Target {
+    Saved(String),
+    Steps(Box<WorkflowSpec>),
+}
+
+/// Check the arguments of a `workflow` call. Nothing is read or started here.
+pub(crate) fn parse_call(arguments: &Value) -> Result<Call, Error> {
+    let text = |key: &str| arguments[key].as_str().map(str::trim).filter(|text| !text.is_empty());
+    match arguments["action"].as_str() {
+        Some("list") => Ok(Call::List),
+        Some("status") => Ok(Call::Status {
+            run_id: text("runId").map(str::to_owned),
+            limit: arguments["limit"].as_usize().unwrap_or(10).clamp(1, 50),
+        }),
+        Some("save") => {
+            if text("name").is_none() || arguments["steps"].is_empty() {
+                return Err("workflow `save` needs `name` and `steps`.".into());
+            }
+            Ok(Call::Save {
+                spec: Box::new(WorkflowSpec::from_json(arguments)?),
+                scope: arguments["scope"].as_str().unwrap_or("global").to_owned(),
+            })
+        }
+        Some("run") => {
+            let mut inputs = BTreeMap::new();
+            for (key, value) in arguments["inputs"].entries() {
+                if !value.is_null() {
+                    inputs.insert(key.to_owned(), value.as_str().map_or_else(|| value.dump(), str::to_owned));
+                }
+            }
+            let resume = text("resumeRunId").map(str::to_owned);
+            let target = match (text("name"), arguments["steps"].is_empty()) {
+                (Some(BUILD), true) => {
+                    if resume.is_some() {
+                        return Err("`build` runs are not saved, so they cannot be resumed. Leave `resumeRunId` out to run it again.".into());
+                    }
+                    return Ok(Call::Build(build_goal(&inputs)?));
+                }
+                (Some(name), true) => Target::Saved(name.to_owned()),
+                (None, false) => {
+                    let mut spec = WorkflowSpec::from_json(&object! { name: "once", steps: arguments["steps"].clone() })?;
+                    let digest = crate::timp_command::sha256_hex(format!("{:?}", spec.steps).as_bytes());
+                    spec.name = format!("{UNSAVED} {}", &digest[..12]);
+                    Target::Steps(Box::new(spec))
+                }
+                (Some(_), false) => return Err("workflow `run` takes `name` or `steps`, not both.".into()),
+                (None, true) => return Err(format!(
+                    "workflow `run` needs `name` (a saved workflow or `{BUILD}`) or `steps`. To resume a run of unsaved steps, send the `steps` again with `resumeRunId`."
+                ).into()),
+            };
+            Ok(Call::Run { target, inputs, resume })
+        }
+        _ => Err("workflow needs `action`: run, save, list or status.".into()),
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -355,25 +464,25 @@ impl WorkflowSpec {
         }
         // Compute transitive upstream dependencies per step and ensure every {{steps.<id>}}
         // reference points to an actual upstream dependency.
-        let mut ancestors: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let by_id: BTreeMap<&str, &WorkflowStep> = self.steps.iter().map(|s| (s.id.as_str(), s)).collect();
         for step in &self.steps {
+            let references = referenced_step_ids(&step.prompt);
+            if references.is_empty() {
+                continue;
+            }
             let mut seen = BTreeSet::new();
             let mut stack: Vec<&str> = step.depends_on.iter().map(String::as_str).collect();
             while let Some(d) = stack.pop() {
                 if seen.insert(d)
-                    && let Some(dep_step) = self.steps.iter().find(|s| s.id == d)
+                    && let Some(dep_step) = by_id.get(d)
                 {
                     for parent in &dep_step.depends_on {
                         stack.push(parent.as_str());
                     }
                 }
             }
-            ancestors.insert(step.id.as_str(), seen);
-        }
-        for step in &self.steps {
-            let allowed = &ancestors[step.id.as_str()];
-            for referenced in referenced_step_ids(&step.prompt) {
-                if !allowed.contains(referenced.as_str()) {
+            for referenced in references {
+                if !seen.contains(referenced.as_str()) {
                     return Err(format!(
                         "Step \"{}\" references {{{{steps.{referenced}}}}}, which is not an upstream dependency (add \"{referenced}\" to dependsOn)",
                         step.id
@@ -800,6 +909,9 @@ pub fn save_workflow(
     cwd: &Path,
 ) -> Result<PathBuf, Error> {
     spec.validate()?;
+    if spec.name == BUILD {
+        return Err(format!("`{BUILD}` is built in. Save this workflow under another name.").into());
+    }
     let (dir, private) = match scope {
         "project" => {
             let dot_pi = cwd.join(".pi");
@@ -876,6 +988,9 @@ fn scan_workflows(
             broken.insert(stem, why);
         }
     }
+    // A file never replaces the built-in.
+    by_name.remove(BUILD);
+    broken.remove(BUILD);
     (by_name, broken)
 }
 
@@ -912,6 +1027,9 @@ pub fn delete_workflow(
 ) -> Result<PathBuf, Error> {
     if !is_valid_id(name) {
         return Err(format!("Invalid workflow name \"{name}\"").into());
+    }
+    if name == BUILD {
+        return Err(format!("`{BUILD}` is built in and cannot be deleted.").into());
     }
     let dir = if scope == "project" {
         project_workflows_dir(cwd)
@@ -1019,6 +1137,9 @@ pub fn prepare_run(
     if let Some(rid) = resume_run_id {
         let prev = load_run(agent_dir, rid)?;
         if prev.workflow_name != spec.name {
+            if prev.workflow_name.starts_with(UNSAVED) && spec.name.starts_with(UNSAVED) {
+                return Err(format!("Run \"{rid}\" had other steps. Resume it with exactly the same `steps`, or start a new run without `resumeRunId`.").into());
+            }
             return Err(format!(
                 "Run \"{rid}\" belongs to workflow \"{}\", not \"{}\"",
                 prev.workflow_name, spec.name
@@ -1139,6 +1260,18 @@ fn lock_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
         .ok_or_else(|| format!("Run \"{run_id}\" is already running; wait for it to finish").into())
 }
 
+/// Lock a run to resume it. A run that is not there is not locked: that would leave a lock file
+/// for every id a model tries.
+fn lock_existing_run(agent_dir: &Path, run_id: &str) -> Result<fs::File, Error> {
+    if !is_valid_id(run_id) {
+        return Err(format!("Invalid run id \"{run_id}\"").into());
+    }
+    if !runs_dir(agent_dir).join(format!("{run_id}.json")).is_file() {
+        return Err(format!("Workflow run \"{run_id}\" not found").into());
+    }
+    lock_run(agent_dir, run_id)
+}
+
 /// The `subagent` call one step makes: its prompt, its agent file, then its own settings.
 pub(crate) fn step_arguments(
     def: &WorkflowStep,
@@ -1248,7 +1381,7 @@ pub fn execute_workflow(
             .into());
         }
     }
-    let resumed_lock = resume_run_id.map(|id| lock_run(agent_dir, id)).transpose()?;
+    let resumed_lock = resume_run_id.map(|id| lock_existing_run(agent_dir, id)).transpose()?;
     let mut run = prepare_run(spec, provided_inputs, resume_run_id, agent_dir)?;
     let _run_lock = match resumed_lock {
         Some(lock) => lock,
@@ -1461,87 +1594,48 @@ fn step_text(val: &Value) -> String {
 
 /// Deferred tool definitions loaded on demand via `load_tools`.
 pub fn tool_definitions() -> Vec<Value> {
-    vec![
-        object! {
-            "type": "function",
-            function: {
-                name: "workflow_save",
-                description: "Create or update a savable, reusable multi-agent DAG workflow (saved to ~/.typo/agent/workflows/<name>.json or .pi/workflows/<name>.json). Steps with satisfied dependsOn run in parallel via subagents, and prompts support {{inputs.<k>}} and {{steps.<id>}} interpolation.",
-                parameters: {
-                    "type": "object",
-                    properties: {
-                        scope: { "type": "string", "enum": ["global", "project"], description: "Where to save: 'global' (~/.typo/agent/workflows) or 'project' (.pi/workflows). Default: global." },
-                        name: { "type": "string", description: "Workflow name (ASCII letters, digits, '-' or '_')." },
-                        description: { "type": "string", description: "What this workflow does." },
-                        inputs: { "type": "object", description: "Optional input schema map: { inputName: { description, default?, required? } }." },
-                        steps: {
-                            "type": "array",
-                            description: "DAG steps. Steps with no dependsOn (or all dependencies done) run in parallel.",
-                            items: {
-                                "type": "object",
-                                properties: {
-                                    id: { "type": "string" },
-                                    prompt: { "type": "string", description: "Task prompt; supports {{inputs.<k>}} and {{steps.<id>}}." },
-                                    dependsOn: { "type": "array", items: { "type": "string" } },
-                                    agent: { "type": "string", description: "Optional agent persona from agents/*.md." },
-                                    role: { "type": "string" },
-                                    provider: { "type": "string" },
-                                    model: { "type": "string" },
-                                    thinking: { "type": "string" },
-                                    tools: { "type": "array", items: { "type": "string" } },
-                                    readOnly: { "type": "boolean" },
-                                    onError: { "type": "string", "enum": ["fail", "continue"] }
-                                },
-                                required: ["id", "prompt"]
-                            }
+    vec![object! {
+        "type": "function",
+        function: {
+            name: TOOL_NAME,
+            description: "Several agents following set steps. `run` starts a saved workflow by `name`, or your own `steps` once without saving them. A step waits for the steps in its `dependsOn`, and {{steps.<id>}} in its prompt passes an earlier answer on. Steps that do not wait for each other run in parallel. The built-in `build` (inputs {\"goal\":\"...\"}) is a planner, parallel workers and a reviewer that can send work back; you accept the result. `save` keeps steps to reuse, `list` shows what exists, `status` shows runs.",
+            parameters: {
+                "type": "object",
+                properties: {
+                    action: { "type": "string", "enum": ["run", "save", "list", "status"] },
+                    name: { "type": "string", description: "run, save: workflow name (ASCII letters, digits, '-' or '_')." },
+                    inputs: { "type": "object", description: "run: values for {{inputs.<k>}}. save: the input schema { inputName: { description, default?, required? } }." },
+                    steps: {
+                        "type": "array",
+                        description: "save, or run without `name`: the steps.",
+                        items: {
+                            "type": "object",
+                            properties: {
+                                id: { "type": "string" },
+                                prompt: { "type": "string", description: "Task prompt; supports {{inputs.<k>}} and {{steps.<id>}}." },
+                                dependsOn: { "type": "array", items: { "type": "string" } },
+                                agent: { "type": "string", description: "Optional agent persona from agents/*.md." },
+                                role: { "type": "string" },
+                                provider: { "type": "string" },
+                                model: { "type": "string" },
+                                thinking: { "type": "string" },
+                                tools: { "type": "array", items: { "type": "string" } },
+                                readOnly: { "type": "boolean" },
+                                onError: { "type": "string", "enum": ["fail", "continue"] }
+                            },
+                            required: ["id", "prompt"]
                         }
                     },
-                    required: ["name", "steps"]
-                }
+                    description: { "type": "string", description: "save: what this workflow does." },
+                    scope: { "type": "string", "enum": ["global", "project"], description: "save: 'global' (~/.typo/agent/workflows, default) or 'project' (.pi/workflows)." },
+                    resumeRunId: { "type": "string", description: "run: a previous run to continue from its failed and pending steps." },
+                    runId: { "type": "string", description: "status: one run to show (omit to list recent runs)." },
+                    limit: { "type": "integer", description: "status: most runs to list (default 10)." }
+                },
+                required: ["action"]
             }
-        },
-        object! {
-            "type": "function",
-            function: {
-                name: "workflow_list",
-                description: "List all saved reusable workflows (global and trusted project) along with their inputs and step graphs.",
-                parameters: {
-                    "type": "object",
-                    properties: {}
-                }
-            }
-        },
-        object! {
-            "type": "function",
-            function: {
-                name: "workflow_run",
-                description: "Run a saved reusable workflow by name (or resume a failed run via resumeRunId). Executes independent steps concurrently via subagents and persists full run state under ~/.typo/agent/workflow-runs/.",
-                parameters: {
-                    "type": "object",
-                    properties: {
-                        name: { "type": "string", description: "Saved workflow name." },
-                        inputs: { "type": "object", description: "Key-value string inputs for {{inputs.<k>}}." },
-                        resumeRunId: { "type": "string", description: "Optional previous runId to resume from failed/pending steps." }
-                    },
-                    required: ["name"]
-                }
-            }
-        },
-        object! {
-            "type": "function",
-            function: {
-                name: "workflow_status",
-                description: "Inspect a workflow run's status and full step outputs by runId, or list recent workflow runs when runId is omitted.",
-                parameters: {
-                    "type": "object",
-                    properties: {
-                        runId: { "type": "string", description: "Specific workflow runId to inspect (omit to list recent runs)." },
-                        limit: { "type": "integer", description: "Max recent runs to list (default: 10)." }
-                    }
-                }
-            }
-        },
-    ]
+        }
+    }]
 }
 
 /// Workflow files and step outputs are not ours, so their control codes never reach the terminal.
@@ -1556,28 +1650,8 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
     let cmd = args.first().map(String::as_str).unwrap_or("list");
     match cmd {
         "list" | "ls" => {
-            let items = list_workflows(&agent_dir, &cwd, true);
-            if items.is_empty() {
-                println!(
-                    "No saved workflows yet. Create one with `workflow_save` or save a JSON file under {}.",
-                    global_workflows_dir(&agent_dir).display()
-                );
-            } else {
-                for wf in items {
-                    let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
-                    print_clean(&format!(
-                        "{} [{}] — {} ({} steps: {})",
-                        wf.spec.name,
-                        wf.scope,
-                        if wf.spec.description.is_empty() {
-                            "(no description)"
-                        } else {
-                            wf.spec.description.as_str()
-                        },
-                        wf.spec.steps.len(),
-                        step_ids.join(" → ")
-                    ));
-                }
+            for line in listing(&agent_dir, &cwd, true) {
+                print_clean(&line);
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -1585,6 +1659,10 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             let name = args
                 .get(1)
                 .ok_or("Usage: typo workflow show <name>")?;
+            if name == BUILD {
+                print_clean(&build_summary());
+                return Ok(ExitCode::SUCCESS);
+            }
             let wf = load_workflow(name, &agent_dir, &cwd, true)?;
             print_clean(&wf.spec.format_summary());
             print_clean(&format!("  File: {}", wf.path.display()));
@@ -1631,7 +1709,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             println!(
                 "Usage: typo workflow <subcommand>\n\n\
                  Subcommands:\n\
-                   list                  List saved global & project workflows\n\
+                   list                  List the built-in and saved workflows\n\
                    show <name>           Show workflow inputs and DAG steps\n\
                    runs                  List recent workflow runs\n\
                    status <run-id>       Inspect a run's step statuses and outputs\n\
@@ -1649,7 +1727,100 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resuming_a_run_that_does_not_exist_leaves_no_lock_file() {
+        let dir = tempfile_dir("nolock");
+        assert!(lock_existing_run(&dir, "nope").is_err());
+        let left: Vec<_> = std::fs::read_dir(runs_dir(&dir)).map(|d| d.flatten().collect()).unwrap_or_default();
+        assert!(left.is_empty(), "left behind: {left:?}");
+    }
+
+    fn tempfile_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("wf-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn chain(n: usize) -> Value {
+        let mut steps = Value::new_array();
+        for i in 0..n {
+            let mut st = object! { id: format!("s{i}"), prompt: "go" };
+            if i > 0 {
+                st["dependsOn"] = json::array![format!("s{}", i - 1)];
+            }
+            steps.push(st).unwrap();
+        }
+        object! { name: "w", steps: steps }
+    }
+
+    #[test]
+    fn a_long_chain_of_steps_is_checked_in_a_moment() {
+        let spec = chain(3000);
+        let start = std::time::Instant::now();
+        WorkflowSpec::from_json(&spec).unwrap();
+        let took = start.elapsed();
+        eprintln!("chain 3000 took {took:?}");
+        assert!(took < std::time::Duration::from_secs(5), "3000 chained steps took {took:?} to check");
+    }
+
     use super::*;
+
+    #[test]
+    fn build_is_reserved_listed_once_and_first() {
+        let dir = temp("reserved");
+        let folder = global_workflows_dir(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        let body = |name: &str| format!(r#"{{"name":"{name}","steps":[{{"id":"a","prompt":"x"}}]}}"#);
+        // Named `build` by its file, and by what it declares.
+        fs::write(folder.join("build.json"), body("build")).unwrap();
+        fs::write(folder.join("zz.json"), body("build")).unwrap();
+        fs::write(folder.join("alpha.json"), body("alpha")).unwrap();
+        let lines = listing(&dir, &dir, false);
+        assert!(lines[0].starts_with("build [built-in]"), "{lines:?}");
+        assert!(lines[1].starts_with("alpha [global]") && lines.len() == 2, "{lines:?}");
+        assert!(load_workflow("build", &dir, &dir, false).is_err());
+        assert!(delete_workflow("build", "global", &dir, &dir).is_err());
+        assert!(folder.join("build.json").exists());
+        let spec = WorkflowSpec::from_json(&json::parse(&body("build")).unwrap()).unwrap();
+        assert!(save_workflow(&spec, "global", &dir, &dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tool_call_names_what_is_missing() {
+        let refused = |raw: &str| parse_call(&json::parse(raw).unwrap()).err().unwrap_or_else(|| panic!("accepted {raw}")).to_string();
+        assert!(refused("{}").contains("`action`"));
+        assert!(refused(r#"{"action":"delete"}"#).contains("run, save, list or status"));
+        assert!(refused(r#"{"action":"save","name":"w"}"#).contains("`steps`"));
+        assert!(refused(r#"{"action":"run"}"#).contains("`name`"));
+        assert!(refused(r#"{"action":"run","name":"w","steps":[{"id":"a","prompt":"x"}]}"#).contains("not both"));
+        assert!(refused(r#"{"action":"run","name":"build"}"#).contains("goal"));
+        assert!(refused(r#"{"action":"run","name":"build","inputs":{"goal":"  "}}"#).contains("goal"));
+        assert!(refused(r#"{"action":"run","name":"build","inputs":{"goal":"g","gaol":"x"}}"#).contains("gaol"));
+        assert!(refused(r#"{"action":"run","name":"build","inputs":{"goal":"g"},"resumeRunId":"wf-1"}"#).contains("resumed"));
+    }
+
+    #[test]
+    fn inline_steps_are_checked_like_a_saved_workflow() {
+        let call = |steps: &str| parse_call(&json::parse(&format!(r#"{{"action":"run","steps":{steps}}}"#)).unwrap());
+        let ok = r#"[{"id":"a","prompt":"x"},{"id":"b","prompt":"{{steps.a}}","dependsOn":["a"]}]"#;
+        match call(ok) {
+            Ok(Call::Run { target: Target::Steps(spec), .. }) => assert!(spec.name.starts_with(UNSAVED) && spec.steps.len() == 2),
+            _ => panic!("inline steps were refused"),
+        }
+        // Other steps make another run, so a resume never takes over their answers.
+        let name = |steps: &str| match call(steps) {
+            Ok(Call::Run { target: Target::Steps(spec), .. }) => spec.name,
+            _ => panic!("inline steps were refused"),
+        };
+        assert_eq!(name(r#"[{"id":"a","prompt":"x"}]"#), name(r#"[{"prompt":"x","id":"a"}]"#));
+        assert_ne!(name(r#"[{"id":"a","prompt":"x"}]"#), name(r#"[{"id":"a","prompt":"y"}]"#));
+        assert!(call(r#"[{"id":"a","prompt":"{{steps.b}}"}]"#).is_err());
+        assert!(call(r#"[{"id":"a","prompt":"x","dependsOn":["a"]}]"#).is_err());
+        assert!(call(r#"[{"id":"a","prompt":"x","readOnly":"true"}]"#).is_err());
+        assert!(!is_valid_id(UNSAVED), "a saved workflow could take an unsaved run's name");
+    }
 
     #[test]
     fn a_steps_output_is_the_answer_without_the_agent_header() {

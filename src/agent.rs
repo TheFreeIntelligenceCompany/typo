@@ -312,6 +312,10 @@ pub struct Agent {
     claude: Option<crate::claude_code::Shared>,
     /// What Ctrl+C in an approval stops: the whole reply, not only the call or script that asks.
     reply_cancel: provider::Cancellation,
+    /// The subscription account of each provider this user turn uses (`accounts::Pins`).
+    accounts: crate::accounts::Pins,
+    /// A subagent's accounts, from its parent: they stay for its whole life.
+    parent_accounts: Option<crate::accounts::Pins>,
     /// Consecutive replies whose tool calls were cut off, counted across the automatic
     /// continuations of one prompt rather than per `run_turns` call. An extension that
     /// continues on failure would otherwise restart the bound with a fresh count (#126).
@@ -1446,7 +1450,7 @@ impl Agent {
                 let explicit_tools = args
                     .tools
                     .iter()
-                    .any(|t| crate::subagent::is_subagent_tool(t));
+                    .any(|t| crate::subagent::is_subagent_tool(t) || t == crate::workflows::TOOL_NAME);
                 let interactive_default = !args.no_subagents
                     && !args.no_tools
                     && !args.no_builtin_tools
@@ -1657,6 +1661,8 @@ impl Agent {
             permission_call_id: Value::Null,
             claude: None,
             reply_cancel: Default::default(),
+            accounts: Default::default(),
+            parent_accounts: crate::resources::agent_dir().ok().and_then(|dir| crate::accounts::Pins::from_parent(&dir)),
             truncated_calls_in_a_row: 0,
             unasked_notice: Vec::new(),
             freehand,
@@ -1750,6 +1756,7 @@ impl Agent {
             for def in crate::hot_reload::harness_tool_definitions()
                 .into_iter()
                 .chain(crate::tasks_loop::tool_definitions())
+                .chain(crate::workflows::tool_definitions())
                 .chain(crate::doc_panel::tool_definitions())
                 .chain(std::iter::once(crate::decision::tool_definition()))
             {
@@ -1852,7 +1859,6 @@ impl Agent {
         let known = |name: &str| {
             tools::NAMES.contains(&name)
                 || crate::subagent::SUBAGENT_TOOL_NAMES.contains(&name)
-                || crate::workflows::TOOL_NAMES.contains(&name)
                 || crate::deferred_tools::DEFERRED.contains(&name)
                 || crate::freepi::tools::TOOL_NAMES.contains(&name)
                 || [
@@ -2493,6 +2499,12 @@ impl Agent {
     /// routine questions, or nothing. Called wherever the connection, the mode or the
     /// conversation changes, so a question never goes to a provider the user has left.
     /// The spending limit is checked again before each request.
+    /// A subagent in its parent's process: the accounts of the parent's turn, for its whole life.
+    pub(crate) fn set_parent_accounts(&mut self, accounts: crate::accounts::Pins) {
+        self.accounts = accounts.clone();
+        self.parent_accounts = Some(accounts);
+    }
+
     pub(crate) fn publish_coordinator(&self) {
         let coordinator = self.connection.as_ref()
             .filter(|conn| crate::subagent::answer::may_coordinate(
@@ -2501,8 +2513,14 @@ impl Agent {
                 self.permission_prompter.is_some(),
                 &conn.descriptor,
             ))
-            .map(|conn| (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn.clone())));
+            .map(|conn| {
+                // The coordinator answers on the accounts of the session's turn.
+                let mut conn = conn.clone();
+                conn.accounts = self.accounts.clone();
+                (format!("{}/{}", conn.provider, conn.model), crate::subagent::answer::live(conn))
+            });
         self.subagents.set_coordinator(coordinator);
+        self.subagents.set_accounts(self.accounts.clone());
         let planning = self.session.as_ref().is_some_and(|session| crate::builtin_files::planning(session.branch_entries()));
         self.subagents.set_parent_planning(planning);
         let said = self.recent_said.as_ref().filter(|(session, _)| *session == self.session_key());
@@ -3149,23 +3167,16 @@ impl Agent {
             return Ok(object! {"cancelled":true});
         }
         let session = self.session.as_ref().ok_or("Missing session")?;
-        let entry = session
-            .transcript
-            .iter()
-            .rfind(|entry| entry.has_key("id") && entry["id"] == entry_id)
-            .ok_or("Invalid entry ID for forking")?;
         let (target, selected_text) = if clone {
-            (Some(entry_id), None)
-        } else {
-            if entry["type"] != "message" || entry["message"]["role"] != "user" {
+            if !session.transcript.iter().any(|entry| entry["id"] == entry_id) {
                 return Err("Invalid entry ID for forking".into());
             }
-            (
-                entry["parentId"].as_str().filter(|id| !id.is_empty()),
-                Some(crate::session_message::user_text(&entry["message"])),
-            )
+            (Some(Value::from(entry_id)), None)
+        } else {
+            let (parent, text) = crate::session_message::fork_point(&session.transcript, entry_id)?;
+            (parent, Some(text))
         };
-        let branch = session.branch(target, &self.settings.shell.cwd)?;
+        let branch = session.branch_at(target, &self.settings.shell.cwd)?;
         let mut args = self.args.clone();
         args.provider = None;
         args.model = None;
@@ -3634,13 +3645,21 @@ impl Agent {
         }
         let saved = self.session.as_ref().is_some_and(|session| session.is_saved());
         let mut host = crate::claude_code::Host::new(self.settings.shell.cwd.clone(), saved, edited);
-        // Only the newest entry says how far Claude is. A copied session starts its own.
-        host.known = self.session.as_ref().and_then(|session| {
-            let at = session.transcript.iter().rposition(|entry| entry["customType"] == crate::claude_code::SESSION_ENTRY)?;
-            let entry = &session.transcript[at];
-            (entry["data"]["typoSession"] == session.header["id"] && edits(&session.transcript[at..]) == 0)
-                .then(|| crate::claude_code::Known::from_json(&entry["data"]))?
-        });
+        // The newest entry of each account says how far its Claude is. A copied session starts its own.
+        let mut newest: Option<crate::claude_code::Known> = None;
+        if let Some(session) = self.session.as_ref() {
+            for (at, entry) in session.transcript.iter().enumerate().filter(|(_, entry)| entry["customType"] == crate::claude_code::SESSION_ENTRY) {
+                let Some(known) = (entry["data"]["typoSession"] == session.header["id"] && edits(&session.transcript[at..]) == 0)
+                    .then(|| crate::claude_code::Known::from_json(&entry["data"])).flatten() else { continue };
+                if let Some(previous) = newest.replace(known) {
+                    host.earlier.insert(previous.account.clone(), previous);
+                }
+            }
+        }
+        if let Some(known) = &newest {
+            host.earlier.remove(&known.account);
+        }
+        host.known = newest;
         let host = std::sync::Arc::new(std::sync::Mutex::new(host));
         self.claude = Some(host.clone());
         host
@@ -6586,8 +6605,8 @@ impl Agent {
                 details: {}
             });
         }
-        if crate::workflows::is_workflow_tool(name) {
-            return self.execute_workflow_tool(name, arguments, sink);
+        if name == crate::workflows::TOOL_NAME && !self.is_foreign_tool(name) {
+            return self.execute_workflow_tool(arguments, sink);
         }
         if crate::decision::is_decision_tool(name) {
             return crate::decision::execute_tool(
@@ -6846,6 +6865,7 @@ impl Agent {
             .filter(|def| {
                 def["function"]["name"].as_str().is_some_and(|name| {
                     crate::deferred_tools::is_deferred(name)
+                        && !self.is_foreign_tool(name)
                         && !self.args.exclude_tools.iter().any(|x| x == name)
                         && !self.definitions.members().any(|d| d["function"]["name"] == name)
                 })
@@ -6876,23 +6896,22 @@ impl Agent {
 
     fn execute_workflow_tool(
         &mut self,
-        name: &str,
         arguments: Value,
         sink: &Events,
     ) -> Result<Value, Error> {
         let agent_dir = resources::agent_dir()?;
         let cwd = self.settings.shell.cwd.clone();
         let trusted = self.prompt_resources.trusted;
-        match name {
-            "workflow_save" => {
-                let scope = arguments["scope"].as_str().unwrap_or("global");
+        use crate::workflows::{Call, Target};
+        match crate::workflows::parse_call(&arguments)? {
+            Call::Save { spec, scope } => {
+                let scope = scope.as_str();
                 if scope == "project" && !trusted {
                     return Err(
                         "Cannot save a project-scoped workflow in an untrusted project (run /trust or save with scope=\"global\")."
                             .into(),
                     );
                 }
-                let spec = crate::workflows::WorkflowSpec::from_json(&arguments)?;
                 let path = crate::workflows::save_workflow(&spec, scope, &agent_dir, &cwd)?;
                 let text = format!(
                     "Saved workflow `{}` ({scope}) to {}\n{}",
@@ -6906,46 +6925,26 @@ impl Agent {
                     details: { name: spec.name.as_str(), path: path.display().to_string(), scope: scope }
                 })
             }
-            "workflow_list" => {
+            Call::List => {
                 let items = crate::workflows::list_workflows(&agent_dir, &cwd, trusted);
-                let text = if items.is_empty() {
-                    "No saved workflows found. Use `workflow_save` to create one.".to_owned()
-                } else {
-                    items
-                        .iter()
-                        .map(|w| format!("[{}] {}", w.scope, w.spec.format_summary()))
-                        .collect::<Vec<_>>()
-                        .join("\n\n")
-                };
+                let text = std::iter::once(crate::workflows::build_summary())
+                    .chain(items.iter().map(|w| format!("[{}] {}", w.scope, w.spec.format_summary())))
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
                 Ok(object! {
                     isError: false,
                     content: [{ "type": "text", text: text.as_str() }],
-                    details: { count: items.len() }
+                    details: { count: items.len() + 1 }
                 })
             }
-            "workflow_run" => {
-                let wf_name = arguments["name"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .ok_or("workflow_run requires `name`")?;
-                let saved = crate::workflows::load_workflow(wf_name, &agent_dir, &cwd, trusted)?;
-                let mut inputs = std::collections::BTreeMap::new();
-                if arguments["inputs"].is_object() {
-                    for (k, v) in arguments["inputs"].entries() {
-                        if let Some(s) = v.as_str() {
-                            inputs.insert(k.to_owned(), s.to_owned());
-                        } else if !v.is_null() {
-                            inputs.insert(k.to_owned(), v.dump());
-                        }
-                    }
-                }
-                let resume = arguments["resumeRunId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
+            Call::Build(goal) => self.run_build(&goal, &sink.cancel),
+            Call::Run { target, inputs, resume } => {
+                let spec = match target {
+                    Target::Saved(name) => crate::workflows::load_workflow(&name, &agent_dir, &cwd, trusted)?.spec,
+                    Target::Steps(spec) => *spec,
+                };
                 self.tell_unasked(sink);
-                let run = self.run_workflow_spec(&saved.spec, &inputs, resume, &sink.cancel)?;
+                let run = self.run_workflow_spec(&spec, &inputs, resume.as_deref(), &sink.cancel)?;
                 let mut text = run.format_report();
                 for s in &run.steps {
                     if !s.output.is_empty() {
@@ -6958,13 +6957,9 @@ impl Agent {
                     details: run.to_json()
                 })
             }
-            "workflow_status" => {
-                if let Some(run_id) = arguments["runId"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    let run = crate::workflows::load_run(&agent_dir, run_id)?;
+            Call::Status { run_id, limit } => {
+                if let Some(run_id) = run_id {
+                    let run = crate::workflows::load_run(&agent_dir, &run_id)?;
                     let mut text = run.format_report();
                     for s in &run.steps {
                         if !s.output.is_empty() {
@@ -6977,7 +6972,6 @@ impl Agent {
                         details: run.to_json()
                     })
                 } else {
-                    let limit = arguments["limit"].as_usize().unwrap_or(10).clamp(1, 50);
                     let runs = crate::workflows::list_runs(&agent_dir, limit);
                     let text = if runs.is_empty() {
                         "No workflow runs recorded yet.".to_owned()
@@ -6994,8 +6988,41 @@ impl Agent {
                     })
                 }
             }
-            _ => Err(format!("Unknown workflow tool: {name}").into()),
         }
+    }
+
+    /// An extension, the SDK or an MCP server has a tool of this name, so it is not Typo's own.
+    fn is_foreign_tool(&self, name: &str) -> bool {
+        self.native_tools.iter().any(|t| t.name == name)
+            || self.extensions.registered.contains(name)
+            || self.mcp.contains(name)
+    }
+
+    /// Why no workflow can run in this session.
+    fn workflows_blocked(&self) -> Option<&'static str> {
+        self.args.no_subagents.then_some("Workflows start agents, and this session was started with --no-subagents.")
+    }
+
+    /// Why the built-in `build` workflow cannot run in this session.
+    fn build_blocked(&self) -> Option<&'static str> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Some(reason);
+        }
+        (self.args.no_builtin_tools
+            || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        .then_some("This workflow needs the submit_plan tool, which is disabled.")
+    }
+
+    /// Run the built-in `build` workflow: a planner, its workers and a reviewer.
+    pub fn run_build(&self, goal: &str, cancel: &provider::Cancellation) -> Result<Value, Error> {
+        if let Some(reason) = self.build_blocked() {
+            return Err(reason.into());
+        }
+        self.subagents.set_role_limits(self.prompt_resources.agents.role_limits());
+        self.sync_delegation_policy();
+        let parent_tools = self.active_parent_tool_names();
+        let inherited = self.inherited_provider()?;
+        self.subagents.run_build(goal, &parent_tools, &inherited, cancel, |_| {})
     }
 
     /// Execute a validated workflow DAG using this Agent's `SubagentManager`.
@@ -7006,6 +7033,9 @@ impl Agent {
         resume_run_id: Option<&str>,
         cancel: &provider::Cancellation,
     ) -> Result<crate::workflows::WorkflowRun, Error> {
+        if let Some(reason) = self.workflows_blocked() {
+            return Err(reason.into());
+        }
         let agent_dir = resources::agent_dir()?;
         self.sync_delegation_policy();
         let parent_tools = self.active_parent_tool_names();
@@ -7720,17 +7750,18 @@ impl Agent {
                 self.apply_agent_mode(&mut args);
                 self.subagents.unasked_sentence(&args, &self.active_parent_tool_names()).into_iter().collect()
             }
-            "workflow_run" => {
-                let saved = arguments["name"].as_str().and_then(|name| {
-                    crate::workflows::load_workflow(
-                        name.trim(),
-                        &resources::agent_dir().ok()?,
-                        &self.settings.shell.cwd,
-                        self.prompt_resources.trusted,
-                    )
-                    .ok()
-                });
-                saved.map(|saved| self.unasked_in_workflow(&saved.spec)).unwrap_or_default()
+            // `build` has only built-in roles, so it starts no external agent.
+            crate::workflows::TOOL_NAME if !self.is_foreign_tool(tool_name) => {
+                use crate::workflows::{Call, Target};
+                let spec = match crate::workflows::parse_call(arguments) {
+                    Ok(Call::Run { target: Target::Steps(spec), .. }) => Some(*spec),
+                    Ok(Call::Run { target: Target::Saved(name), .. }) => resources::agent_dir().ok().and_then(|agent_dir| {
+                        let cwd = &self.settings.shell.cwd;
+                        Some(crate::workflows::load_workflow(&name, &agent_dir, cwd, self.prompt_resources.trusted).ok()?.spec)
+                    }),
+                    _ => None,
+                };
+                spec.map(|spec| self.unasked_in_workflow(&spec)).unwrap_or_default()
             }
             _ => Vec::new(),
         }
@@ -7812,11 +7843,14 @@ impl Agent {
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
-        if tool_name == "subagent" && arguments.has_key("workflow")
-            && (self.args.no_builtin_tools
-                || self.args.exclude_tools.iter().any(|t| t == crate::freepi::choice::SUBMIT_PLAN_TOOL))
+        let foreign_workflow = tool_name == crate::workflows::TOOL_NAME && self.is_foreign_tool(tool_name);
+        let foreign_read_only = crate::permissions::is_read_only_tool(tool_name) && self.is_foreign_tool(tool_name);
+        if tool_name == crate::workflows::TOOL_NAME
+            && !foreign_workflow
+            && matches!(crate::workflows::parse_call(arguments), Ok(crate::workflows::Call::Build(_)))
+            && let Some(reason) = self.build_blocked()
         {
-            return Ok(Some("This workflow needs the submit_plan tool, which is disabled.".into()));
+            return Ok(Some(reason.into()));
         }
         // The workflow reviewer's own verdict tool changes nothing. A tool of the same name
         // from an extension or the SDK is an ordinary tool and goes through approval.
@@ -7860,8 +7894,7 @@ impl Agent {
         }
         // Refused before anyone is asked to allow it.
         if tool_name == "subagent" {
-            let group = arguments["tasks"].members().chain(arguments["chain"].members());
-            for folder in std::iter::once(arguments).chain(group).filter_map(|task| task["cwd"].as_str()) {
+            for folder in std::iter::once(arguments).chain(arguments["tasks"].members()).filter_map(|task| task["cwd"].as_str()) {
                 if !folder.trim().is_empty()
                     && let Err(error) = self.subagents.child_cwd(folder)
                 {
@@ -7882,7 +7915,12 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let verdict = match (self.permissions.evaluate_static(tool_name, arguments), hook) {
+        let policy = if foreign_workflow || foreign_read_only {
+            self.permissions.evaluate_foreign(tool_name, arguments)
+        } else {
+            self.permissions.evaluate_static(tool_name, arguments)
+        };
+        let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
             _ if room_approval.is_some() => PolicyVerdict::Ask { reason: room_approval.clone().unwrap_or_default(), cause: AskCause::Other },
@@ -8609,6 +8647,26 @@ impl Agent {
     /// A previous turn can exhaust the daily allowance after Enter was
     /// pressed. Review the actual batch just before appending it, after the
     /// queue lock has been released. Never retry a declined item automatically.
+    /// A limit error of a request with no terminal to ask (`-p`, `--mode json`, RPC), completed with
+    /// the other account and how to choose it; `None` when it is not a limit with another account.
+    fn limit_error_without_terminal(&self, provider: &str, shown: &str) -> Option<String> {
+        let claude = provider == crate::claude_code::PROVIDER;
+        let codex = provider == crate::plan_usage::CODEX;
+        if !(claude && crate::claude_code::is_limit(shown) || codex && crate::account_records::codex_limit(shown)) {
+            return None;
+        }
+        let pin = self.accounts.get(provider);
+        let (words, other) = if claude { crate::claude_code::other_account_at_limit(pin) } else { crate::account_records::codex_at_limit(pin) }?;
+        Some(crate::accounts::at_limit_error(shown, &words, other.is_some()))
+    }
+
+    /// The accounts a user's message fixes for everything until the next one (`accounts::Pins`);
+    /// a subagent keeps its parent's for its whole life.
+    fn fix_accounts(&mut self) {
+        self.accounts = self.parent_accounts.clone()
+            .unwrap_or_else(|| crate::resources::agent_dir().map(|dir| crate::accounts::Pins::now(&dir)).unwrap_or_default());
+    }
+
     pub(crate) fn dequeue_checked(
         &mut self,
         sink: &Events,
@@ -8616,6 +8674,10 @@ impl Agent {
     ) -> Result<Vec<crate::rpc::TurnInput>, Error> {
         use crate::{freepi::spending, rpc::TurnInput};
         let mut inputs = sink.dequeue(allow_follow)?;
+        // Every batch that begins with a user's message, a queued one too, fixes the accounts anew.
+        if fixes_accounts(&inputs) {
+            self.fix_accounts();
+        }
         if sink.mode() != "tui" || !self.interactive_prompt_available
             || resources::offline(self.args.offline)
             || !inputs.iter().any(|item| matches!(item, TurnInput::User(_)))
@@ -9166,17 +9228,23 @@ impl Agent {
         };
         let extensions = self.extensions.clone();
         let providers = self.prompt_resources.providers.clone();
+        // A summary inside a turn is sent on the turn's accounts, on every route.
+        let accounts = self.accounts.clone();
         Ok(move |selected: &Connection, messages: &Value| {
-            let Some(context) = &context else {
-                return Ok(selected.clone());
+            let mut target = match &context {
+                None => selected.clone(),
+                Some(context) => {
+                    let route = extensions.route_virtual_model(
+                        Self::direct_route_request(selected, messages),
+                        context.clone(),
+                        &cancel,
+                        |_| Ok(()),
+                    )?;
+                    Self::virtual_target(&route, &providers, selected)?
+                }
             };
-            let route = extensions.route_virtual_model(
-                Self::direct_route_request(selected, messages),
-                context.clone(),
-                &cancel,
-                |_| Ok(()),
-            )?;
-            Self::virtual_target(&route, &providers, selected)
+            target.accounts = accounts.clone();
+            Ok(target)
         })
     }
 
@@ -9192,11 +9260,14 @@ impl Agent {
         sink: &Events,
         cancel: &provider::Cancellation,
     ) -> Result<Connection, Error> {
-        if selected.descriptor["api"] != "pi-virtual" {
-            return Ok(selected.clone());
-        }
-        self.resolve_virtual_route(Self::direct_route_request(selected, messages), sink, cancel)
-            .map(|(target, _)| target)
+        // Compaction inside a turn is sent on the turn's accounts, on every route.
+        let mut target = if selected.descriptor["api"] != "pi-virtual" {
+            selected.clone()
+        } else {
+            self.resolve_virtual_route(Self::direct_route_request(selected, messages), sink, cancel)?.0
+        };
+        target.accounts = self.accounts.clone();
+        Ok(target)
     }
 
     fn provider_options<'a>(
@@ -11424,6 +11495,11 @@ impl Agent {
         for _ in 0..collisions {
             eprintln!("Extension error (<runtime>): {PROMPT_IN_PROGRESS}");
         }
+        // A user's message fixes the accounts of everything until the next one; a subagent
+        // keeps its parent's.
+        if user_prompt || self.accounts.is_empty() {
+            self.fix_accounts();
+        }
         let mut turn_index = 0;
         self.start_turn(&mut turn_index, sink)?;
         let mut new_messages = Value::new_array();
@@ -11486,6 +11562,8 @@ impl Agent {
         let mut retried_reasoning_only = false;
         let mut think_less = false;
         let mut offered_free_model = false;
+        // Another Claude account is offered once per message, never chosen by itself.
+        let mut offered_account = false;
         let mut continued_fusion = false;
         let mut told_small_context = false;
         self.new_spend_run();
@@ -11543,6 +11621,7 @@ impl Agent {
             } else {
                 (selected, None)
             };
+            conn.accounts = self.accounts.clone();
             // The last reply spent its whole limit on thinking: this one gets less of it.
             if std::mem::take(&mut think_less) && !matches!(conn.thinking, "off" | "minimal" | "low") {
                 conn.thinking = crate::thinking::clamp(&conn.descriptor, "low");
@@ -11838,6 +11917,14 @@ impl Agent {
                 sink.set_message_update_hook(None, &assistant);
                 return Err(error);
             }
+            // Without a terminal (`-p`, `--mode json`, RPC) the error itself names the other
+            // account: built before `message_end`, so the event and the saved message carry it.
+            if transport_failed && !offered_account && !sink.cancel.aborted() && sink.mode() != "tui"
+                && matches!(assistant["stopReason"].as_str(), Some("aborted" | "error"))
+                && let Some(complete) = assistant["errorMessage"].as_str().and_then(|shown| self.limit_error_without_terminal(&conn.provider, shown))
+            {
+                assistant["errorMessage"] = complete.into();
+            }
             let stream_edited = sink.finish_message_updates(&mut assistant)?;
             sink.flush_updates()?;
             if (self.end_message(&mut assistant, sink)? || stream_edited)
@@ -11899,6 +11986,42 @@ impl Agent {
                 if at_limit {
                     self.end_agent_run(new_messages, false, sink)?;
                     return Err(AssistantFailure(shown).into());
+                }
+                let claude = conn.provider == crate::claude_code::PROVIDER;
+                let codex = conn.provider == crate::plan_usage::CODEX;
+                if !offered_account && !sink.cancel.aborted()
+                    && (claude && crate::claude_code::is_limit(&shown) || codex && crate::account_records::codex_limit(&shown))
+                    && let Some((words, other)) = if claude { crate::claude_code::other_account_at_limit(self.accounts.get(&conn.provider)) } else { crate::account_records::codex_at_limit(self.accounts.get(&conn.provider)) }
+                {
+                    offered_account = true;
+                    let interactive = sink.mode() == "tui" && self.interactive_prompt_available;
+                    match other {
+                        // "Stay" comes first: a stray Enter keeps the account in use.
+                        #[cfg(any(unix, windows))]
+                        Some(id) if interactive && crate::session_picker::select_dialog(
+                            &format!("{words} Switch to it and send your message again?"),
+                            &["Stay on this account", "Switch and resend"],
+                        )?.as_deref() == Some("Switch and resend") => {
+                            if claude {
+                                crate::claude_code::use_account(&id)?;
+                            } else {
+                                crate::account_records::change(&crate::resources::agent_dir()?, &conn.provider, |doc| crate::account_records::use_account(doc, &conn.provider, &id))?;
+                            }
+                            // The one explicit change of a turn's account: the resend uses it.
+                            let name = crate::accounts::of_provider(&crate::resources::agent_dir()?, &conn.provider).list.into_iter().find(|a| a.id == id).map(|a| a.name).unwrap_or_default();
+                            self.accounts.set(&conn.provider, &id, &name);
+                            self.omit_last_attempt(sink)?;
+                            self.start_turn(&mut turn_index, sink)?;
+                            continue;
+                        }
+                        // Without a terminal (`-p`, `--mode json`, RPC) a notice reaches nobody: the
+                        // other account is part of the error that is reported. No dialog opens.
+                        // The error already names it (`limit_error_without_terminal`, before `message_end`).
+                        _ if sink.mode() != "tui" => {}
+                        Some(_) if !interactive => sink.notice(&crate::accounts::at_limit_error("", &words, true))?,
+                        Some(_) => {}
+                        None => sink.notice(&words)?,
+                    }
                 }
                 if !offered_free_model && !sink.cancel.aborted()
                     && crate::freepi::is_freepi_provider(&conn.provider)
@@ -12937,6 +13060,12 @@ sys.stdout.buffer.write(out)
     }
 }
 
+/// Whether a batch of queued input fixes the accounts anew (`accounts::Pins`): it does when it
+/// has a user's message; custom messages of extensions alone keep the turn's.
+fn fixes_accounts(inputs: &[crate::rpc::TurnInput]) -> bool {
+    inputs.iter().any(|item| matches!(item, crate::rpc::TurnInput::User(_)))
+}
+
 #[cfg(test)]
 mod replacement_permission_tests {
     use super::*;
@@ -12951,6 +13080,35 @@ mod replacement_permission_tests {
         };
         let session = session::Session::fresh(None, cwd, None, None).unwrap();
         Agent::load(&args, Some(session)).unwrap()
+    }
+
+    #[test]
+    fn compaction_and_summaries_are_sent_on_the_turns_accounts() {
+        let root = std::env::temp_dir().join(format!("typo-summary-pins-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut agent = load(&root);
+        agent.accounts.set("openai-codex", "cturn", "turn");
+        // The session's connection was resolved before, without the turn's accounts.
+        let selected = Connection::for_upstream_test(json::object! {provider:"openai-codex",id:"made-up-model",api:"openai-codex-responses"}, "off", None);
+        agent.connection = Some(selected.clone());
+        let sink = crate::events::Events::new(false);
+        let messages = json::array![json::object! {role:"user",content:"x"}];
+        let compaction = agent.direct_model(&selected, &messages, &sink, &sink.cancel).unwrap();
+        assert_eq!(compaction.accounts.get("openai-codex"), Some("cturn"));
+        let summary = agent.branch_summary_router(&sink, sink.cancel.clone()).unwrap()(&selected, &messages).unwrap();
+        assert_eq!(summary.accounts.get("openai-codex"), Some("cturn"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_batch_with_a_users_message_fixes_the_accounts_anew() {
+        use crate::rpc::TurnInput;
+        let user = || TurnInput::User(("next".into(), Vec::new()));
+        let custom = || TurnInput::Custom(json::object! {customType:"note"});
+        assert!(fixes_accounts(&[user()]), "a queued message of the user");
+        assert!(fixes_accounts(&[custom(), user()]));
+        assert!(!fixes_accounts(&[custom()]), "an extension's message keeps the turn's");
+        assert!(!fixes_accounts(&[]));
     }
 
     #[test]

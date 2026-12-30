@@ -39,7 +39,8 @@ Terminal media and FreePi commands
   /login guest                Start a FreePi guest trial in the terminal
   /login free-pi              Sign in or connect an existing guest session
   /login codex|chatgpt        Start browser sign-in. Tab copies the full link.
-  /provider                   What you connected and what is left; models, keys
+  /provider                   What you connected and what is left; models, keys,
+                              several Claude or ChatGPT accounts (Add another account)
   /provider custom            Paste an endpoint or name, then pick a model
   /provider key [ID]          Add or replace a masked API key
                               (more keys for one provider: /provider)
@@ -131,8 +132,8 @@ Sessions
 Subagents & peer messaging
       --subagents             Let Typo delegate work to other agents.
                               Try "Ask two scouts to check this in parallel."
-                              Use a chain for ordered steps or a workflow
-                              for planning, parallel work and review.
+                              Workflows run steps in order, or plan, build
+                              and review (/workflow).
                               /panel agents (or /tasks) shows every agent.
                               In it: Enter open, PgUp/PgDn scroll,
                               M message, X stop one, Shift+X (or S) stop

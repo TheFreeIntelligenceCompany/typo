@@ -162,7 +162,9 @@ fn upstream_creates_new_auth_files_with_owner_only_permissions() {
 
 #[cfg(unix)]
 #[test]
-fn upstream_preserves_mode_of_existing_auth_file() {
+/// Unlike Pi, which keeps an existing mode, Typo writes credentials owner-only every time: a
+/// file that holds several sign-ins must never stay readable by others.
+fn auth_file_becomes_owner_only_whatever_its_mode() {
     let dir = temp_dir("preserve-mode");
     let auth = auth_path(&dir);
     write_auth_json(&dir, object! {anthropic: api_key("old")});
@@ -179,7 +181,7 @@ fn upstream_preserves_mode_of_existing_auth_file() {
         read_auth_json(&dir)["anthropic"]["key"].as_str(),
         Some("new")
     );
-    assert_eq!(mode(&auth), 0o660);
+    assert_eq!(mode(&auth), 0o600);
     let _ = fs::remove_dir_all(dir);
 }
 

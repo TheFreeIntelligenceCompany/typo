@@ -1200,6 +1200,7 @@ FUNC session_main
     mov [g_launch + 8], rdx
     mov [g_cwd], rax
     mov [g_cwd + 8], rdx
+    call smig_startup
     lea rdi, [rbx + ARGS.prompt_template]
     LSTR rsi, rdx, "--prompt-template"
     call local_paths

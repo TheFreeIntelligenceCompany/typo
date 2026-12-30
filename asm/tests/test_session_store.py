@@ -1,10 +1,12 @@
 """Session files: create, append, resume, continue, fork, list and migrate, checked through
 build/session_driver and the Rust executable's RPC mode reading the same files."""
+import fcntl
 import json
 import os
+import re
 import shutil
 
-from support import ASM, same, Skip
+from support import ASM, RUST, same, Skip
 
 DRIVER = f"{ASM}/build/session_driver"
 ENV = {"PATH": "/usr/bin:/bin", "OPENAI_API_KEY": "sk-test"}
@@ -380,3 +382,60 @@ def test_fork_rebuilds_labels(case):
     same(plain(mine), plain(theirs[1]["data"]["entries"][:len(mine)]), "entries with labels")
     same([e["label"] for e in mine if e["type"] == "label"],
          ["first again", "third", "second again"], "surviving labels")
+
+
+def test_busy_session_is_not_written(case):
+    """The lock file of a session has the name the Rust executable gives it (seen with strace),
+    and while another process holds it nothing is added."""
+    if not shutil.which("strace"):
+        raise Skip("strace is not installed")
+    path = fixture(case, rich())
+    case.run("strace", "-f", "-e", "trace=openat", "-o", case.path("trace"), RUST, "--mode", "rpc",
+             "--session", path, input='{"id":"1","type":"set_session_name","name":"z"}\n', env=ENV)
+    names = set(re.findall(r'"([^"]*/working/[0-9a-f]{16})"', open(case.path("trace")).read()))
+    same(len(names), 1, f"lock names {names}")
+    lock = names.pop()
+    os.makedirs(os.path.dirname(lock), exist_ok=True)
+    before = open(path, "rb").read()
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        more = json.dumps({"role": "user", "content": "x", "timestamp": 1})
+        out = lines(case, ["msg " + more], "--session", path)
+        assert out[0].startswith("error: Another Typo is still working in this session."), out
+    same(open(path, "rb").read(), before, "the file")
+    lines(case, ["msg " + more], "--session", path)
+    assert open(path, "rb").read() != before
+
+
+def test_old_layouts_are_migrated(case):
+    """oauth.json and settings.json apiKeys move into auth.json, and session files written
+    into the agent folder move to their project's folder, as the Rust executable moves them."""
+    results = []
+    for run in (lambda: case.typo("--list-models", env=ENV), lambda: case.rust("--list-models", env=ENV)):
+        shutil.rmtree(f"{case.home}/.typo", ignore_errors=True)
+        agent = f"{case.home}/.typo/agent"
+        os.makedirs(agent)
+        files = {
+            "oauth.json": {"xai": {"access": "a", "refresh": "r", "expires": 1}},
+            "settings.json": {"theme": "dark", "apiKeys": {"groq": "g-key", "xai": "ignored", "n": 1}},
+        }
+        for name, value in files.items():
+            with open(f"{agent}/{name}", "w") as out:
+                json.dump(value, out)
+        fixture(case, rich()[:3], name="../home/.typo/agent/old.jsonl")
+        done = run()
+        same(done.code, 0, str(done))
+        found = {}
+        for folder, _, names in os.walk(agent):
+            for name in names:
+                path = os.path.join(folder, name)
+                if not name.endswith(".lock"):
+                    found[os.path.relpath(path, agent)] = open(path, "rb").read()
+        results.append(found)
+    ours, theirs = results
+    same(sorted(ours), sorted(theirs), "files")
+    for name in ours:
+        if name.endswith(".json") or name.endswith(".migrated"):
+            same(json.loads(ours[name] or b"null"), json.loads(theirs[name] or b"null"), name)
+        else:
+            same(ours[name], theirs[name], name)

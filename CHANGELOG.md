@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.1.57
+
 - **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.
 - **Fixed: `/settings` says when a project sets an option.** The row says that `.pi/settings.json` wins after a reload.
 - **Fixed: a broken `coordinators.json` is named** at start, after `/reload` and in `/coordinator`, so you know your profiles were not loaded.

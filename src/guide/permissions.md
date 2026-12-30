@@ -4,7 +4,7 @@ A new install asks once in the terminal: `Ask me first` (`ask`) or `Run freely` 
 
 Modes (`permissionMode` in `settings.json`, or `mode` in `~/.typo/agent/permissions.json`):
 - `unrestricted` (Run freely): run everything that no `deny` or `ask` rule covers
-- `ask` (Ask me first): ask before writes, shell commands and other changes
+- `ask` (Ask me first): ask before writes, shell commands and other changes; Typo may answer routine questions from its own agents for you (`typo guide subagents`)
 - `auto` (Ask when risky): allow what a classifier calls safe, ask otherwise; with no classifier connected (`typo classify --list`), it asks each time
 - `read-only` (Look only): refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 

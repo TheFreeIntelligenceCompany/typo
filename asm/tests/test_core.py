@@ -235,7 +235,7 @@ def test_children_end_with_us(case):
             with open(f"/proc/{pid}/stat") as file:
                 if file.read().split(") ")[1][0] == "Z":
                     return
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # the second: gone after open()
             return
         time.sleep(0.02)
     raise AssertionError(f"child {pid} is still running")

@@ -867,11 +867,20 @@ impl Footer {
             left = format!("{} {left}", theme.paint("warning", modes));
         }
         let mut left_width = crate::width::visible_width(&left);
+        // Which agent is in charge changes what Typo does, so it outlasts counts and the model's name.
+        let mut who = String::new();
+        if let Some(coord) = self.coordinator_profile.as_deref() {
+            who.push_str(&format!(" • coord:{coord}"));
+        }
+        if let Some(agent_name) = &self.active_agent {
+            who.push_str(&format!(" • agent:{}", clean(agent_name)));
+        }
+        let who_width = crate::width::visible_width(&who);
         // When both do not fit, which model answers matters more than token counts.
         // `accounts/fireworks/models/kimi` keeps its last part when the whole does not fit.
         let model_id = self.model.as_ref().map(|m| clean(&m.id));
         let label = model_id.as_deref().map_or("no model", |id| match id.rsplit_once('/') {
-            Some((_, name)) if left_width + 2 + crate::width::visible_width(id) > width => name,
+            Some((_, name)) if left_width + 2 + crate::width::visible_width(id) + who_width > width => name,
             _ => id,
         });
         // The thinking level goes where the model goes: token counts make room for both,
@@ -886,15 +895,17 @@ impl Footer {
         const UNPROMPTED: &str = "run freely";
         let unprompted = if self.unprompted { UNPROMPTED.len() + 1 } else { 0 };
         let label_width = crate::width::visible_width(label);
-        let mut model_width = label_width + crate::width::visible_width(&thinking);
+        let mut model_width = label_width + crate::width::visible_width(&thinking) + who_width;
         let planning = if self.planning { "planning ".len() } else { 0 };
         if self.unprompted
             && unprompted + planning + 2 + model_width > width
         {
             // What Typo may do outranks the level.
             thinking.clear();
-            model_width = label_width;
+            model_width = label_width + who_width;
         }
+        // Beside an agent's name, the model's name may be cut to make room.
+        let least = if who.is_empty() { model_width } else { label_width.min(8) + who_width };
         if unprompted + left_width + 2 + model_width > width {
             let tone = if percent_value > 90. { "error" } else if percent_value > 70. { "warning" } else { "dim" };
             let mode = modes.as_ref().map(|modes| theme.paint("warning", &format!("{modes} ")));
@@ -915,21 +926,22 @@ impl Footer {
                 // The words for what Typo may do come before any count.
                 shorter.push(("", ""));
             }
-            'fit: for room in [unprompted, 0] {
-                if room == 0 && left_width + 2 + model_width <= width {
+            'fit: for (room, needed) in [(unprompted, model_width), (unprompted, least), (0, model_width), (0, least)] {
+                if room == 0 && left_width + 2 + needed <= width {
                     break;
                 }
-                for &(stats, context) in &shorter {
+                // Once the model's name must be cut anyway, counts give way to it.
+                for &(stats, context) in shorter.iter().filter(|(stats, _)| needed == model_width || stats.is_empty()) {
                     let short = format!("{mode}{stats}{}", theme.paint(tone, context));
                     let short_width = crate::width::visible_width(&short);
-                    if room + short_width + 2 + model_width <= width {
+                    if room + short_width + 2 + needed <= width {
                         (left, left_width) = (short, short_width);
                         break 'fit;
                     }
                 }
             }
         }
-        if self.unprompted && unprompted + left_width + 2 + model_width <= width {
+        if self.unprompted && unprompted + left_width + 2 + least <= width {
             left = format!("{} {left}", theme.paint("muted", UNPROMPTED));
             left_width += unprompted;
         }
@@ -959,12 +971,7 @@ impl Footer {
         if self.freehand {
             right.push_str(" • freehand");
         }
-        if let Some(coord) = self.coordinator_profile.as_deref() {
-            right.push_str(&format!(" • coord:{coord}"));
-        }
-        if let Some(agent_name) = &self.active_agent {
-            right.push_str(&format!(" • agent:{}", clean(agent_name)));
-        }
+        right.push_str(&who);
         let right_without_provider = right.clone();
         if self.provider_count > 1
             && let Some(model) = &self.model
@@ -992,8 +999,10 @@ impl Footer {
             // Whole parts go first; a few letters of a model name say nothing.
             if available >= 8 {
                 let thinking_w = crate::width::visible_width(&thinking);
-                let truncated = if available >= thinking_w + 8 {
-                    format!("{}{thinking}", truncate(label, available - thinking_w, "…"))
+                let truncated = if available >= thinking_w + who_width + 8 {
+                    format!("{}{thinking}{who}", truncate(label, available - thinking_w - who_width, "…"))
+                } else if !who.is_empty() && available > who_width {
+                    format!("{}{who}", truncate(label, available - who_width, "…"))
                 } else {
                     truncate(label, available, "…")
                 };
@@ -1716,6 +1725,19 @@ mod tests {
         for width in [40, 44, 60] {
             let line = &plain(&footer, width)[1];
             assert!(line.contains("run freely") && line.contains("kimi-k2.6"), "{width}: {line}");
+        }
+    }
+
+    #[test]
+    fn a_narrow_footer_keeps_the_agent_in_charge() {
+        let mut footer = sample();
+        footer.unprompted = true;
+        footer.active_agent = Some("pirate".into());
+        footer.model.as_mut().unwrap().id = "deepseek/deepseek-v4.1-flash-1214".into();
+        for width in [60, 80, 100, 140] {
+            let line = &plain(&footer, width)[1];
+            assert!(line.contains("run freely") && line.contains("deepseek"), "{width}: {line}");
+            assert!(line.ends_with("• agent:pirate"), "{width}: {line}");
         }
     }
 

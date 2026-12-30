@@ -202,3 +202,36 @@ def test_compaction(case):
     assert list(our_data) == list(their_data), (our_data, their_data)
     for key in ("firstKeptEntryId", "tokensBefore", "details", "fromHook"):
         assert ours[key] == theirs[key], (key, ours[key], theirs[key])
+
+
+def test_overflow_and_threshold(case):
+    """A full window, an overflow error, too much input and a reply cut at the window."""
+    def change(mode, message):
+        if mode == "full":
+            message["usage"].update(input=59000, totalTokens=59010)
+        elif mode == "overflow":
+            message.update(stopReason="error", content=[],
+                           errorMessage="400: request (70000 tokens) exceeds the available context size (60000 tokens)")
+        elif mode == "silent":
+            message["usage"].update(input=61000, totalTokens=61010)
+        else:
+            message.update(stopReason="length")
+            message["usage"].update(input=59900, output=0)
+
+    settings = {**QUIET, "compaction": {"keepRecentTokens": 600}}
+    for mode in ("full", "overflow", "silent", "cut"):
+        results = []
+        for side in closed(case, settings):
+            path = f"{side.home}/seeded.jsonl"
+            seed(path, side.work)
+            with open(path) as file:
+                lines = [json.loads(line) for line in file]
+            change(mode, lines[-1]["message"])
+            with open(path, "w") as file:
+                file.write("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
+            rpc = turns.Rpc(side, "-ns", "--session", path)
+            rpc.ask("prompt", message="hi")
+            rpc.settled()
+            rpc.end()
+            results.append(told(rpc.lines))
+        assert results[0] == results[1], (mode, results)

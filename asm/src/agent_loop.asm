@@ -4,6 +4,7 @@
 ; until nothing is left to send. Nothing here blocks.
 %include "src/agent.inc"
 API cb_resolve
+API ag_on_start
 API ag_retrying, ag_wire, ag_current_system, ag_sys_parts
 
 MAX_CALLS equ 256                   ; tool calls taken from one reply
@@ -50,6 +51,7 @@ l_told:     resb 1                  ; a refused tool was reported on stderr
 ag_spent:   resq 1                  ; the spending limit stopped a run
 ag_failure: resb STR_size           ; why the last run could not go on: nothing of it was saved
 l_hold:     resq 1                  ; the session is held for the run
+ag_on_start: resq 1                 ; called once as the run starts, then cleared
 l_over:     resq 1                  ; the reply overflowed (1) or was cut off (2)
 l_nudge:    resq 1                  ; a goal's follow-up message for the next turn (a_run)
 
@@ -2436,6 +2438,12 @@ PRIV after_pre_prompt
 
 PRIV start_run
     ENTER
+    mov rax, [ag_on_start]
+    mov qword [ag_on_start], 0
+    test rax, rax
+    jz .started
+    call rax
+.started:
     lea rdi, [a_run]
     call json_new_arr
     mov [l_msgs], rax

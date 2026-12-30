@@ -54,14 +54,15 @@ pub(crate) fn build_summary() -> String {
 /// The lines of `/workflow list` and `typo workflow list`: the built-in first, then the saved ones.
 pub(crate) fn listing(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Vec<String> {
     let mut lines = vec![format!("{BUILD} [built-in] — {BUILD_DESCRIPTION}")];
-    let saved = list_workflows(agent_dir, cwd, project_trusted);
-    if saved.is_empty() {
+    let (saved, broken) = scan_workflows(agent_dir, cwd, project_trusted);
+    // A file that was just added and cannot be used is named, with why.
+    if saved.is_empty() && broken.is_empty() {
         lines.push(format!(
             "No saved workflows yet. Ask the agent to save one, or add JSON under {}.",
             global_workflows_dir(agent_dir).display()
         ));
     }
-    for wf in saved {
+    for wf in saved.into_values() {
         let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
         let description = if wf.spec.description.is_empty() { "(no description)" } else { wf.spec.description.as_str() };
         lines.push(format!(
@@ -72,6 +73,7 @@ pub(crate) fn listing(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Ve
             step_ids.join(" → ")
         ));
     }
+    lines.extend(broken.into_values().map(|why| format!("cannot be used: {why}")));
     lines
 }
 
@@ -1784,6 +1786,17 @@ mod tests {
         assert!(folder.join("build.json").exists());
         let spec = WorkflowSpec::from_json(&json::parse(&body("build")).unwrap()).unwrap();
         assert!(save_workflow(&spec, "global", &dir, &dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_listing_names_a_file_that_cannot_be_used() {
+        let dir = temp("broken-listed");
+        let folder = global_workflows_dir(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("mine.json"), r#"{"name":"mine","steps":[{"id":"a","prompt":"hi",}]}"#).unwrap();
+        let lines = listing(&dir, &dir, false);
+        assert!(lines.len() == 2 && lines[1].starts_with("cannot be used: ") && lines[1].contains("mine.json: "), "{lines:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

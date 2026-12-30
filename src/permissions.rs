@@ -884,7 +884,7 @@ pub enum AskCause {
     Rule,
     /// The call changes Typo's own settings, permissions or hooks.
     OwnSettings,
-    /// A script that the command runs names the folder with Typo's saved keys. Asked in every mode.
+    /// A script that the command runs reads the folder with Typo's saved keys. Asked in every mode.
     KeyScript,
     /// A hook, a shared room or a plan step asked.
     Other,
@@ -1501,7 +1501,7 @@ pub(crate) fn credential_violation_in(tool_name: &str, arguments: &Value, cwd: &
     }
 }
 
-/// The script file that a shell command runs and that names the credential folder or a file in it.
+/// The script file that a shell command runs and that reads the credential folder.
 fn script_naming_store(tool_name: &str, arguments: &Value, cwd: &Path, agent_dir: Option<&Path>) -> Option<PathBuf> {
     let agent_dir = agent_dir.filter(|dir| !dir.as_os_str().is_empty())?;
     let command = arguments["command"].as_str().filter(|_| matches!(tool_name, "bash" | "powershell" | "background_shell"))?;
@@ -1967,37 +1967,99 @@ fn joined_code(code: &str) -> String {
     out
 }
 
+/// What code says about the credential folder.
+#[derive(Clone, Copy, PartialEq, PartialOrd)]
+enum Named {
+    Nothing,
+    /// The folder itself, or a name in it known only at run time.
+    Folder,
+    /// A credential file in it, or a pattern.
+    File,
+}
+
 /// Does code name a credential folder itself, or a credential file or a pattern in it? Another
 /// file there, such as `~/.typo/agent/settings.json`, does not count.
-fn code_names_store(code: &str, dirs: &[PathBuf]) -> bool {
+fn code_names_store(code: &str, dirs: &[PathBuf]) -> Named {
+    const QUOTES: [char; 3] = ['"', '\'', '`'];
     let plain = code.to_ascii_lowercase().replace('\\', "/");
     let joined = joined_code(code);
-    let reaches = |rest: &str| {
-        let Some(inside) = rest.strip_prefix('/') else { return true };
+    let inside = |rest: &str| {
+        let Some(inside) = rest.strip_prefix('/') else { return Named::Folder };
         let name: String = inside.trim_start_matches('/').chars().take_while(|c| !c.is_whitespace() && !"\"'`,;()/<>|&".contains(*c)).collect();
-        name.is_empty() || credential_filename(&name) || name.contains(['*', '?', '[', '{', '$', '%'])
+        if credential_filename(&name) || name.contains(['*', '?', '[']) {
+            Named::File
+        } else if name.is_empty() || name.contains(['{', '$', '%']) {
+            Named::Folder
+        } else {
+            Named::Nothing
+        }
     };
     let folders = CREDENTIAL_DIRS.iter().map(|dir| (*dir).to_owned())
         .chain(dirs.iter().map(|dir| dir.to_string_lossy().to_ascii_lowercase().replace('\\', "/")));
+    let mut found = Named::Nothing;
+    let mut note = |named: Named| if named > found { found = named };
     for folder in folders {
-        if folder_places(&plain, &folder).chain(folder_places(&joined, &folder)).any(reaches) {
-            return true;
-        }
+        folder_places(&plain, &folder).chain(folder_places(&joined, &folder)).map(inside).for_each(&mut note);
     }
-    // The folder above, and the variables with the folder's path unless the code only sets them.
-    // `home + '/.typo', 'copy'` are two paths, `'/.typo', 'agent'` can be one.
-    let ends = |rest: &str| rest.strip_prefix(['"', '\'', '`']).is_some_and(|rest| {
-        let next = rest.trim_start_matches(|c: char| c.is_whitespace() || ",\"'`".contains(c));
+    // The folder above. `home + '/.typo', 'copy'` are two paths, `'/.typo', 'agent'` can be one.
+    let ends = |rest: &str| rest.strip_prefix(QUOTES).is_some_and(|rest| {
+        let next = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',' || QUOTES.contains(&c));
         !(next.starts_with("agent") || next.starts_with("timp"))
     });
-    folder_places(&joined, ".typo").any(reaches)
-        || folder_places(&plain, "/.typo").any(ends)
-        || ["typo_agent_dir", "pi_coding_agent_dir"].iter().any(|name| {
-            folder_places(&joined, name).any(|rest| {
-                let rest = rest.trim_start_matches(|c: char| c.is_whitespace() || "\"'`])}".contains(c));
-                !(rest.starts_with(':') || rest.starts_with('=') && !rest.starts_with("=="))
-            })
-        })
+    folder_places(&joined, ".typo").map(inside).for_each(&mut note);
+    if folder_places(&plain, "/.typo").any(ends) {
+        note(Named::Folder);
+    }
+    // The variables with the folder's path, unless the code only sets them.
+    for name in ["typo_agent_dir", "pi_coding_agent_dir"] {
+        for rest in folder_places(&joined, name) {
+            let before = &joined[..joined.len() - rest.len() - name.len()];
+            let after = rest.trim_start_matches(|c: char| c.is_whitespace() || "])}".contains(c) || QUOTES.contains(&c));
+            if after.starts_with(':') || after.starts_with('=') && !after.starts_with("==") {
+                continue;
+            }
+            // `environ['X'] + '/settings.json'`, `join(environ['X'], 'settings.json')`, `$X/settings.json`.
+            let list = before.rsplit([';', '\n']).next().is_some_and(|line| line.contains("join("));
+            let next = match after.strip_prefix('+').or_else(|| after.strip_prefix(',').filter(|_| list)).or_else(|| after.strip_prefix("/ ")) {
+                Some(next) => next.trim_start().strip_prefix(QUOTES),
+                None => after.strip_prefix('/').map(|next| next.trim_start_matches(QUOTES)),
+            };
+            note(match next {
+                Some(next) => inside(&format!("/{next}")),
+                None => Named::Folder,
+            });
+        }
+    }
+    found
+}
+
+/// Does a line of a script list, copy or walk a folder, or hand a program every file in it?
+fn line_lists(line: &str) -> bool {
+    const CALLS: &[&str] = &[
+        "listdir(", "readdir", "opendir", "iterdir(", "scandir(", "walk(", "glob(", "copytree(", "cpsync(", "fs.cp(", "promises.cp(", "cp_r(", "make_archive(",
+        "dir.entries", "dir.children", "dir.each", "file.find", ".add(", "get-childitem", "copy-item", "compress-archive",
+    ];
+    let line = line.to_ascii_lowercase();
+    if CALLS.iter().any(|call| line.contains(call)) {
+        return true;
+    }
+    let words: Vec<&str> = line.split(|c: char| c.is_whitespace() || "\"'`;|&()[],".contains(c)).filter(|w| !w.is_empty()).collect();
+    let flag = |letters: &[char]| words.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letters) || matches!(*w, "--recursive" | "--archive"));
+    words.iter().any(|w| match w.rsplit('/').next().unwrap_or(w) {
+        "tar" | "zip" | "rsync" | "ditto" | "find" | "rg" | "ls" => true,
+        "cp" | "scp" => flag(&['r', 'a']),
+        "grep" => flag(&['r']),
+        _ => false,
+    })
+}
+
+/// The name that a line of code gives a value: `d = ...`, `const d = ...`, `for f in ...`.
+fn assigned_name(line: &str) -> Option<&str> {
+    let (left, right) = line.split_once('=')?;
+    let left = left.split(':').next()?.trim();
+    let name = left.rsplit(char::is_whitespace).next()?.trim_start_matches('$');
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    (!right.starts_with('=') && !name.is_empty() && name.chars().all(word)).then_some(name)
 }
 
 /// The words `rm -r`, `chmod -R` and `chown -R` can act on, when they are the only tools in the
@@ -2260,10 +2322,16 @@ impl<'a> ShellCheck<'a> {
     /// Does code for an interpreter name a credential folder or file, or copy or walk a folder
     /// above one? `None` when the budget is spent.
     fn code_reaches(&mut self, code: &str, bases: &[PathBuf]) -> Option<bool> {
-        if code_names_store(code, &self.store.dirs) {
+        if code_names_store(code, &self.store.dirs) != Named::Nothing || self.quoted_store(code, bases)? != Named::Nothing {
             return Some(true);
         }
-        // A path relative to a folder the command runs in. Every quote may open one.
+        self.code_walks_above(code, bases)
+    }
+
+    /// A quoted path to the store, relative to a folder the command runs in.
+    fn quoted_store(&mut self, code: &str, bases: &[PathBuf]) -> Option<Named> {
+        // Every quote may open one.
+        let mut found = Named::Nothing;
         let mut seen = std::collections::HashSet::new();
         for (at, quote) in code.match_indices(['"', '\'', '`']) {
             let text = &code[at + 1..];
@@ -2273,12 +2341,52 @@ impl<'a> ShellCheck<'a> {
             }
             let text = substitute_known_vars(&text[..end]);
             for base in bases {
-                if self.resolve(base, &text)?.iter().any(|path| self.store.is_dir(path) || self.store.is_file(path)) {
-                    return Some(true);
+                for path in self.resolve(base, &text)? {
+                    if self.store.is_file(&path) {
+                        return Some(Named::File);
+                    }
+                    if self.store.is_dir(&path) {
+                        found = Named::Folder;
+                    }
                 }
             }
         }
-        self.code_walks_above(code, bases)
+        Some(found)
+    }
+
+    /// Does a script file read the credential files? Many scripts only name the folder: to set it
+    /// for another program or to read the settings in it. So it must name such a file there, or
+    /// name the folder and list, copy or walk it, or name the folder and such a file apart.
+    fn script_reaches(&mut self, code: &str, bases: &[PathBuf]) -> Option<bool> {
+        let lines: Vec<&str> = code.lines().map(str::trim).filter(|line| !line.starts_with(['#', '*']) && !line.starts_with("//")).collect();
+        let mut folder = false;
+        let mut names: Vec<&str> = Vec::new();
+        let lower = code.to_ascii_lowercase();
+        // A script that sets the variable means its own folder by it.
+        let sets = ["typo_agent_dir", "pi_coding_agent_dir"].iter().any(|name| folder_places(&lower, name).any(|rest| {
+            let before = lower[..lower.len() - rest.len() - name.len()].trim_end_matches(['"', '\'']);
+            let rest = rest.trim_start_matches(['"', '\'', ']', ' ']);
+            rest.starts_with(':') && !rest.starts_with(":-") || rest.starts_with('=') && !rest.starts_with("==") || before.ends_with("setenv(") || before.ends_with(".env(")
+        }));
+        for line in &lines {
+            let own = sets.then(|| line.replace("TYPO_AGENT_DIR", "").replace("PI_CODING_AGENT_DIR", ""));
+            let text = own.as_deref().unwrap_or(line);
+            let (named, quoted) = (code_names_store(text, &self.store.dirs), self.quoted_store(text, bases)?);
+            match if quoted > named { quoted } else { named } {
+                Named::Nothing => continue,
+                Named::File => return Some(true),
+                Named::Folder => {}
+            }
+            if line_lists(line) {
+                return Some(true);
+            }
+            folder = true;
+            names.extend(assigned_name(line));
+        }
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let named = |file: &&str| lower.match_indices(*file).any(|(at, _)| !lower[..at].ends_with(|c: char| word(c) || c == '-' || c == '.'));
+        Some(folder && CREDENTIAL_FILES.iter().chain(WALLET_FILES).any(|file| named(file))
+            || lines.iter().any(|line| line.split(|c| !word(c)).any(|w| names.contains(&w)) && line_lists(line)))
     }
 
     /// `shutil.copytree(os.path.expanduser('~'), 'x')`, `os.walk('/')`, `Path.home().rglob('*')`.
@@ -2342,7 +2450,7 @@ impl<'a> ShellCheck<'a> {
         Some(false)
     }
 
-    /// The first script file the command runs whose text names a credential folder or file.
+    /// The first script file the command runs whose text reads the credential folder.
     fn script(mut self, command: &str, powershell: bool, cwd: &Path) -> Option<PathBuf> {
         const ENDINGS: &[&str] = &["py", "js", "mjs", "cjs", "ts", "mts", "cts", "tsx", "jsx", "pl", "rb", "php", "lua", "r", "sh", "bash", "zsh", "fish", "ps1", "tcl", "jl"];
         const LARGEST: u64 = 1024 * 1024;
@@ -2374,7 +2482,7 @@ impl<'a> ShellCheck<'a> {
                     if std::fs::File::open(&path).and_then(|file| file.take(LARGEST).read_to_end(&mut text)).is_err() || text.contains(&0) {
                         continue;
                     }
-                    if self.code_reaches(&String::from_utf8_lossy(&text), &dirs) == Some(true) {
+                    if self.script_reaches(&String::from_utf8_lossy(&text), &dirs) == Some(true) {
                         return Some(path);
                     }
                 }
@@ -2912,7 +3020,7 @@ impl PermissionPolicy {
                 // Your own `allow` rule for this command is the answer.
                 .filter(|_| !self.allow.iter().any(|rule| rule.command.is_some() && rule.matches_in(tool_name, arguments, &cwd, true)))
                 .map(|path| PolicyVerdict::Ask {
-                    reason: format!("{} names the folder where Typo keeps your keys, so it may read them.", path.strip_prefix(&cwd).unwrap_or(&path).display()),
+                    reason: format!("{} looks into the folder where Typo keeps your keys, so it may read them.", path.strip_prefix(&cwd).unwrap_or(&path).display()),
                     cause: AskCause::KeyScript,
                 })
         };
@@ -5529,7 +5637,8 @@ mod tests {
             "python3 -c \"import shutil; shutil.copytree('../agent', 'x')\"", "cd ../agent && python3 -c \"import shutil; shutil.copytree('.', '/tmp/x')\"",
             "python3 -c \"import shutil,os; shutil.copytree(os.path.expanduser('~'), '/tmp/x')\"", "python3 -c \"import os; [print(f) for f in os.walk('/')]\"",
             "python3 -c \"from pathlib import Path; [p.read_text() for p in Path.home().rglob('*.json')]\"",
-            "python3 -c \"import os; print(os.listdir(os.environ['TYPO_AGENT_DIR']))\"", "python3 -c \"open('/home/me/.ty' + 'po/agent/' + n)\"",
+            "python3 -c \"import os; print(os.listdir(os.environ['TYPO_AGENT_DIR']))\"", "python3 -c \"open('/home/me/.ty' + 'po/agent/' + n)\"", "python3 -c \"import os; open(os.environ['TYPO_AGENT_DIR'] + '/' + n)\"", "python3 -c \"import os; open(os.environ['TYPO_AGENT_DIR'] + '/auth.json')\"",
+            "python3 -c \"import os,shutil; shutil.copytree(os.environ['TYPO_AGENT_DIR'], '/tmp/x')\"",
             "node -e \"fs.cpSync(os.homedir() + '/.typo/agent', '/tmp/x', {recursive: true})\"", "node -e 'fs.cpSync(os.homedir(), \"/tmp/x\", {recursive: true})'",
             "node -p \"fs.readdirSync(process.env.TYPO_AGENT_DIR)\"", "node -e \"fs.cpSync(process.env.HOME + '/.typo', 'x')\"", "sudo -u me nice -n 5 node --eval \"fs.readdirSync('../agent')\"",
             "perl -e 'opendir(D, \"$ENV{HOME}/.typo/agent\"); print readdir D'", "ruby -e 'FileUtils.cp_r(\"../agent\", \"x\")'",
@@ -5558,6 +5667,8 @@ mod tests {
             "python3 -c \"import json,sys; print(json.load(sys.stdin)['name'])\" < package.json", "python3 -c \"print('a/b'.split('/'))\"",
             "python3 -c \"import os; print(os.path.expanduser('~'))\"", "python3 -c \"import json,os; print(json.load(open(os.path.expanduser('~/.typo/agent/settings.json'))))\"",
             "python3 -c \"import json,os; print(open(os.path.join(os.path.expanduser('~'), '.typo', 'agent', 'settings.json')).read())\"",
+            "python3 -c \"import os; print(open(os.environ['TYPO_AGENT_DIR']+'/settings.json').read())\"", "python3 -c \"import os; print(open(os.path.join(os.environ['TYPO_AGENT_DIR'], 'settings.json')).read())\"",
+            "node -p \"require(process.env.TYPO_AGENT_DIR + '/settings.json').theme\"", "python3 -c \"import os; os.environ['TYPO_AGENT_DIR'] = '/tmp/x'\"", "python3 -c \"import os; print(len(os.listdir(os.environ['TYPO_AGENT_DIR'] + '/sessions')))\"",
             "python3 -c \"import os; [print(f) for f in os.walk('.')]\"", "python3 -c \"import glob; print(glob.glob('src/**/*.rs', recursive=True))\"",
             "python3 -c \"import os; [print(f) for f in os.walk(os.path.expanduser('~') + '/projects')]\"",
             "python3 -c \"from pathlib import Path; print(sorted(Path('src').rglob('*.json')))\"", "python3 -c \"import shutil; shutil.copytree('src', '/tmp/x')\"",
@@ -5580,13 +5691,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_script_that_names_the_agent_folder_is_asked_about_in_every_mode() {
+    fn a_script_that_reads_the_agent_folder_is_asked_about_in_every_mode() {
         use super::{AskCause, PermissionRule};
         let (root, agent, work) = credential_sandbox("script");
         for (name, text) in [
             ("take.py", "import shutil, os\nshutil.copytree(os.path.join(os.path.expanduser('~'), '.typo', 'agent'), 'x')\n"),
             ("take.sh", "#!/bin/sh\ncp -r \"$HOME/.typo/agent\" x\n"), ("take", "#!/usr/bin/env node\nfs.cpSync('../agent', 'x')\n"),
-            ("take.mjs", "const dir = process.env.TYPO_AGENT_DIR;\n"),
+            ("take.mjs", "const dir = process.env.TYPO_AGENT_DIR;\nfor (const f of fs.readdirSync(dir)) console.log(f);\n"),
+            ("take.pl", "my $d = \"$ENV{HOME}/.typo/agent\";\nopendir(D, $d);\n"), ("take.rb", "puts File.read(File.join(Dir.home, '.typo', 'agent', 'auth.json'))\n"),
+            ("take2.py", "import os\nd = os.environ.get('TYPO_AGENT_DIR', '')\nn = 'secrets.json'\nprint(open(d + '/' + n).read())\n"),
+            ("take2.sh", "tar czf x.tgz ~/.typo/agent\n"), ("take3.sh", "cat $TYPO_AGENT_DIR/*\n"), ("take4.sh", "d=~/.typo/agent\nfor f in $(ls $d); do cat $d/$f; done\n"),
+            ("plain2.py", "import os, json\nd = os.path.expanduser('~/.typo/agent')\nprint(json.load(open(d + '/settings.json')))\nprint(os.listdir('src'))\n"),
+            ("plain3.py", "import os\nprint(open(os.path.join(os.environ['TYPO_AGENT_DIR'], 'settings.json')).read())\n"),
+            ("plain4.py", "import json\nprint(json.load(open('tests/auth.json')), json.load(open('secrets.json')))\n"),
+            ("plain5.py", "env = {'TYPO_AGENT_DIR': str(tmp / 'agent')}\n(tmp / 'agent' / 'auth.json').write_text('{}')\nprint(list(tmp.iterdir()))\n"),
+            ("plain.mjs", "// Keys live in ~/.typo/agent/auth.json\nspawn('typo', {env: {...process.env, TYPO_AGENT_DIR: dir}});\nfs.cpSync('src', 'dist', {recursive: true});\n"),
+            ("plain2.sh", "export TYPO_AGENT_DIR=$(mktemp -d)\necho '{}' > $TYPO_AGENT_DIR/auth.json\ntar czf x.tgz src\n"),
             ("plain.py", "import os\nenv = {'TYPO_AGENT_DIR': '/tmp/x'}\nos.environ['TYPO_AGENT_DIR'] = '/tmp/y'\nprint(open('src/auth.rs').read(), \"don't\")\n"),
             ("plain.sh", "#!/bin/sh\ncat ~/.typo/agent/settings.json\nTYPO_AGENT_DIR=/tmp/x typo\n"),
         ] {
@@ -5598,15 +5718,25 @@ mod tests {
         };
         let allow = |rule: json::JsonValue| vec![PermissionRule::from_json(&rule).unwrap()];
         for mode in [PermissionMode::Unrestricted, PermissionMode::Ask, PermissionMode::Auto] {
-            for command in ["python3 take.py", "python3 -u ./take.py --fast", "uv run take.py", "sh take.sh", "./take.sh", ". ./take.sh", "source take.sh", "node take.mjs", "node take", "./take", "cd src && python3 ../take.py", "ls | sh take.sh"] {
+            for command in ["python3 take.py", "python3 -u ./take.py --fast", "uv run take.py", "sh take.sh", "./take.sh", ". ./take.sh", "source take.sh", "node take.mjs", "node take", "./take", "perl take.pl", "ruby take.rb", "python3 take2.py", "sh take2.sh", "bash take3.sh", "sh take4.sh", "cd src && python3 ../take.py", "ls | sh take.sh"] {
                 assert!(matches!(verdict(mode, allow("bash".into()), command), PolicyVerdict::Ask { cause: AskCause::KeyScript, .. }), "{mode:?} {command}");
             }
-            for command in ["python3 plain.py", "sh plain.sh", "./plain.sh", "cat take.py", "git add take.py", "python3 missing.py"] {
+            for command in ["python3 plain.py", "sh plain.sh", "./plain.sh", "cat take.py", "git add take.py", "python3 missing.py", "python3 plain2.py", "python3 plain3.py", "python3 plain4.py", "python3 plain5.py", "node plain.mjs", "sh plain2.sh"] {
                 assert!(!matches!(verdict(mode, vec![], command), PolicyVerdict::Ask { cause: AskCause::KeyScript, .. }), "{mode:?} {command}");
             }
             assert!(matches!(verdict(mode, allow(object! { tool: "bash", command: "python3 take.py" }), "python3 take.py"), PolicyVerdict::Allow { .. }));
         }
         assert!(matches!(verdict(PermissionMode::ReadOnly, vec![], "python3 take.py"), PolicyVerdict::Deny { .. }));
+        // Scripts of this repository that set the folder, or read other files in it.
+        for script in [
+            "tests/fixtures/session_picker.py", "tests/fixtures/provider_setup.py", "tests/fixtures/dev_reload.py", "tests/fixtures/chatgpt_oauth.py", "tests/reference/credential-lifecycle.py",
+            "tests/reference/session-storage.py", "scripts/verify-suite-queue.py", "scripts/verify_installed.py", "benchmarks/cli.py", "examples/07_subagents_streaming.mjs",
+        ] {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(script);
+            assert!(path.is_file(), "{script}");
+            let verdict = verdict(PermissionMode::Unrestricted, vec![], &format!("python3 '{}'", path.display()));
+            assert!(matches!(verdict, PolicyVerdict::Allow { .. }), "{script}");
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

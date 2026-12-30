@@ -364,11 +364,18 @@ fn left_out(root: &Path, lines: &str, target: &Checkpoint, blobs: &mut Blobs) ->
     let record = read_record(root, &target.commit_sha)?.unwrap_or_default();
     let wanted = read_tree_files_from_tree(root, &target.tree_sha)?;
     let mut paths = BTreeSet::new();
-    for line in lines.lines().filter_map(|line| json::parse(line).ok()) {
-        let (Some(before), Some(to)) = (line["before"].as_str(), line["to"].as_str()) else { continue };
-        let before = resolve_ref(root, before)?;
-        let skipped = read_record(root, &before)?.unwrap_or_default().skipped;
-        let (before, to) = (read_tree_files_from_tree(root, &before)?, read_tree_files_from_tree(root, to)?);
+    for line in undo_lines(lines) {
+        let trees = |line: json::JsonValue| -> Option<_> {
+            let before = resolve_ref(root, line["before"].as_str()?).ok()?;
+            let skipped = read_record(root, &before).ok()?.unwrap_or_default().skipped;
+            Some((skipped, read_tree_files_from_tree(root, &before).ok()?, read_tree_files_from_tree(root, line["to"].as_str()?).ok()?))
+        };
+        // Damaged, or from an older Typo: it does not say which files that undo could change, so
+        // it could be any of them.
+        let Some((skipped, before, to)) = json::parse(line).ok().and_then(trees) else {
+            paths.extend(wanted.keys().cloned());
+            continue;
+        };
         paths.extend(before.keys().chain(to.keys())
             .filter(|path| match (before.get(*path), to.get(*path)) {
                 (Some(before), Some(to)) => before.oid != to.oid || before.executable != to.executable,
@@ -400,9 +407,8 @@ fn is_listed(path: &Path) -> bool {
 /// After going to `target` with an undo that was cut off in the log: which files are still not as
 /// they should be. With none, and the files back to before that undo, the folders follow.
 fn finish_cut_off(root: &Path, lines: &str, target: &Checkpoint, blobs: &mut Blobs) -> Result<Vec<String>, Error> {
-    let Some(cut_off) = cut_off_ref(root, lines) else { return Ok(Vec::new()) };
     let left = left_out(root, lines, target, blobs)?;
-    if left.is_empty() && cut_off == target.reference {
+    if left.is_empty() && cut_off_ref(root, lines).is_some_and(|cut_off| cut_off == target.reference) {
         let folders = logged_folders(lines);
         make_folders(root, &folders)?;
         set_folder_modes(root, &folders)?;
@@ -3764,6 +3770,30 @@ mod tests {
         assert!(is_listed(&root.join("many/2.txt")) && !is_listed(&root.join("many/2.TXT")));
         assert!(fs::read_dir(root.join("many")).unwrap().flatten().all(|file| !file.file_name().to_string_lossy().contains("restore")));
         drop(blobs);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The lines of an older Typo name no `to`, and a line can be damaged.
+    #[test]
+    fn a_log_line_that_does_not_say_what_could_change_settles_nothing_by_itself() {
+        let root = temp_repo();
+        fs::write(root.join("other.txt"), "one\n").unwrap();
+        let target = capture(&root, "s", 1).unwrap().unwrap();
+        let before = format!("{PREFIX}/s/pre-undo-1-00000001");
+        create_ref(&root, &before, &target.commit_sha).unwrap();
+        let log = root.join(".git").join(UNDO_LOG);
+        for line in [json::object! {before: before.as_str()}.dump(), format!("{{\"before\":\"{before}\",\"to\":"), "damaged".into()] {
+            fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+            fs::write(root.join("other.txt"), "changed\n").unwrap();
+            fs::write(&log, format!("\n{line}\n")).unwrap();
+            let shown = preview(&root, "s", 1, GO).unwrap().unwrap();
+            let one = restore(&root, "s", 1, &shown.current_tree_sha, Some("tracked.txt"), GO).unwrap();
+            assert_eq!((one.settled, one.missing), (false, vec!["other.txt".to_owned()]), "{line}");
+            assert_eq!(fs::read_to_string(&log).unwrap(), format!("\n{line}\n"));
+            let shown = preview(&root, "s", 1, GO).unwrap().unwrap();
+            assert!(restore(&root, "s", 1, &shown.current_tree_sha, None, GO).unwrap().settled, "{line}");
+            assert_eq!(fs::read_to_string(&log).unwrap(), "");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

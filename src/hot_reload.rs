@@ -590,12 +590,9 @@ pub struct SavedCapability {
     pub note: String,
 }
 
-/// Validate and atomically write a capability (`skill`, `plugin`, `agent`, `prompt`).
-pub fn write_capability(
-    args: &Value,
-    cwd: &Path,
-    agent_dir: &Path,
-) -> Result<SavedCapability, String> {
+/// The kind, name, scope and place (below `.pi/` or the agent folder) of a `save_capability` call.
+/// The permission rules look at the place too.
+pub(crate) fn capability_place(args: &Value) -> Result<(&'static str, String, &'static str, PathBuf), String> {
     let kind = args["kind"]
         .as_str()
         .unwrap_or("")
@@ -628,6 +625,23 @@ pub fn write_capability(
             ));
         }
     };
+    let file = |default: &str| sanitize_filename(args["filename"].as_str().unwrap_or(default));
+    let place = match kind {
+        "skill" => Path::new("skills").join(&name).join(file("SKILL.md")?),
+        "plugin" => Path::new("extensions").join(&name).join(file("index.ts")?),
+        "agent" => Path::new("agents").join(format!("{name}.md")),
+        _ => Path::new("prompts").join(format!("{name}.md")),
+    };
+    Ok((kind, name, scope, place))
+}
+
+/// Validate and atomically write a capability (`skill`, `plugin`, `agent`, `prompt`).
+pub fn write_capability(
+    args: &Value,
+    cwd: &Path,
+    agent_dir: &Path,
+) -> Result<SavedCapability, String> {
+    let (kind, name, scope, place) = capability_place(args)?;
     let mut raw_content = args["content"].as_str().unwrap_or("");
     if raw_content.trim().is_empty() {
         return Err("Capability `content` cannot be empty".to_owned());
@@ -645,11 +659,10 @@ pub fn write_capability(
     } else {
         cwd.join(".pi")
     };
+    let path = base_root.join(place);
 
     let (target_path, final_content, note) = match kind {
         "skill" => {
-            let fname = sanitize_filename(args["filename"].as_str().unwrap_or("SKILL.md"))?;
-            let path = base_root.join("skills").join(&name).join(fname);
             let content = if has_frontmatter
                 || !path
                     .file_name()
@@ -673,8 +686,6 @@ pub fn write_capability(
             )
         }
         "plugin" => {
-            let fname = sanitize_filename(args["filename"].as_str().unwrap_or("index.ts"))?;
-            let path = base_root.join("extensions").join(&name).join(fname);
             (
                 path,
                 raw_content.to_owned(),
@@ -682,7 +693,6 @@ pub fn write_capability(
             )
         }
         "agent" => {
-            let path = base_root.join("agents").join(format!("{name}.md"));
             let content = if has_frontmatter {
                 raw_content.to_owned()
             } else {
@@ -704,7 +714,6 @@ pub fn write_capability(
             )
         }
         "prompt" => {
-            let path = base_root.join("prompts").join(format!("{name}.md"));
             let content = if has_frontmatter || description.is_empty()
             {
                 raw_content.to_owned()

@@ -258,12 +258,17 @@ impl PermissionRule {
         // A `deny` or `ask` rule for the shell also covers starting a background command, and
         // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
         let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
-        // The same rules for `read` cover every other tool that opens the file.
-        let reads = (!allow && opens_files(tool_name, arguments, self.path.is_some())).then_some("read");
-        if !alternatives(&self.tool)
-            .iter()
-            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).chain(reads).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
-        {
+        let names = |name: &str| {
+            alternatives(&self.tool).iter().any(|tool| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name))
+        };
+        let named = names(tool_name) || shells.iter().any(|name| names(name));
+        // The same rules for `read` cover every other tool that opens the file, and those for
+        // `write` every other tool that makes or replaces it.
+        let reads = !allow && opens_files(tool_name, arguments, self.path.is_some()) && names("read");
+        let written = if allow { Vec::new() } else { written_files(tool_name, arguments, cwd) };
+        let writes = !written.is_empty()
+            && if self.path.is_some() { names("write") || names("edit") } else { names("write") && writes_given_text(tool_name) };
+        if !(named || reads || writes) {
             return false;
         }
         if let Some(pat) = &self.path {
@@ -278,7 +283,10 @@ impl PermissionRule {
             {
                 return false;
             }
-            let mut candidates = path_arguments(arguments);
+            let mut candidates = if named || reads { path_arguments(arguments) } else { Vec::new() };
+            if named || writes {
+                candidates.extend(written.into_iter().map(|file| (file, true)));
+            }
             // A website call names a folder and publishes the files in it.
             if !allow && tool_name == "create_website" && !arguments["files"].is_object() {
                 match published_files(&cwd.join(arguments["dir"].as_str().unwrap_or(""))) {
@@ -352,6 +360,68 @@ fn opens_files(tool_name: &str, arguments: &Value, path_rule: bool) -> bool {
         "create_website" => !arguments["files"].is_object(),
         _ => false,
     }
+}
+
+/// The files that one of Typo's own tools would make or replace, as paths from `cwd`. Pictures,
+/// videos and screenshots get a random name ending, which `000000` stands for here, and never
+/// replace a file. A new tool that saves files belongs here; a test lists them.
+fn written_files(tool_name: &str, arguments: &Value, cwd: &Path) -> Vec<String> {
+    // The tools turn numbers into text before use.
+    let text = |value: &Value| match value.as_str() {
+        Some(text) => Some(text.trim().to_owned()),
+        None => (value.is_number() || value.is_boolean()).then(|| value.dump()),
+    };
+    let arg = |key: &str| text(&arguments[key]);
+    let saved = |dir: &str, hint: &str, ext: &str| crate::media_file::saved_path(dir, hint, ext, [0; 3]);
+    let own_folder = |global: bool| {
+        if global { crate::resources::agent_dir().ok() } else { Some(cwd.join(".pi")) }
+    };
+    let shown = |path: PathBuf| path.to_string_lossy().into_owned();
+    match tool_name {
+        "write" | "edit" => path_arguments(arguments).into_iter().map(|(path, _)| path).collect(),
+        "agent_drive_get" => arg("local_path").into_iter().collect(),
+        "create_artifact" => {
+            let folder = arg("folder").unwrap_or_default();
+            let page = arg("file").unwrap_or_else(|| crate::freepi::artifacts::slug(&arg("title").unwrap_or_default()));
+            let mut files = vec!["artifacts/index.html".to_owned(), format!("artifacts/{folder}/{page}.html")];
+            files.extend(arguments["files"].members().filter_map(|file| Some(format!("artifacts/{folder}/{}", text(&file["path"])?))));
+            files
+        }
+        "generate_image" => {
+            let hint = arg("name").or_else(|| arg("prompt")).unwrap_or_default();
+            ["png", "jpg", "webp"].map(|ext| saved("images", &hint, ext)).to_vec()
+        }
+        "image_to_svg" => {
+            let source = arg("path").and_then(|path| crate::tools::resolve_path(cwd, &path).ok()).map(|path| real_path(&path));
+            let hint = source.as_deref().and_then(Path::file_stem).map_or("vector".into(), |stem| stem.to_string_lossy());
+            vec![saved("svgs", &hint, "svg")]
+        }
+        "create_video" | "resume_video" => {
+            let hint = arg("name").or_else(|| arg("subject").filter(|_| tool_name == "create_video"));
+            vec![saved("videos", hint.as_deref().unwrap_or("video"), "mp4")]
+        }
+        "capture_screenshot" if arguments["mode"] != "file" => {
+            vec![saved(".freepi/screenshots", &arg("name").or_else(|| arg("mode")).unwrap_or_default(), "png")]
+        }
+        "mobile_device" if arguments["action"] == "screenshot" => {
+            ["mobile-ios", "mobile-android"].map(|hint| saved(".freepi/screenshots", hint, "png")).to_vec()
+        }
+        "save_capability" => crate::hot_reload::capability_place(arguments).ok()
+            .and_then(|(_, _, scope, place)| Some(shown(own_folder(scope == "user")?.join(place))))
+            .into_iter()
+            .collect(),
+        "workflow" if arguments["action"] == "save" => own_folder(arg("scope").is_none_or(|scope| scope != "project"))
+            .map(|folder| shown(folder.join("workflows").join(format!("{}.json", arg("name").unwrap_or_default()))))
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Tools whose purpose is to put given text or a chosen file on disk, like `write`. A `write` rule
+/// without a path covers these; a picture or a screenshot follows only rules that name a path.
+fn writes_given_text(tool_name: &str) -> bool {
+    matches!(tool_name, "agent_drive_get" | "create_artifact" | "save_capability" | "workflow")
 }
 
 /// The files `create_website` would publish from `folder`: it skips hidden names, links and
@@ -2462,7 +2532,9 @@ impl PermissionPolicy {
         for rule in &self.deny {
             if rule.matches_in(tool_name, arguments, &cwd, false) {
                 let reason = rule.reason.clone().unwrap_or_else(|| {
-                    format!("Denied by permissions rule for tool `{}`", rule.tool)
+                    // A rule for `write` can cover another tool that writes the file.
+                    let covers = if glob_matches_any_case(&rule.tool, tool_name) { String::new() } else { format!(", which also covers `{tool_name}` here") };
+                    format!("Denied by permissions rule for tool `{}`{covers}", rule.tool)
                 });
                 return PolicyVerdict::Deny { reason };
             }
@@ -2527,7 +2599,7 @@ impl PermissionPolicy {
         }
         // "Allow all file changes" and the classifier do not cover the files that set these
         // rules, the mode and the hooks.
-        if matches!(tool_name, "edit" | "write") && writes_own_config(arguments, &cwd, agent_dir) {
+        if matches!(tool_name, "edit" | "write" | "agent_drive_get") && writes_own_config(arguments, &cwd, agent_dir) {
             return PolicyVerdict::Ask {
                 reason: "This changes Typo's own settings or permissions.".to_owned(),
                 cause: AskCause::OwnSettings,
@@ -3401,6 +3473,69 @@ mod tests {
         for tool in ["edit", "look_at_image", "create_website"] {
             assert!(matches!(allow.evaluate_static(tool, &json::object! {path: "open.txt"}), PolicyVerdict::Ask { .. }), "{tool}");
         }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Every tool of Typo that saves a file, with a call and the file it makes. A new one belongs
+    /// in `written_files` and here.
+    #[test]
+    fn a_rule_on_writing_a_path_holds_for_every_tool_that_writes_it() {
+        use super::{AskCause, PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let root = std::env::temp_dir().join(format!("typo-write-rule-{}-{}", std::process::id(), crate::session::millis()));
+        std::fs::create_dir_all(root.join("artifacts")).unwrap();
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let policy = |deny: Vec<PermissionRule>, ask: Vec<PermissionRule>, mode| PermissionPolicy { mode, deny, ask, cwd: Some(root.clone()), ..Default::default() };
+        let denied = |deny: json::JsonValue, tool: &str, args: &json::JsonValue| {
+            matches!(policy(vec![rule(deny)], vec![], PermissionMode::Unrestricted).evaluate_static(tool, args), PolicyVerdict::Deny { .. })
+        };
+        let page = json::object! {title: "Q3 Plan", html: "<p>", folder: "plans", files: [{path: "a/data.js", content: "1"}]};
+        let calls = [
+            ("write", json::object! {path: "x/y.txt", content: ""}, "x/**"),
+            ("edit", json::object! {path: "x/y.txt"}, "x/**"),
+            ("agent_drive_get", json::object! {remote_path: "/a", local_path: "x/y.txt"}, "x/y.txt"),
+            ("create_artifact", page.clone(), "artifacts/plans/q3-plan.html"),
+            ("create_artifact", page.clone(), "artifacts/plans/a/data.js"),
+            ("create_artifact", page.clone(), "artifacts/index.html"),
+            ("generate_image", json::object! {prompt: "A red fox"}, "images/a-red-fox-*.png"),
+            ("image_to_svg", json::object! {path: "pics/logo.png"}, "svgs/logo-*"),
+            ("create_video", json::object! {subject: "A fox", name: "clip"}, "videos/clip-*.mp4"),
+            ("resume_video", json::object! {job_id: "1"}, "videos/**"),
+            ("capture_screenshot", json::object! {mode: "screen"}, ".freepi/screenshots/screen-*.png"),
+            ("mobile_device", json::object! {action: "screenshot"}, ".freepi/**"),
+            ("save_capability", json::object! {kind: "skill", name: "deploy", content: "x"}, ".pi/skills/deploy/SKILL.md"),
+            ("workflow", json::object! {action: "save", name: "nightly", scope: "project", steps: [{}]}, ".pi/workflows/nightly.json"),
+        ];
+        for (tool, args, path) in &calls {
+            for by in ["write", "edit", "Write", "*", tool] {
+                assert!(denied(json::object! {tool: by, path: *path}, tool, args), "{by} {path}: {tool} {args}");
+            }
+            assert!(!denied(json::object! {tool: "write", path: "other/**"}, tool, args), "{tool} {args}");
+            assert!(*tool == "edit" || !denied(json::object! {tool: "read", path: *path}, tool, args), "{tool} {args}");
+            let ask = policy(vec![], vec![rule(json::object! {tool: "write", path: *path})], PermissionMode::Ask);
+            assert!(matches!(ask.evaluate_static(tool, args), PolicyVerdict::Ask { cause: AskCause::Rule, .. }), "{tool} {args}");
+        }
+        // Without a path the rule covers the tools that write what they are given.
+        for (tool, args, _) in &calls {
+            let covered = ["write", "agent_drive_get", "create_artifact", "save_capability", "workflow"].contains(tool);
+            assert_eq!(denied("write".into(), tool, args), covered, "{tool}");
+        }
+        // Reading a picture is not writing it, and these calls save nothing.
+        for (tool, args) in [
+            ("image_to_svg", json::object! {path: "x/logo.png"}),
+            ("create_video", json::object! {start_image: "x/a.png"}),
+            ("capture_screenshot", json::object! {mode: "file", path: "x/a.png"}),
+            ("agent_drive_save", json::object! {local_path: "x/a.png"}),
+            ("read", json::object! {path: "x/a.png"}),
+            ("workflow", json::object! {action: "run", name: "x"}),
+        ] {
+            assert!(!denied(json::object! {tool: "write", path: "x/**"}, tool, &args), "{tool}");
+        }
+        // "Allow all" for the drive tool does not cover Typo's own settings.
+        let mut session = policy(vec![], vec![], PermissionMode::Ask);
+        session.allow_for_session("agent_drive_get");
+        let get = |path: &str| session.evaluate_static("agent_drive_get", &json::object! {remote_path: "/a", local_path: path});
+        assert!(matches!(get("notes.md"), PolicyVerdict::Allow { .. }));
+        assert!(matches!(get(".pi/settings.json"), PolicyVerdict::Ask { cause: AskCause::OwnSettings, .. }));
         std::fs::remove_dir_all(root).unwrap();
     }
 

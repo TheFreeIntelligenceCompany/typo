@@ -361,7 +361,11 @@ fn copy_to_free_name(source: &Path, destination: &Path) -> std::io::Result<()> {
     // Nobody else can open it until it is whole.
     #[cfg(windows)]
     std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
-    let mut to = options.open(destination)?;
+    let mut to = options.open(destination).map_err(|error| match fs::symlink_metadata(destination) {
+        // Windows says "permission denied" when a folder has the name.
+        Ok(_) if error.kind() == ErrorKind::PermissionDenied => ErrorKind::AlreadyExists.into(),
+        _ => error,
+    })?;
     let copied = (|| {
         std::io::copy(&mut from, &mut to)?;
         let meta = from.metadata()?;

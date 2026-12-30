@@ -479,6 +479,8 @@ fn temp_name(token: &str, number: u64) -> String {
 const ASIDE: &str = ".old.tmp";
 
 fn oid_of(root: &Path, path: &Path) -> Option<String> {
+    // From `root`, where Git runs: on Windows it cannot open the long form of a whole path.
+    let path = path.strip_prefix(root).unwrap_or(path);
     let args = ["hash-object", "--no-filters", "--", &path.to_string_lossy()].map(str::to_owned);
     let oid = run_git(root, &args, &[], None, Duration::from_secs(10)).ok()?;
     Some(String::from_utf8_lossy(&oid).trim().to_owned())
@@ -3848,7 +3850,12 @@ mod tests {
         let held = lock_elsewhere(&root).unwrap().unwrap();
         assert!(lock_elsewhere(&root).unwrap().is_none());
         drop(held);
-        assert!(lock_elsewhere(&root).unwrap().is_some());
+        // A program that another test starts just now holds the lock too, until it runs.
+        let started = Instant::now();
+        while lock_elsewhere(&root).unwrap().is_none() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            thread::sleep(Duration::from_millis(20));
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

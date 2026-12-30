@@ -61,7 +61,7 @@ Typo does not start while a configured npm or git package cannot be installed; t
 
 Skill and prompt frontmatter whose YAML aliases expand to more than 100,000 values, or that nests more than 100 levels deep, is rejected.
 
-The trust prompt lists what the folder would load, items that run code first. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there. Claude Code settings in the folder (`.claude/settings.json`, `.claude/settings.local.json`) are named too: a Claude Code agent that Typo starts follows them only in a trusted folder.
+The trust prompt lists what the folder would load, items that run code first. Coordinator profiles (`.pi/coordinators.json`) are listed as choosing the model, tools and prompt. Project settings that run or load code (`shellPath`, `shellCommandPrefix`, `npmCommand`, `packages`, `extensions`) are named there. Claude Code settings in the folder (`.claude/settings.json`, `.claude/settings.local.json`) are named too: a Claude Code agent that Typo starts follows them only in a trusted folder.
 
 A project `sessionDir` is stricter than in Pi, because the session is chosen before the trust prompt. A distrusted project (`--no-approve` or a saved refusal) chooses nothing. Until trust is decided, only a plain folder inside the project counts; anywhere else needs `--approve`, a saved decision in `trust.json` or `defaultProjectTrust: "always"`.
 

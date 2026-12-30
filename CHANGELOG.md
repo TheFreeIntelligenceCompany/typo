@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a folder with only `.pi/coordinators.json` now asks for your trust,** and "Never trust" keeps the file from loading. Such a file can choose the model, tools and prompt.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

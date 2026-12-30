@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a reply is no longer cut in two by a second Thinking block.**
+
 ## 0.1.56
 
 - **The line above the message box says what you are working on.** It shows the conversation's name (`/name`), or else your first message. The name no longer repeats beside the folder at the bottom.

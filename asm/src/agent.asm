@@ -41,6 +41,7 @@ alignb 8
 ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
 ag_refuse:      resb 1              ; a permission mode is asked for that cannot be enforced
 ag_policy:      resb 1              ; policy_check exists and is to be asked
+ag_tools_dirty: resb 1              ; the declarations changed since the last system message
 
 section .rodata
 %macro NAME 1
@@ -1293,6 +1294,7 @@ FUNC agent_declare
     mov rdi, [ag_defs]
     mov rsi, rax
     call json_push
+    mov byte [ag_tools_dirty], 1
 .out:
     LEAVE
 
@@ -1303,6 +1305,7 @@ FUNC agent_undeclare
     mov r13, rsi
     cmp qword [ag_defs], 0
     je .out
+    mov byte [ag_tools_dirty], 1
     lea rdi, [arena_perm]
     call json_new_arr
     mov r14, rax

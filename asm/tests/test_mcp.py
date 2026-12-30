@@ -327,7 +327,7 @@ def results_of(side):
     return out
 
 
-def turn_case(case, servers, prompt):
+def turn_case(case, servers, prompt, tools="mcp__e__echo,tool_search"):
     node, _ = everything()
     ours, theirs = sides(case)
     found = []
@@ -336,8 +336,12 @@ def turn_case(case, servers, prompt):
             json.dump({"mcpServers": servers}, file)
         side.env["PATH"] = os.path.dirname(node) + ":" + side.env["PATH"]
         # Only the MCP tool and tool_search: the small local model is slow with more.
-        done = side.run("-p", "--tools", "mcp__e__echo,tool_search", "--thinking", "off",
-                        prompt, timeout=900)
+        # A short system prompt: the small model on a CPU reads the usual one slowly.
+        # naming a tool in --tools declares it at once; None keeps a deferred one for tool_search
+        chosen = ["--tools", tools] if tools else ["--exclude-tools", "read,bash,edit,write,grep,find,ls,codemode"]
+        side.run("-p", *chosen, "--thinking", "off", "-ns", "-nc",
+                 "--system-prompt", "You call the tool you are asked to call, once, then answer briefly.",
+                 prompt, timeout=900)
         found.append(plain(results_of(side), side))
     return found
 
@@ -358,6 +362,87 @@ def test_turn_tool_search(case):
                              'Call the tool_search tool with the query "echo message back". Then say done.')
     assert ours and ours[0]["name"] == "tool_search", ours
     assert ours[0] == theirs[0], (ours, theirs)
+
+
+def one_call(case, tool, prompt, exposure="direct"):
+    """One call of one tool by the model, stored the same by both programs."""
+    node, script = everything()
+    ours, theirs = turn_case(case, {"e": {"command": node, "args": [script, "stdio"], "exposure": exposure}},
+                             prompt, tools=tool)
+    assert ours and ours[0]["name"] == tool, ours
+    assert ours[0] == theirs[0], (ours, theirs)
+    return ours[0]
+
+
+@whole
+def test_turn_image_result(case):
+    found = one_call(case, "mcp__e__get_tiny_image", "Call the mcp__e__get_tiny_image tool once. Then say done.")
+    assert "image" in [block["type"] for block in found["content"]], found
+
+
+@whole
+def test_turn_resource_links(case):
+    one_call(case, "mcp__e__get_resource_links",
+             "Call the mcp__e__get_resource_links tool with count 2. Then say done.")
+
+
+@whole
+def test_turn_list_resources(case):
+    found = one_call(case, "list_mcp_resources", 'Call list_mcp_resources with server "e". Then say done.')
+    assert not found["error"], found
+
+
+@whole
+def test_turn_read_resource(case):
+    found = one_call(case, "read_mcp_resource",
+                     'Call read_mcp_resource with server "e" and uri '
+                     '"demo://resource/static/document/features.md". Then say done.')
+    assert not found["error"], found
+
+
+@whole
+def test_turn_search_then_call(case):
+    """A tool that tool_search loads is declared and can be called, also after resuming."""
+    node, script = everything()
+    # only echo is left, so that the search finds it
+    server = {"command": node, "args": [script, "stdio"], "exposure": "deferred",
+              "toolExposure": {name: "hidden" for name in ("get-*", "toggle-*", "gzip-*", "trigger-*", "simulate-*")}}
+    options = ["--exclude-tools", "read,bash,edit,write,grep,find,ls,codemode,list_mcp_resources,"
+               "list_mcp_resource_templates,read_mcp_resource", "--thinking", "off", "-ns", "-nc",
+               "--system-prompt", "You call the tool you are asked to call, once, then answer briefly."]
+    found = []
+    for side in sides(case):
+        with open(f"{side.agent}/mcp.json", "w") as file:
+            json.dump({"mcpServers": {"e": server}}, file)
+        side.env["PATH"] = os.path.dirname(node) + ":" + side.env["PATH"]
+        side.run("-p", *options, 'Call tool_search with the query "echo".', timeout=900)
+        side.run("-p", "-c", *options, 'Call the mcp__e__echo tool with the message "hello".', timeout=900)
+        declared = [[tool["name"] for tool in entry["message"].get("toolsAdded", [])]
+                    for entry in side.session() if entry.get("message", {}).get("role") == "system"]
+        found.append((plain(results_of(side), side), [names for names in declared if names]))
+    (results, declared), theirs = found
+    assert results and "mcp__e__echo" in results[0]["details"]["loaded"], results
+    assert any("mcp__e__echo" in names for names in declared), (declared, theirs[1])
+    assert (results, declared) == theirs, f"asm:  {(results, declared)}\nrust: {theirs}"
+
+
+@whole
+def test_turn_progress_updates(case):
+    node, script = everything()
+    tool = "mcp__e__trigger_long_running_operation"
+    server = {"command": node, "args": [script, "stdio"], "exposure": "direct"}
+    found = []
+    for side in sides(case):
+        with open(f"{side.agent}/mcp.json", "w") as file:
+            json.dump({"mcpServers": {"e": server}}, file)
+        side.env["PATH"] = os.path.dirname(node) + ":" + side.env["PATH"]
+        done = side.run("-p", "--mode", "json", "--tools", tool, "--thinking", "off", "-ns", "-nc",
+                        "--system-prompt", "You call the tool you are asked to call, once, then answer briefly.",
+                        f"Call the {tool} tool with duration 1 and steps 2.", timeout=900)
+        events = [json.loads(line) for line in done.out.decode().splitlines()]
+        found.append([(event["toolName"], plain(event["partialResult"], side))
+                      for event in events if event.get("type") == "tool_execution_update"])
+    assert found[0] and found[0] == found[1], f"asm:  {found[0]}\nrust: {found[1]}"
 
 
 # ---- typo mcp serve ----
@@ -635,10 +720,14 @@ def test_serve_prompt_and_sessions(case):
         uris = [item["uri"] for item in client.reply(9)["result"]["resources"]]
         client.end()
         roles = [message["role"] for message in read["messages"]]
-        assert read["sessionId"] == ident == resource["sessionId"] and resource["messages"] == read["messages"]
-        assert ident in completion and f"typo://session/{ident}" in uris
-        assert [item["id"] for item in listed if item["active"]][0] == ident
-        found.append({"models": [(m["provider"], m["id"], m["contextWindow"]) for m in models],
+        assert read["sessionId"] == ident == resource["sessionId"], (side.name, ident, read["sessionId"])
+        assert resource["messages"] == read["messages"], (side.name, resource, read)
+        assert ident in completion, (side.name, ident, completion)
+        assert f"typo://session/{ident}" in uris, (side.name, uris)
+        assert ident in [item["id"] for item in listed if item["active"]], (side.name, ident, listed)
+        # the Rust program also lists claude-code models when the `claude` command is installed
+        found.append({"models": [(m["provider"], m["id"], m["contextWindow"]) for m in models
+                                 if m["provider"] == "local"],
                       "progress": [(note["progressToken"], note["progress"], note["message"]) for note in progress],
                       "stop": first["structuredContent"]["stopReason"], "keys": sorted(first["structuredContent"]),
                       "missing": missing["content"], "roles": [r for r in roles if r != "system"]})

@@ -1295,6 +1295,12 @@ PRIV next_turn
     mov rbx, [rbx + JN.next]
     jmp .input
 .ask:
+    cmp byte [ag_tools_dirty], 0     ; a tool was loaded or withdrawn during the run
+    je .send
+    mov byte [ag_tools_dirty], 0
+    call system_update
+    JERR .failed
+.send:
     call request
     LEAVE
 .failed:
@@ -2244,6 +2250,7 @@ PRIV start
     mov rdi, rax
     call ag_emit
     call turn_start
+    mov byte [ag_tools_dirty], 0
     call system_update
     JERR .failed
     call cut_off_note

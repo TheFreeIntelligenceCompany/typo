@@ -6521,7 +6521,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(150));
         // The limit is used up while it waits, then a slot frees.
         mgr.set_parent_policy(crate::permissions::PermissionMode::Unrestricted, false, false, false, Some(0.0), false);
-        mgr.active_count.store(0, Ordering::SeqCst);
+        // Subtracted, not set: the waiter raises the count for a moment each time it looks.
+        mgr.active_count.fetch_sub(mgr.config.max_concurrent, Ordering::SeqCst);
         let error = waiter.join().unwrap().expect("refused at the limit");
         assert!(error.contains("spending limit"), "{error}");
         untouched(&mgr);

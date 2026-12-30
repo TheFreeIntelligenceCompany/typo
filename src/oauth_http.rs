@@ -100,10 +100,19 @@ pub(crate) mod signals {
         }
     }
 
+    /// `nohup` and scripts start a command with signals ignored, which must stay so. A program
+    /// that is started takes that over, so a shell can tell; the standard library cannot.
+    fn ignored(signal: i32) -> bool {
+        std::process::Command::new("/bin/sh")
+            .args(["-c", &format!("kill -{signal} $$")])
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+
     pub(super) fn keep() {
         let kept = KEPT.get_or_init(|| [SIGTERM, SIGHUP, SIGINT].map(|signal| {
             let kept = Kept { signal, ends: Arc::default(), came: Arc::default() };
-            if !handled().contains(&signal) {
+            if !handled().contains(&signal) && !ignored(signal) {
                 let _ = flag::register_conditional_default(signal, kept.ends.clone());
                 let _ = flag::register_usize(signal, kept.came.clone(), 1);
             }
@@ -349,6 +358,23 @@ mod tests {
             assert!(dir.join("saved").exists() && !dir.join("went on").exists());
             std::fs::remove_dir_all(dir).unwrap();
         }
+        // `nohup` had it ignored, and so it stays.
+        let dir = std::env::temp_dir().join(format!("typo-renewal-nohup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "trap '' HUP; exec \"$0\" --exact oauth_http::tests::a_signal_during_a_renewal_does_its_work_after_the_save"])
+            .arg(std::env::current_exe().unwrap())
+            .env(CHILD, &dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        while !dir.join("begun").exists() {
+            assert!(child.try_wait().unwrap().is_none());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        rustix::process::kill_process(rustix::process::Pid::from_child(&child), rustix::process::Signal::HUP).unwrap();
+        assert!(child.wait().unwrap().success() && dir.join("went on").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     use std::io::Write;

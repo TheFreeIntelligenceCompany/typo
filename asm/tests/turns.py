@@ -261,6 +261,9 @@ def alike(ours, theirs, what=""):
     def kind(node):
         return (node.get("type"), node.get("role")) if isinstance(node, dict) else type(node)
 
+    def size(usage):            # how much of a request was cached depends on the one before
+        return sum(usage.get(name) or 0 for name in ("input", "cacheRead", "cacheWrite"))
+
     def walk(a, b, path, key, spoken):
         nonlocal same_words
         problem = f"{what}{path}:\n  actual   {str(a)[:600]}\n  expected {str(b)[:600]}"
@@ -272,9 +275,12 @@ def alike(ours, theirs, what=""):
             assert list(a) == list(b), problem
             if "role" in a or key == "assistantMessageEvent":
                 spoken = a.get("role", "assistant") == "assistant"
-            if "input" in a and "cacheRead" in a:       # how much of a request was cached depends on the one before
-                size = [sum(u.get(name) or 0 for name in ("input", "cacheRead", "cacheWrite")) for u in (a, b)]
-                assert not same_words or (size[0] == size[1] and a["output"] == b["output"]), problem
+            if same_words and a.get("role") == "assistant" and a.get("usage") and b.get("usage"):
+                # before the words: another request must not pass as another answer to the same one
+                sizes = size(a["usage"]), size(b["usage"])
+                assert sizes[0] == sizes[1], f"{what}{path}: requests of {sizes[0]} and {sizes[1]} tokens\n{problem}"
+            if "input" in a and "cacheRead" in a:
+                assert not same_words or (size(a) == size(b) and a["output"] == b["output"]), problem
                 return
             for name in a:
                 walk(a[name], b[name], f"{path}.{name}", name, spoken)

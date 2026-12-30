@@ -378,7 +378,7 @@ ANSWERED = [
 def test_flags_in_a_turn(case):
     """Command lines of -p and json mode: the answer, the exit code and what the session keeps,
     with the number of tokens in each request."""
-    flags(turns.sides(case), [(line, b"") for line in ANSWERED] + [(["-p", "@note.txt", "hello"], b"piped \r\n text\n\n")])
+    flags(turns.sides(case), [(line, b"") for line in ANSWERED] + [(["-p", "-nt", "@note.txt", "hello"], b"piped \r\n text\n\n")])
 
 
 def test_flags_without_a_server(case):

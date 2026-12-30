@@ -131,7 +131,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background commands"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),
-    ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
+    ("loop", "<5m|cron> <prompt>|list|pause <id>|resume <id>|delete <id|all> — Manage in-session scheduled prompts"),
     ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — Choose when Typo asks first"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (

@@ -786,8 +786,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let only_removes = only.is_some_and(|path| confirmation.removals.contains(path));
     let only = only.map(|path| strip_ansi_and_controls(path, false));
     let missing: Vec<_> = result.missing.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
-    // While something is missing, /undo back goes on meaning the undo that was cut off.
-    let then = match missing.is_empty() {
+    // Until it is settled, /undo back goes on meaning the undo that was cut off.
+    let then = match result.settled {
         true => "/undo back brings back what this replaced.",
         false => "/undo back still goes back to before the undo that was cut off.",
     };
@@ -797,7 +797,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             checkpoints::named(&missing)
         )
     } else if let Some(only) = only.as_ref().filter(|_| only_removes) {
-        format!("Removed {only}. {}", if missing.is_empty() { "/undo back brings it back." } else { then })
+        format!("Removed {only}. {}", if result.settled { "/undo back brings it back." } else { then })
     } else if let Some(only) = only {
         let also = match result.removed.len() {
             0 => String::new(),

@@ -84,6 +84,8 @@ pub(crate) struct RestoreResult {
     pub removed: Vec<String>,
     /// After an undo that was cut off: files that are still not as they should be.
     pub missing: Vec<String>,
+    /// No undo that was cut off is left, so `/undo back` takes this one back.
+    pub settled: bool,
 }
 
 /// The checkpoint being made beside the request, and how the last one ended.
@@ -247,15 +249,15 @@ fn open_log(path: &Path, create: bool) -> io::Result<fs::File> {
 }
 
 /// For a project on a disk without locks, such as some network and FUSE ones: a lock with the
-/// project's name in Typo's own folder, or else in the temporary one. Every Typo tries them in the
-/// same order. `None` while another has it. Without any lock two undos could mix, so that is an error.
+/// project's name in the temporary folder, which two Typos with different own folders share, or
+/// else in Typo's own. Every Typo tries them in the same order. `None` while another has it. Without any lock two undos could mix, so that is an error.
 fn lock_elsewhere(root: &Path) -> Result<Option<fs::File>, Error> {
     let own = private_path(root)?;
     if let Some(base) = own.parent() {
         let _ = fs::create_dir_all(base);
     }
     let name = own.file_name().unwrap_or_default().to_string_lossy();
-    for path in [own.with_extension("lock"), std::env::temp_dir().join(format!("typo-undo-{name}.lock"))] {
+    for path in [std::env::temp_dir().join(format!("typo-undo-{name}.lock")), own.with_extension("lock")] {
         let Ok(file) = open_log(&path, true) else { continue };
         match file.try_lock() {
             Ok(()) => return Ok(Some(file)),
@@ -321,13 +323,19 @@ fn left_out(root: &Path, lines: &str, target: &Checkpoint, blobs: &mut Blobs) ->
         let there = root.join(&path);
         let right = covers(&record.skipped, &path) || match wanted.get(&path) {
             Some(entry) => !has_symlink_parent(root, Path::new(&path)) && is_saved(&there, entry, blobs).unwrap_or(false),
-            None => record.may_keep(&path) || fs::symlink_metadata(there).map_or(true, |meta| meta.is_dir()),
+            None => record.may_keep(&path) || fs::symlink_metadata(&there).map_or(true, |meta| meta.is_dir()) || !is_listed(&there),
         };
         if !right {
             left.push(path);
         }
     }
     Ok(left)
+}
+
+/// Whether the folder holds this very name. Where case does not count, `Name` also opens `name`.
+fn is_listed(path: &Path) -> bool {
+    path.parent().and_then(|folder| fs::read_dir(folder).ok())
+        .is_none_or(|entries| entries.flatten().any(|entry| Some(entry.file_name().as_os_str()) == path.file_name()))
 }
 
 /// After going to `target` with an undo that was cut off in the log: which files are still not as
@@ -362,7 +370,7 @@ pub(crate) fn cut_off(cwd: &Path) -> bool {
             for entry in fs::read_dir(root.join(folder)).into_iter().flatten().flatten() {
                 if let Some(name) = entry.file_name().to_str().filter(|name| is_temp_of(name, token))
                     // An edit made at the last moment may be only here.
-                    && (!name.ends_with(ASIDE) || is_in_git(&root, &entry.path()))
+                    && (!name.ends_with(ASIDE) || is_in_checkpoint(&root, &line, &entry.path()))
                 {
                     let _ = remove_regular_file(&root, Path::new(&inside(folder, name)));
                 }
@@ -397,14 +405,15 @@ fn temp_name(token: &str, number: u64) -> String {
 /// Ends the name of a file that `swap` moved aside.
 const ASIDE: &str = ".old.tmp";
 
-/// Whether Git holds the content of this file.
-fn is_in_git(root: &Path, path: &Path) -> bool {
-    let git = |args: &[&str]| {
-        let args: Vec<_> = args.iter().map(|arg| arg.to_string()).collect();
-        run_git(root, &args, &[], None, Duration::from_secs(10))
-    };
-    git(&["hash-object", "--no-filters", "--", &path.to_string_lossy()])
-        .is_ok_and(|oid| git(&["cat-file", "-e", String::from_utf8_lossy(&oid).trim()]).is_ok())
+/// Whether a checkpoint that the undo of this log line went from or to holds the content of this
+/// file. That Git has it is not enough: it drops what no checkpoint holds.
+fn is_in_checkpoint(root: &Path, line: &json::JsonValue, path: &Path) -> bool {
+    let args = ["hash-object", "--no-filters", "--", &path.to_string_lossy()].map(str::to_owned);
+    let Ok(oid) = run_git(root, &args, &[], None, Duration::from_secs(10)) else { return false };
+    let oid = String::from_utf8_lossy(&oid).trim().to_owned();
+    let before = line["before"].as_str().and_then(|before| resolve_ref(root, before).ok());
+    before.iter().map(String::as_str).chain(line["to"].as_str())
+        .any(|tree| read_tree_files_from_tree(root, tree).is_ok_and(|files| files.values().any(|file| file.oid == oid)))
 }
 
 fn is_temp_of(name: &str, token: &str) -> bool {
@@ -675,17 +684,20 @@ pub(crate) fn preview(
     // The user asked and is waiting: a large turn must not time out here.
     let current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, checkpoint, false, watch)?;
     let plan = plan(&root, checkpoint, &current)?;
+    let mut stuck = Vec::new();
     if plan.writes.is_empty() && plan.removals.is_empty()
         && let Some(log) = undo_log(&root, false).ok().flatten()
         && cut_off_ref(&root, &log.lines).as_ref() == Some(&checkpoint.reference)
     {
         // It was cut off before its first change, or the files were put back by hand.
         let mut blobs = Blobs { root: &root, running: None, token: String::new() };
-        if finish_cut_off(&root, &log.lines, checkpoint, &mut blobs).is_ok_and(|left| left.is_empty()) {
+        stuck = finish_cut_off(&root, &log.lines, checkpoint, &mut blobs).unwrap_or_else(|error| vec![error.to_string()]);
+        if stuck.is_empty() {
             log.file.set_len(0)?;
         }
+        stuck.retain(|path| !plan.blocked.contains(path));
     }
-    if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() {
+    if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() && stuck.is_empty() {
         return Ok(None);
     }
     // Said with the rest, but no reason on its own to ask anything.
@@ -702,6 +714,7 @@ pub(crate) fn preview(
         ("Restore", plan.writes.keys().collect::<Vec<_>>()),
         ("Remove", plan.removals.iter().collect()),
         ("Not restored, something else is in the way (move it, then /undo again)", plan.blocked.iter().collect()),
+        ("Still not as before the undo that was cut off", stuck.iter().collect()),
         ("Not covered by undo, left as they are", not_covered.iter().collect()),
     ]
     .into_iter()
@@ -1028,12 +1041,18 @@ pub(crate) fn restore(
     };
     // An earlier undo that was cut off is settled only when nothing it could change is left out.
     let missing = finish_cut_off(&root, &log.lines, checkpoint, &mut blobs);
-    let settled = if missing.as_ref().is_ok_and(Vec::is_empty) { 0 } else { earlier };
-    let _ = flush(&log.file).and_then(|()| Ok(log.file.set_len(settled)?));
-    // Only now: an undo that was taken back must not cost the oldest recovery point its place.
-    let _ = prune_recovery_refs(&root, &safe_session(session_id));
+    // One file from another checkpoint does not settle it, even if the others happen to match.
+    let another = only.is_some() && cut_off_ref(&root, &log.lines).is_some_and(|cut_off| cut_off != checkpoint.reference);
+    let settled = missing.as_ref().is_ok_and(Vec::is_empty) && !another;
+    let _ = flush(&log.file).and_then(|()| Ok(log.file.set_len(if settled { 0 } else { earlier })?));
+    // Only now: an undo that was taken back must not cost the oldest recovery point its place, nor
+    // may one that is still needed go.
+    if settled {
+        let _ = prune_recovery_refs(&root, &safe_session(session_id));
+    }
     Ok(RestoreResult {
         restored: checkpoint.clone(),
+        settled,
         missing: missing.unwrap_or_else(|error| vec![error.to_string()]),
         pre_undo_ref: pre_ref,
         written: plan.writes.into_keys().collect(),
@@ -1217,26 +1236,18 @@ fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         moved => moved?,
     }
-    let placed = new.map_or(Ok(true), place);
-    let same = is_saved(&aside, was, blobs);
-    match (&placed, &same) {
+    // Compared before anything takes its place: whatever is saved there meanwhile stays.
+    let done = match is_saved(&aside, was, blobs) {
+        Ok(true) => new.map_or(Ok(true), place).map_err(Into::into),
+        other => other,
+    };
+    if matches!(done, Ok(true)) {
         // Saved in the project's checkpoints, so nothing is lost with it.
-        (Ok(placed), Ok(true)) => {
-            let _ = fs::remove_file(&aside);
-            return Ok(*placed);
-        }
-        (Ok(true), _) => {
-            if let Some(new) = new {
-                move_to(&target, new)?;
-            }
-        }
-        _ => {}
+        let _ = fs::remove_file(&aside);
+    } else if move_to(&aside, &target).is_err() {
+        return Err(format!("it changed meanwhile. The version from before that is now in {}", aside.display()).into());
     }
-    if move_to(&aside, &target).is_err() {
-        return Err(format!("it changed meanwhile. That version is now in {}", aside.display()).into());
-    }
-    placed?;
-    same
+    done
 }
 
 /// Rename without replacing anything, also on a disk that cannot promise it.
@@ -3568,6 +3579,8 @@ mod tests {
             let [saved, edit] = ["8.old.tmp", "9.old.tmp"].map(|end| ours.with_file_name(ours.file_name().unwrap().to_str().unwrap().replace("7.tmp", end)));
             fs::write(&saved, "after 5\n").unwrap();
             fs::write(&edit, "only here").unwrap();
+            // A preview puts it into Git, but no checkpoint holds it.
+            run_git(&root, &["hash-object".into(), "-w".into(), edit.to_string_lossy().into_owned()], &[], None, Duration::from_secs(5)).unwrap();
             assert!(cut_off(&root), "{at}");
             assert!(!ours.exists() && !saved.exists() && other.exists() && edit.exists());
             fs::remove_file(other).unwrap();
@@ -3586,6 +3599,15 @@ mod tests {
             assert_eq!(differing(&before, &everything(&root)), [""; 0], "{at}");
             assert!(!cut_off(&root), "{at}");
         }
+
+        // One file from another checkpoint does not settle an undo that was cut off.
+        let half = capture(&root, "half", 1).unwrap().unwrap();
+        kill(&root, "large", 1, 0);
+        fs::write(root.join("many/1.txt"), "mine\n").unwrap();
+        let shown = super::preview(&root, &half, GO).unwrap().unwrap();
+        let result = super::restore(&root, "half", &half, &shown.current_tree_sha, Some("many/1.txt"), GO).unwrap();
+        assert!(!result.settled && cut_off(&root));
+        keep_files(&root, &find(&root, "another", BEFORE_LAST_UNDO).reference).unwrap();
 
         // What cannot be put back is named, and stays to be put back.
         kill(&root, "large", 1, 2);
@@ -3643,6 +3665,7 @@ mod tests {
         assert!(!write(&mut blobs).unwrap());
         assert!(!swap(&root, "many/2.txt", was.get("many/2.txt"), None, &mut blobs).unwrap());
         assert_eq!(read(&root, "many/2.txt"), "late\n");
+        assert!(is_listed(&root.join("many/2.txt")) && !is_listed(&root.join("many/2.TXT")));
         assert!(fs::read_dir(root.join("many")).unwrap().flatten().all(|file| !file.file_name().to_string_lossy().contains("restore")));
         fs::remove_dir_all(root).unwrap();
     }

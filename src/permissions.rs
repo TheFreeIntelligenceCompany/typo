@@ -3085,17 +3085,21 @@ pub(crate) fn one_grant(tool: &str) -> Vec<String> {
     }
 }
 
-/// What the second choice really covers: every call of that tool, not this one file or command.
-fn session_choice(agent: bool, tool: &str) -> String {
-    let what = match tool {
+/// What a yes for the whole session really covers: every call of that tool, not this one file or command.
+pub(crate) fn session_scope(tool: &str) -> String {
+    match tool {
         "edit" | "write" => "all file changes".to_owned(),
         "bash" | "powershell" => format!("all {tool} commands"),
         "background_shell" => "all background commands".to_owned(),
         "subagent" => "starting any agent".to_owned(),
         "workflow" => "saving and running any workflow".to_owned(),
         other => format!("all {other} calls"),
-    };
-    format!("Allow {what} {}", if agent { "by this agent" } else { "until you exit" })
+    }
+}
+
+/// The second choice of a question in the terminal.
+fn session_choice(agent: bool, tool: &str) -> String {
+    format!("Allow {} {}", session_scope(tool), if agent { "by this agent" } else { "until you exit" })
 }
 
 #[cfg(not(any(unix, windows)))]

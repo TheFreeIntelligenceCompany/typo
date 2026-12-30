@@ -809,7 +809,7 @@ fn make_acp_permission_prompter(
                     },
                     {
                         optionId: "allow_always",
-                        name: format!("Allow `{tool_name}` for this session"),
+                        name: format!("Allow {} for this session", crate::permissions::session_scope(tool_name)),
                         kind: "allow_always",
                     },
                     {
@@ -1518,11 +1518,13 @@ mod tests {
             }
             stop.abort();
         });
-        let args = object! {command: "ls"};
-        prompter(&"call-7".into(), "bash", &args, "asks", &cancel).unwrap();
+        let args = object! {path: "a.txt"};
+        prompter(&"call-7".into(), "edit", &args, "asks", &cancel).unwrap();
         client.join().unwrap();
         let request = json::parse(std::str::from_utf8(&written.0.lock().unwrap()).unwrap().trim()).unwrap();
         assert_eq!(request["params"]["toolCall"]["toolCallId"], "call-7");
+        // The yes covers `write` too, so the option says so.
+        assert_eq!(request["params"]["options"][1]["name"], "Allow all file changes for this session");
     }
 
     #[test]

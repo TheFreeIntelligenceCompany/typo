@@ -271,8 +271,17 @@ FUNC tool_bash_start
     call json_bool
     test eax, eax
     jz .foreground
-    ERRF "Background commands are not implemented in the assembly build yet."
-    jmp .fail
+    mov rdi, r12
+    mov rsi, [v_tool_bash_start_args]
+    call agents_shell_bash
+    test rax, rax
+    js .fail
+    mov rdi, rbx
+    mov rsi, rax
+    xor edx, edx
+    call tool_op_finish
+    xor eax, eax
+    LEAVE
 .foreground:
     JGET [v_tool_bash_start_args], "timeout"
     test rax, rax
@@ -315,135 +324,16 @@ FUNC tool_bash_start
     maxsd xmm0, xmm1
     cvttsd2si rax, xmm0
     mov [rbx + BASH.deadline], rax          ; milliseconds, for now
-    ; the shell
-    LSTR rdi, rsi, "shellPath"
-    call text_setting
-    test rax, rax
-    jz .default_shell
-    mov rdi, r15
-    mov rsi, rax
-    call path_from_input
-    test rax, rax
-    js .fail
-    mov [v_tool_bash_start_shell], rax
-    mov r13, rdx
-    mov rdi, rax
-    mov rsi, rdx
-    call file_exists
-    test eax, eax
-    jnz .have_shell
-    ERRF "Custom shell path not found: %s", qword [v_tool_bash_start_shell], r13
-    jmp .fail
-.default_shell:
-    ZSTR rax, "/bin/bash"
-    mov [v_tool_bash_start_shell], rax
-    LSTR rdi, rsi, "/bin/bash"
-    call file_exists
-    test eax, eax
-    jnz .have_shell
-    mov rdi, r15
-    LSTR rsi, rdx, "bash"
-    call proc_which
-    test rax, rax
-    jns .found_shell
-    ZSTR rax, "sh"
-.found_shell:
-    mov [v_tool_bash_start_shell], rax
-.have_shell:
-    JSTR [v_tool_bash_start_args], "command"
-    mov r13, rax
-    mov r14, rdx
-    LSTR rdi, rsi, "shellCommandPrefix"
-    call text_setting
-    test rax, rax
-    jz .no_prefix
-    lea rdi, [v_tool_bash_start_tmp]
-    mov rsi, rax
-    call buf_append
-    lea rdi, [v_tool_bash_start_tmp]
-    mov esi, 10
-    call buf_byte
-.no_prefix:
-    lea rdi, [v_tool_bash_start_tmp]
-    mov rsi, r13
-    mov rdx, r14
-    call buf_append
-    mov rdi, r15
-    lea rsi, [v_tool_bash_start_tmp]
-    call buf_dup
-    mov [v_tool_bash_start_script], rax
-    ; the folder
-    mov rdi, [r12 + TOOLCALL.cwd + STR.ptr]
-    mov rsi, [r12 + TOOLCALL.cwd + STR.len]
-    test rsi, rsi
-    jz .environment
-    call file_exists
-    test eax, eax
-    jnz .environment
-    ERRF `Working directory does not exist: %s\nCannot execute bash commands.`, qword [r12 + TOOLCALL.cwd + STR.ptr], qword [r12 + TOOLCALL.cwd + STR.len]
-    jmp .fail
-.environment:
-    mov rdi, [v_tool_bash_start_tmp + BUF.ptr]
-    mov rsi, [v_tool_bash_start_tmp + BUF.len]
-    call tool_nul
-    test rax, rax
-    js .fail
-    call proc_child_env
-    mov rsi, rax
-    mov rdi, r15
-    ZSTR rdx, "GIT_EDITOR"
-    ZSTR rcx, "true"
-    call put_env
-    mov [v_tool_bash_start_env], rax
-    lea r13, [unset_names]
-.unset:
-    cmp byte [r13], 0
-    je .unset_done
-    mov rdi, r15
-    mov rsi, [v_tool_bash_start_env]
-    mov rdx, r13
-    xor ecx, ecx
-    call put_env
-    mov [v_tool_bash_start_env], rax
-    mov rdi, r13
-    call str_len
-    lea r13, [r13 + rax + 1]
-    jmp .unset
-.unset_done:
-    mov rdi, r15
-    call tool_path
-    mov rcx, rax
-    mov rdi, r15
-    mov rsi, [v_tool_bash_start_env]
-    ZSTR rdx, "PATH"
-    call put_env
-    mov [v_tool_bash_start_env], rax
     lea rdi, [v_tool_bash_start_spawn]
     mov esi, SPAWN_size
     call mem_zero
-    mov rax, [v_tool_bash_start_shell]
-    mov [v_tool_bash_start_argv], rax
-    ZSTR rcx, "-c"
-    mov [v_tool_bash_start_argv + 8], rcx
-    mov rcx, [v_tool_bash_start_script]
-    mov [v_tool_bash_start_argv + 16], rcx
-    mov qword [v_tool_bash_start_argv + 24], 0
-    cmp byte [rax], '/'
-    jne .lookup                     ; a bare name is looked up in PATH
-    mov [v_tool_bash_start_spawn + SPAWN.path], rax
-.lookup:
-    lea rax, [v_tool_bash_start_argv]
-    mov [v_tool_bash_start_spawn + SPAWN.argv], rax
-    mov rax, [v_tool_bash_start_env]
-    mov [v_tool_bash_start_spawn + SPAWN.envp], rax
-    cmp qword [r12 + TOOLCALL.cwd + STR.len], 0
-    je .no_cwd
-    mov rdi, r15
-    mov rsi, [r12 + TOOLCALL.cwd + STR.ptr]
-    mov rdx, [r12 + TOOLCALL.cwd + STR.len]
-    call arena_dup
-    mov [v_tool_bash_start_spawn + SPAWN.cwd], rax
-.no_cwd:
+    JSTR [v_tool_bash_start_args], "command"
+    mov rsi, rax
+    mov rdi, r12
+    lea rcx, [v_tool_bash_start_spawn]
+    call tool_bash_prepare
+    test rax, rax
+    js .fail
     mov qword [v_tool_bash_start_spawn + SPAWN.flags], SP_PIPE_OUT | SP_MERGE_ERR | SP_NULL_IN | SP_GROUP | SP_LISTED | SP_NONBLOCK
     call time_mono_ms
     mov [rbx + BASH.started], rax
@@ -492,6 +382,162 @@ FUNC tool_bash_start
     mov edx, 1
     call tool_op_finish
     xor eax, eax
+    LEAVE
+
+; tool_bash_prepare: the shell, script, environment and folder of a command, as bash and
+; background commands run it. Fills .path, .argv, .envp and .cwd of a zeroed SPAWN.
+; in  rdi = TOOLCALL*, rsi, rdx = command, rcx = SPAWN*     out rax = 0 / -E_MSG
+FUNC tool_bash_prepare
+    ENTER 80
+    %define v_shell  L(0)
+    %define v_env    L(8)
+    %define v_script L(16)
+    %define v_argvp  L(24)
+    %define v_spawn  L(32)
+    %define v_tmp    L(40)          ; BUF
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov [v_spawn], rcx
+    mov r15, [r12 + TOOLCALL.arena]
+    lea rdi, [v_tmp]
+    mov esi, 24
+    call mem_zero
+    ; the shell
+    LSTR rdi, rsi, "shellPath"
+    call text_setting
+    test rax, rax
+    jz .default_shell
+    mov rdi, r15
+    mov rsi, rax
+    call path_from_input
+    test rax, rax
+    js .out
+    mov [v_shell], rax
+    mov rbx, rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call file_exists
+    test eax, eax
+    jnz .have_shell
+    ERRF "Custom shell path not found: %s", qword [v_shell], rbx
+    jmp .out
+.default_shell:
+    ZSTR rax, "/bin/bash"
+    mov [v_shell], rax
+    LSTR rdi, rsi, "/bin/bash"
+    call file_exists
+    test eax, eax
+    jnz .have_shell
+    mov rdi, r15
+    LSTR rsi, rdx, "bash"
+    call proc_which
+    test rax, rax
+    jns .found_shell
+    ZSTR rax, "sh"
+.found_shell:
+    mov [v_shell], rax
+.have_shell:
+    LSTR rdi, rsi, "shellCommandPrefix"
+    call text_setting
+    test rax, rax
+    jz .no_prefix
+    lea rdi, [v_tmp]
+    mov rsi, rax
+    call buf_append
+    lea rdi, [v_tmp]
+    mov esi, 10
+    call buf_byte
+.no_prefix:
+    lea rdi, [v_tmp]
+    mov rsi, r13
+    mov rdx, r14
+    call buf_append
+    mov rdi, r15
+    lea rsi, [v_tmp]
+    call buf_dup
+    mov [v_script], rax
+    ; the folder
+    mov rdi, [r12 + TOOLCALL.cwd + STR.ptr]
+    mov rsi, [r12 + TOOLCALL.cwd + STR.len]
+    test rsi, rsi
+    jz .environment
+    call file_exists
+    test eax, eax
+    jnz .environment
+    ERRF `Working directory does not exist: %s\nCannot execute bash commands.`, qword [r12 + TOOLCALL.cwd + STR.ptr], qword [r12 + TOOLCALL.cwd + STR.len]
+    jmp .out
+.environment:
+    mov rdi, [v_tmp + BUF.ptr]
+    mov rsi, [v_tmp + BUF.len]
+    call tool_nul
+    test rax, rax
+    js .out
+    call proc_child_env
+    mov rsi, rax
+    mov rdi, r15
+    ZSTR rdx, "GIT_EDITOR"
+    ZSTR rcx, "true"
+    call put_env
+    mov [v_env], rax
+    lea r13, [unset_names]
+.unset:
+    cmp byte [r13], 0
+    je .unset_done
+    mov rdi, r15
+    mov rsi, [v_env]
+    mov rdx, r13
+    xor ecx, ecx
+    call put_env
+    mov [v_env], rax
+    mov rdi, r13
+    call str_len
+    lea r13, [r13 + rax + 1]
+    jmp .unset
+.unset_done:
+    mov rdi, r15
+    call tool_path
+    mov rcx, rax
+    mov rdi, r15
+    mov rsi, [v_env]
+    ZSTR rdx, "PATH"
+    call put_env
+    mov [v_env], rax
+    mov rbx, [v_spawn]
+    mov rdi, r15
+    mov esi, 32
+    call arena_alloc
+    mov [v_argvp], rax
+    mov rdx, rax
+    mov rax, [v_shell]
+    mov [rdx], rax
+    ZSTR rcx, "-c"
+    mov [rdx + 8], rcx
+    mov rcx, [v_script]
+    mov [rdx + 16], rcx
+    mov qword [rdx + 24], 0
+    cmp byte [rax], '/'
+    jne .lookup                     ; a bare name is looked up in PATH
+    mov [rbx + SPAWN.path], rax
+.lookup:
+    mov rax, [v_argvp]
+    mov [rbx + SPAWN.argv], rax
+    mov rax, [v_env]
+    mov [rbx + SPAWN.envp], rax
+    cmp qword [r12 + TOOLCALL.cwd + STR.len], 0
+    je .no_cwd
+    mov rdi, r15
+    mov rsi, [r12 + TOOLCALL.cwd + STR.ptr]
+    mov rdx, [r12 + TOOLCALL.cwd + STR.len]
+    call arena_dup
+    mov [rbx + SPAWN.cwd], rax
+.no_cwd:
+    xor eax, eax
+.out:
+    mov r13, rax
+    lea rdi, [v_tmp]
+    call buf_free
+    mov rax, r13
     LEAVE
 
 ; arm: run tick in a moment.  in rdi = BASH*

@@ -189,6 +189,9 @@ API prov_history                 ; Pi messages -> the chat-shaped history the ad
 API tool_definitions             ; in rdi = ARENA*, rsi = array of STR names, rdx = count.
                                     ; out rax = array node of {name, description, parameters}
 API tool_known                   ; in rdi, rsi = name. out eax = 1 for a built-in tool
+API tool_bash_prepare            ; shell, script, environment and folder of a command:
+                                    ; in rdi = TOOLCALL*, rsi, rdx = command, rcx = zeroed
+                                    ; SPAWN*. out rax = 0 / -E_MSG
 API tool_start                   ; in rdi = TOOLCALL*. out rax = handle (> 0) while it
                                     ; runs, 0 when .done was already called, or an error
                                     ; before anything happened (.done is not called)
@@ -291,6 +294,9 @@ API agents_rpc                   ; list_subagents, abort_subagent, list_peers,
                                     ; send_bus_message, poll_bus_inbox. in rdi = ARENA*,
                                     ; rsi = command node. out rax = data node / error
 API agents_workflow_cli          ; typo workflow
+API agents_shell_bash            ; bash with background: true. in rdi = TOOLCALL*, rsi = args.
+                                    ; out rax = result node / -E_MSG
+API agents_known                 ; in rdi, rsi = name. out eax = 1 for a tool of this module
 
 ; ---- screens (src/screens.asm, wave 2) ----
 API scr_markdown                 ; in rdi = BUF*, rsi, rdx = Markdown, ecx = columns:

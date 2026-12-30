@@ -883,6 +883,11 @@ PRIV warn_unknown
     je .next
     mov rdi, r15
     mov rsi, [L(32)]
+    call agents_known
+    test eax, eax
+    jnz .next
+    mov rdi, r15
+    mov rsi, [L(32)]
     LSTR rdx, rcx, "mcp__"
     call str_starts
     test eax, eax

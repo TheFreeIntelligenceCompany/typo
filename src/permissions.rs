@@ -1150,7 +1150,45 @@ pub(crate) fn same_open_file(file: &std::fs::File, path: &Path) -> bool {
         || cfg!(not(any(unix, windows)))
 }
 
+/// The agent folder a store was made for, and when.
+type SharedStore = (PathBuf, std::time::Instant, std::rc::Rc<CredentialStore>);
+thread_local! {
+    /// Outer `None`: every check looks the credential files up again.
+    static SHARED_STORE: std::cell::RefCell<Option<Option<SharedStore>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `work`, which reads many files in a row on this thread. Finding the credential files takes
+/// far longer than reading a small file, so meanwhile they are looked up once a second and not
+/// for every file. Each file is still checked against them.
+pub(crate) fn sharing_credential_store<T>(work: impl FnOnce() -> T) -> T {
+    struct End(Option<Option<SharedStore>>);
+    impl Drop for End {
+        fn drop(&mut self) {
+            SHARED_STORE.set(self.0.take());
+        }
+    }
+    let _end = End(SHARED_STORE.replace(Some(None)));
+    work()
+}
+
 impl CredentialStore {
+    /// A new one, or inside `sharing_credential_store` one that is less than a second old.
+    fn shared(agent_dir: &Path) -> std::rc::Rc<Self> {
+        SHARED_STORE.with_borrow_mut(|shared| {
+            if let Some(Some((dir, made, store))) = shared
+                && dir == agent_dir
+                && made.elapsed() < std::time::Duration::from_secs(1)
+            {
+                return store.clone();
+            }
+            let store = std::rc::Rc::new(Self::new(agent_dir));
+            if let Some(shared) = shared {
+                *shared = Some((agent_dir.to_owned(), std::time::Instant::now(), store.clone()));
+            }
+            store
+        })
+    }
+
     fn new(agent_dir: &Path) -> Self {
         let mut roots: Vec<PathBuf> = crate::path_input::home_dir().into_iter().collect();
         let lower = agent_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
@@ -1216,7 +1254,7 @@ impl CredentialStore {
 /// without a file identity.
 pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
-    let store = CredentialStore::new(agent_dir);
+    let store = CredentialStore::shared(agent_dir);
     handle_id(file).is_some_and(|id| store.ids.contains(&id))
 }
 
@@ -1246,7 +1284,7 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     let (Some(agent_dir), Ok(resolved)) = (agent_dir, crate::tools::resolve_path(cwd, path)) else {
         return false;
     };
-    let store = CredentialStore::new(agent_dir);
+    let store = CredentialStore::shared(agent_dir);
     let real = real_path(&resolved);
     if store.is_file(&real) || is_ssh_private_key(&real) || (recursive && store.is_dir(&real)) {
         return true;
@@ -4871,6 +4909,15 @@ ls -ld /git/server"#;
         let handle = std::fs::File::open(work.join("hl")).unwrap();
         assert!(is_credential_handle(&handle, Some(&agent)));
         assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
+        // Reading many files in a row looks the credential files up once, and checks each file.
+        sharing_credential_store(|| {
+            for _ in 0..2 {
+                assert!(is_credential_handle(&handle, Some(&agent)));
+                assert!(is_credential_path("hl", false, true, &work, Some(&agent)));
+                assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
+            }
+        });
+        assert!(SHARED_STORE.with_borrow(Option::is_none));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

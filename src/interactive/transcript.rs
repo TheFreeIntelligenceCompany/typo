@@ -4683,6 +4683,7 @@ mod renderer_text_tests {
             let (mut at, mut width) = (0, 80);
             while at < text.len() {
                 at = (at + 1 + random(200)).min(text.len());
+                at = (at..).find(|at| text.is_char_boundary(*at)).unwrap();
                 if random(4) == 0 {
                     width = [44, 60, 80, 100][random(4)];
                 }

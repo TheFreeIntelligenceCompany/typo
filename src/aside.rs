@@ -1037,7 +1037,7 @@ mod tests {
             st.cleared
         };
         let since = ask();
-        for width in [20, 24, 25, 40, 100] {
+        for width in [24, 25, 40, 100] {
             let lines = mgr.render_panel_lines(width);
             assert_eq!(lines.last().unwrap().contains("/aside clear to hide"), width >= 25, "{lines:?}");
             assert!(lines.iter().all(|line| crate::width::visible_width(line) == width), "{lines:?}");

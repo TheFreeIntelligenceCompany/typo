@@ -15,12 +15,13 @@
 //!   word-level inline diffs (red strikethrough + green additions) directly in
 //!   the document while the main agent keeps working.
 //! - Press `Esc` to cancel a comment draft or return focus to the main prompt.
+//! - A comment's edit stays in the panel until `/doc save` writes the file.
 //! - Close the panel by clicking the top-right `×`, pressing `Alt+X`, or
 //!   running `/doc close`.
 
 use crate::Error;
 use json::{JsonValue as Value, object};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +30,8 @@ use std::time::Instant;
 
 const MAX_FILE_BYTES: usize = 512 * 1024;
 const MIN_PANEL_WIDTH: usize = 28;
+/// Below this the box would push the message box and footer off the screen.
+const MIN_PANEL_HEIGHT: usize = 16;
 const SPINNER_FRAMES: &[char] = &['✳', '✢', '✦', '✶', '✻', '✽'];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,7 +96,29 @@ struct RenderedRow {
     selected: bool,
 }
 
+/// The file the current document was read from, and its text at that moment.
+#[derive(Clone)]
+struct Loaded {
+    path: PathBuf,
+    name: String,
+    disk: String,
+}
+
+/// A comment edit that was never saved, set aside while something else is shown.
+struct Kept {
+    loaded: Loaded,
+    doc: SharedDocument,
+    blocks: Vec<DocBlock>,
+}
+
 struct DocPanelState {
+    loaded: Option<Loaded>,
+    /// The current document holds an edit made by a comment.
+    edited: bool,
+    kept: HashMap<PathBuf, Kept>,
+    /// An edit that is out of sight, and how to see it again.
+    notice: Option<String>,
+    mouse: bool,
     active: Option<SharedDocument>,
     last: Option<SharedDocument>,
     blocks: Vec<DocBlock>,
@@ -114,6 +139,11 @@ struct DocPanelState {
 impl Default for DocPanelState {
     fn default() -> Self {
         Self {
+            loaded: None,
+            edited: false,
+            kept: HashMap::new(),
+            notice: None,
+            mouse: true,
             active: None,
             last: None,
             blocks: Vec::new(),
@@ -159,7 +189,10 @@ impl DocPanelManager {
     pub fn is_focused(&self) -> bool {
         let st = self.state.lock().unwrap();
         // Too narrow to show the box, keys belong to the prompt; a draft waits for room.
-        st.active.is_some() && st.focus != DocFocus::Unfocused && st.view_size.0 >= MIN_PANEL_WIDTH
+        st.active.is_some()
+            && st.focus != DocFocus::Unfocused
+            && st.view_size.0 >= MIN_PANEL_WIDTH
+            && st.view_size.1 >= MIN_PANEL_HEIGHT
     }
 
     pub fn is_composing(&self) -> bool {
@@ -210,10 +243,13 @@ impl DocPanelManager {
             path,
         };
         let mut st = self.state.lock().unwrap();
+        keep_edit(&mut st);
+        st.loaded = None;
         let blocks = parse_blocks(&content, &mut st.next_id);
         st.active = Some(doc.clone());
         st.last = Some(doc);
         st.blocks = blocks;
+        st.edited = false;
         st.revision = st.revision.wrapping_add(1);
         st.scroll = 0;
         st.focus = DocFocus::Unfocused;
@@ -238,6 +274,10 @@ impl DocPanelManager {
             content: content.clone(),
             path: next_path,
         };
+        if st.last.as_ref().is_some_and(|d| d.content != content) {
+            keep_edit(&mut st);
+            st.edited = false;
+        }
         if st.blocks.is_empty() {
             st.blocks = parse_blocks(&content, &mut st.next_id);
         } else {
@@ -258,6 +298,10 @@ impl DocPanelManager {
 
     pub fn append(&self, title: Option<String>, chunk: &str) {
         let mut st = self.state.lock().unwrap();
+        if st.active.is_none() {
+            keep_edit(&mut st);
+            st.edited = false;
+        }
         let mut doc = st.active.clone().unwrap_or_else(|| SharedDocument {
             title: title
                 .clone()
@@ -345,8 +389,85 @@ impl DocPanelManager {
                     .unwrap_or(trimmed)
                     .to_owned()
             });
-        self.open(display_title, content, Some(resolved));
+        self.load(display_title, content, resolved, cwd);
         Ok(self.active_snapshot().unwrap())
+    }
+
+    /// Show a file's text, or the unsaved edit of it while the file is unchanged.
+    fn load(&self, title: String, content: String, path: PathBuf, cwd: &Path) {
+        let name = path.strip_prefix(cwd).unwrap_or(&path).display().to_string();
+        let kept = {
+            let mut st = self.state.lock().unwrap();
+            let current = st.edited && st.loaded.as_ref().is_some_and(|l| l.path == path);
+            if current {
+                keep_edit(&mut st);
+                st.edited = false;
+            }
+            st.kept.remove(&path)
+        };
+        self.open(title, content.clone(), Some(path.clone()));
+        let mut st = self.state.lock().unwrap();
+        st.notice = st.notice.take().filter(|n| !n.contains(&format!("/doc {name} ")));
+        st.loaded = Some(Loaded { path: path.clone(), name: name.clone(), disk: content.clone() });
+        if let Some(kept) = kept {
+            if kept.loaded.disk == content {
+                st.blocks = kept.blocks;
+                st.active = Some(kept.doc.clone());
+                st.last = Some(kept.doc);
+                st.edited = true;
+            } else {
+                st.notice = Some(format!("{name} changed on disk, so your unsaved edit is not shown."));
+                st.kept.insert(path, kept);
+            }
+        }
+    }
+
+    /// Write the open document to the file it was read from. Only the person's `/doc save` calls this.
+    pub fn save(&self) -> Result<String, Error> {
+        let mut st = self.state.lock().unwrap();
+        let Some(mut doc) = st.active.clone() else {
+            return Err("No document is open. Use /doc <path>.".into());
+        };
+        let Some(loaded) = st.loaded.clone().filter(|l| doc.path.as_ref() == Some(&l.path)) else {
+            return Err("Not saved: this document was not opened from a file.".into());
+        };
+        let name = &loaded.name;
+        let now = crate::resources::read_regular(&loaded.path)
+            .map_err(|e| format!("Not saved: {name} cannot be read ({e})."))?;
+        if now != loaded.disk.as_bytes() {
+            return Err(format!(
+                "Not saved: {name} changed on disk since it was opened. /doc {name} shows the new version without your edit; comment again, then /doc save."
+            )
+            .into());
+        }
+        let text = file_text(&doc.content, &loaded.disk);
+        if text == loaded.disk {
+            return Ok(format!("Nothing to save: {name} already matches."));
+        }
+        let permissions = std::fs::metadata(&loaded.path)?.permissions();
+        if permissions.readonly() {
+            return Err(format!("Not saved: {name} is read-only.").into());
+        }
+        crate::fsutil::write_private(&loaded.path, text.as_bytes())
+            .map_err(|e| format!("Not saved: could not write {name} ({e})."))?;
+        // The safe write makes owner-only files; this one keeps who could read it.
+        std::fs::set_permissions(&loaded.path, permissions)?;
+        let message = format!("Saved to {name}.");
+        doc.content = text.clone();
+        st.active = Some(doc.clone());
+        st.last = Some(doc);
+        st.kept.remove(&loaded.path);
+        st.loaded = Some(Loaded { disk: text, ..loaded });
+        st.edited = false;
+        st.notice = None;
+        drop(st);
+        self.mark_dirty();
+        Ok(message)
+    }
+
+    /// Without mouse capture (regular mode) there is no wheel or close mark to offer.
+    pub(crate) fn set_mouse_captured(&self, captured: bool) {
+        self.state.lock().unwrap().mouse = captured;
     }
 
     pub fn close(&self) -> bool {
@@ -354,8 +475,13 @@ impl DocPanelManager {
         let was_open = st.active.take().is_some();
         st.focus = DocFocus::Unfocused;
         st.close_hovered = false;
-        drop(st);
+        // Closing again dismisses the line left by the first close.
+        let dismissed = !was_open && st.notice.take().is_some();
         if was_open {
+            st.notice = unsaved_name(&st).map(|name| hidden_edit(&name));
+        }
+        drop(st);
+        if was_open || dismissed {
             self.mark_dirty();
         }
         was_open
@@ -373,6 +499,7 @@ impl DocPanelManager {
             st.blocks = parse_blocks(&last.content, &mut st.next_id);
         }
         st.active = Some(last);
+        st.notice = None;
         st.close_hovered = false;
         drop(st);
         self.mark_dirty();
@@ -462,6 +589,13 @@ impl DocPanelManager {
             return false;
         }
         match &mut st.focus {
+            // A command, not a comment: give the key back to the message box.
+            DocFocus::Navigating if ch == '/' => {
+                st.focus = DocFocus::Unfocused;
+                drop(st);
+                self.mark_dirty();
+                return false;
+            }
             DocFocus::Navigating => {
                 st.focus = DocFocus::Composing {
                     draft: ch.to_string(),
@@ -580,38 +714,53 @@ impl DocPanelManager {
         comment_id: u64,
         result: Result<CompanionDocReply, Error>,
     ) {
-        let mut st = self.state.lock().unwrap();
-        match result {
-            Ok(outcome) => {
-                if let Some(block) = st.blocks.iter_mut().find(|b| b.id == block_id)
-                    && let Some(comment) = block.comments.iter_mut().find(|c| c.id == comment_id)
-                {
-                    comment.status = CommentStatus::Replied(outcome.reply);
-                }
-                if let Some(updated_md) = outcome.updated_markdown
-                    && !updated_md.trim().is_empty()
-                {
-                    let old = std::mem::take(&mut st.blocks);
-                    st.blocks = diff_blocks(old, &updated_md, &mut st.next_id);
-                    if !st.blocks.is_empty() {
-                        st.selected_block = st.selected_block.min(st.blocks.len() - 1);
-                    }
-                    if let Some(doc) = st.active.as_mut() {
-                        doc.content = updated_md.clone();
-                        st.last = Some(doc.clone());
-                    }
-                    st.revision = st.revision.wrapping_add(1);
-                }
-            }
-            Err(err) => {
-                if let Some(block) = st.blocks.iter_mut().find(|b| b.id == block_id)
-                    && let Some(comment) = block.comments.iter_mut().find(|c| c.id == comment_id)
-                {
-                    comment.status = CommentStatus::Error(err.to_string());
-                }
-            }
+        let mut guard = self.state.lock().unwrap();
+        let st = &mut *guard;
+        // The document may have been closed or swapped while the model answered.
+        let here = st.blocks.iter().any(|b| b.id == block_id);
+        let kept = if here {
+            None
+        } else {
+            st.kept.values_mut().find(|k| k.blocks.iter().any(|b| b.id == block_id))
+        };
+        let (blocks, doc) = match kept {
+            Some(kept) => (&mut kept.blocks, Some(&mut kept.doc)),
+            None if here => (&mut st.blocks, st.last.as_mut()),
+            None => return,
+        };
+        let (status, updated) = match result {
+            Ok(outcome) => (CommentStatus::Replied(outcome.reply), outcome.updated_markdown),
+            Err(err) => (CommentStatus::Error(err.to_string()), None),
+        };
+        if let Some(comment) = blocks
+            .iter_mut()
+            .find(|b| b.id == block_id)
+            .and_then(|b| b.comments.iter_mut().find(|c| c.id == comment_id))
+        {
+            comment.status = status;
         }
-        drop(st);
+        if let Some(updated_md) = updated
+            && !updated_md.trim().is_empty()
+        {
+            let old = std::mem::take(blocks);
+            *blocks = diff_blocks(old, &updated_md, &mut st.next_id);
+            if let Some(doc) = doc {
+                doc.content = updated_md;
+                if here {
+                    st.edited = true;
+                    if st.active.is_some() {
+                        st.active = Some(doc.clone());
+                        st.selected_block = st.selected_block.min(st.blocks.len().saturating_sub(1));
+                    } else {
+                        st.notice = unsaved_name(st).map(|name| hidden_edit(&name));
+                    }
+                } else if let Some(path) = &doc.path {
+                    st.notice = Some(hidden_edit(&path.display().to_string()));
+                }
+            }
+            st.revision = st.revision.wrapping_add(1);
+        }
+        drop(guard);
         self.mark_dirty();
     }
 
@@ -676,10 +825,22 @@ impl DocPanelManager {
     /// terminal dimensions, or `None` if no document is currently open.
     pub fn render_panel(&self, width: usize, term_height: usize) -> Option<RenderedDocPanel> {
         let mut st = self.state.lock().unwrap();
-        st.active.as_ref()?;
-        st.view_size = (width, term_height);
-        if width < MIN_PANEL_WIDTH {
-            let rows: Vec<String> = wrap_plain_lines("Document hidden: widen the terminal. Alt+X closes it.", width.saturating_sub(2).max(1))
+        let hidden = if st.active.is_none() {
+            format!("{} Alt+X hides this.", st.notice.as_ref()?)
+        } else if width < MIN_PANEL_WIDTH {
+            "Document hidden: widen the terminal. Alt+X closes it.".to_owned()
+        } else if term_height < MIN_PANEL_HEIGHT {
+            "Document hidden: enlarge the terminal. Alt+X closes it.".to_owned()
+        } else {
+            String::new()
+        };
+        if st.active.is_some() {
+            // A resize rewraps the text and can push the selection out of view.
+            st.ensure_selected_visible |= st.view_size != (width, term_height);
+            st.view_size = (width, term_height);
+        }
+        if !hidden.is_empty() {
+            let rows: Vec<String> = wrap_plain_lines(&hidden, width.saturating_sub(2).max(1))
                 .into_iter()
                 .map(|row| format!(" {}", crate::canvas::muted(&row)))
                 .collect();
@@ -742,7 +903,9 @@ impl DocPanelManager {
 
         // Top border: ` ╭───────────────────────────────×─╮ `
         let left_dashes = box_w.saturating_sub(4);
-        let x_glyph = if close_hovered {
+        let x_glyph = if !st.mouse {
+            border_paint("─")
+        } else if close_hovered {
             crate::canvas::error("×")
         } else {
             crate::canvas::muted("×")
@@ -756,7 +919,11 @@ impl DocPanelManager {
         row_blocks.push(None);
         // ` ` (1) + `╭` (1) + left_dashes -> column of `×`
         let x_col = 2 + left_dashes;
-        let close_cols = x_col.saturating_sub(1)..(x_col + 2).min(width);
+        let close_cols = if st.mouse {
+            x_col.saturating_sub(1)..(x_col + 2).min(width)
+        } else {
+            0..0
+        };
 
         // Reserve indicator row if overflowed.
         let has_above = scroll > 0;
@@ -808,8 +975,12 @@ impl DocPanelManager {
             row_blocks.push(None);
         }
 
-        // Blank separator + mode-aware footer hint inside the box.
-        rows.push(frame_row("", " "));
+        // Separator (or what is not saved) + mode-aware footer hint inside the box.
+        let status = st.notice.clone().or_else(|| {
+            unsaved_name(&st).map(|name| format!("Not saved to {name} · /doc save writes it"))
+        });
+        let status = status.map(|s| crate::canvas::warning(&format!("  {s}"))).unwrap_or_default();
+        rows.push(frame_row(&status, " "));
         row_blocks.push(None);
         let hint = if composing {
             "  esc to cancel"
@@ -828,7 +999,7 @@ impl DocPanelManager {
             } else {
                 "  type · ↑/↓ · esc"
             }
-        } else if inner_w >= 54 {
+        } else if inner_w >= 54 && st.mouse {
             "  → to comment · Shift+↑↓/wheel scroll · Alt+X close"
         } else if inner_w >= 48 {
             "  → to comment · Shift+↑↓ scroll · Alt+X close"
@@ -873,6 +1044,11 @@ impl DocPanelManager {
                     return Ok("No shared document is currently open.".to_owned());
                 };
                 let mut out = format!("Title: {}\n\n{}\n", doc.title, doc.content);
+                if let Some(name) = unsaved_name(&st) {
+                    out.push_str(&format!(
+                        "\nNot saved: {name} on disk does not have this text yet. The user can run /doc save.\n"
+                    ));
+                }
                 let mut comment_lines = Vec::new();
                 for block in &st.blocks {
                     for c in &block.comments {
@@ -934,10 +1110,14 @@ impl DocPanelManager {
                     }
                     let snap = self.active_snapshot().unwrap();
                     let line_count = snap.content.lines().count();
-                    Ok(format!(
+                    let mut out = format!(
                         "Shared document \"{}\" in the live scrollable panel ({line_count} lines).",
                         snap.title
-                    ))
+                    );
+                    if let Some(note) = &self.state.lock().unwrap().notice {
+                        out.push_str(&format!(" The panel tells the user: {note}"));
+                    }
+                    Ok(out)
                 } else if let Some(path_str) = path_arg {
                     let doc = self.open_file(cwd, path_str, title)?;
                     let line_count = doc.content.lines().count();
@@ -1059,6 +1239,43 @@ fn parse_companion_reply(raw: &str) -> Result<CompanionDocReply, Error> {
         reply: trimmed.lines().next().unwrap_or("Noted.").trim().to_owned(),
         updated_markdown: None,
     })
+}
+
+/// `content` with the line endings, final newline and byte order mark of the file it came from.
+fn file_text(content: &str, disk: &str) -> String {
+    let lf = content.trim_start_matches('\u{feff}').replace("\r\n", "\n");
+    let disk_lf = disk.replace("\r\n", "\n");
+    let end = &disk_lf[disk_lf.trim_end_matches('\n').len()..];
+    let mut text = format!("{}{end}", lf.trim_end_matches('\n'));
+    if disk.contains("\r\n") {
+        text = text.replace('\n', "\r\n");
+    }
+    if disk.starts_with('\u{feff}') {
+        text.insert(0, '\u{feff}');
+    }
+    text
+}
+
+fn unsaved_name(st: &DocPanelState) -> Option<String> {
+    let doc = st.last.as_ref()?;
+    let loaded = st.loaded.as_ref().filter(|l| doc.path.as_ref() == Some(&l.path))?;
+    (file_text(&doc.content, &loaded.disk) != loaded.disk).then(|| loaded.name.clone())
+}
+
+fn hidden_edit(name: &str) -> String {
+    format!("Not saved to {name}. /doc {name} shows your edit again.")
+}
+
+/// Set a comment's unsaved edit aside before something else takes its place.
+fn keep_edit(st: &mut DocPanelState) {
+    if !st.edited || unsaved_name(st).is_none() {
+        return;
+    }
+    if let (Some(loaded), Some(doc)) = (st.loaded.clone(), st.last.clone()) {
+        st.notice = Some(hidden_edit(&loaded.name));
+        let kept = Kept { doc, blocks: st.blocks.clone(), loaded: loaded.clone() };
+        st.kept.insert(loaded.path, kept);
+    }
 }
 
 fn inner_content_width(width: usize) -> usize {
@@ -2068,5 +2285,67 @@ mod tests {
         assert!(!mgr.is_open());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn comment_edit(mgr: &DocPanelManager, markdown: &str) {
+        let (block, comment) = {
+            let mut st = mgr.state.lock().unwrap();
+            let id = st.next_id;
+            st.next_id += 1;
+            st.blocks[0].comments.push(CommentEntry { id, user_text: "change".into(), status: CommentStatus::Replying });
+            (st.blocks[0].id, id)
+        };
+        let reply = CompanionDocReply { reply: "Updated.".into(), updated_markdown: Some(markdown.into()) };
+        mgr.finish_comment_reply(block, comment, Ok(reply));
+    }
+
+    #[test]
+    fn a_comment_edit_is_kept_shown_as_unsaved_and_written_only_by_save() {
+        let dir = std::env::temp_dir().join(format!("typo-doc-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("r.md"), "# Rules\r\n\r\n- Friday\r\n").unwrap();
+        std::fs::write(dir.join("o.md"), "other").unwrap();
+        let mgr = plain_mgr();
+        let shown = |mgr: &DocPanelManager| mgr.render_panel(100, 30).unwrap().rows.join("\n");
+        mgr.open_file(&dir, "r.md", None).unwrap();
+        comment_edit(&mgr, "# Rules\n\n- Monday");
+        assert!(shown(&mgr).contains("Not saved to r.md"));
+        assert!(std::fs::read_to_string(dir.join("r.md")).unwrap().contains("Friday"));
+        mgr.close();
+        assert!(shown(&mgr).contains("/doc r.md shows your edit again"));
+        mgr.open_file(&dir, "o.md", None).unwrap();
+        assert!(shown(&mgr).contains("/doc r.md shows your edit again"));
+        assert!(mgr.open_file(&dir, "r.md", None).unwrap().content.contains("Monday"));
+        mgr.execute_tool(&dir, &object! { action: "open", content: "new", path: "r.md" }).unwrap();
+        assert!(mgr.open_file(&dir, "r.md", None).unwrap().content.contains("Monday"));
+        assert_eq!(mgr.save().unwrap(), "Saved to r.md.");
+        assert_eq!(std::fs::read(dir.join("r.md")).unwrap(), b"# Rules\r\n\r\n- Monday\r\n");
+        assert!(unsaved_name(&mgr.state.lock().unwrap()).is_none());
+        comment_edit(&mgr, "# Rules\n\n- Sunday");
+        std::fs::write(dir.join("r.md"), "changed elsewhere").unwrap();
+        assert!(mgr.save().unwrap_err().to_string().contains("changed on disk"));
+        assert_eq!(std::fs::read(dir.join("r.md")).unwrap(), b"changed elsewhere");
+        mgr.open(String::new(), "text".into(), None);
+        assert!(mgr.save().is_err(), "no file to write");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn short_regular_mode_resize_and_slash_keep_the_screen_usable() {
+        let mgr = plain_mgr();
+        let body = (1..=30).map(|i| format!("Paragraph {i} with enough words to wrap when the terminal gets narrow.")).collect::<Vec<_>>();
+        mgr.open("P".into(), body.join("\n\n"), None);
+        mgr.set_mouse_captured(false);
+        let panel = mgr.render_panel(100, 30).unwrap();
+        let text = panel.rows.join("\n");
+        assert!(!text.contains('×') && !text.contains("wheel") && panel.close_cols.is_empty());
+        mgr.enter_focus(Some(10));
+        mgr.render_panel(100, 30);
+        assert!(mgr.render_panel(50, 30).unwrap().rows.join("\n").contains("Paragraph 11"));
+        assert!(!mgr.push_comment_char('/'), "a command goes to the message box");
+        assert!(!mgr.is_focused());
+        let short = mgr.render_panel(100, 12).unwrap();
+        assert_eq!(short.rows.len(), 1);
+        assert!(short.rows[0].contains("enlarge the terminal"));
     }
 }

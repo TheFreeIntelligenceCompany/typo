@@ -153,7 +153,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     (
         "doc",
-        "[<path>|close|up|down|top|bottom] — View or close the live shared document panel",
+        "[<path>|save|close|up|down|top|bottom] — View, save or close the live shared document panel",
     ),
     (
         "aside",

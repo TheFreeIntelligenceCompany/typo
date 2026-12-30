@@ -2178,6 +2178,7 @@ impl Editor {
         let mut doc_hit = None;
         if let Some(doc_panel) = &self.doc_panel {
             let _ = doc_panel.take_dirty();
+            doc_panel.set_mouse_captured(self.viewport.is_some());
             if let Some(rendered) = doc_panel.render_panel(width, height) {
                 let start = rows.len();
                 for row in rendered.rows {
@@ -3810,10 +3811,7 @@ impl Editor {
                             doc_panel.paste_comment(&text);
                             true
                         }
-                        Key::Text(ch) if !ch.is_control() => {
-                            doc_panel.push_comment_char(ch);
-                            true
-                        }
+                        Key::Text(ch) if !ch.is_control() => doc_panel.push_comment_char(ch),
                         _ => false,
                     }
                 } else {

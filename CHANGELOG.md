@@ -11,6 +11,14 @@
 - **Fixed: `typo --mode json ... | head -1` ends quietly** instead of failing with "Broken pipe".
 - **Fixed: an empty `@file` gets a warning** that it was not attached.
 - **Fixed: `typo preview --help` shows the shell commands,** not the `/preview` ones.
+- **Fixed: `/doc` says when a comment's edit is not saved to the file.** Type `/doc save` to write it; closing the panel or opening another file keeps it, and `/doc <file>` shows it again.
+- **Fixed: a command typed after a `/doc` comment runs as a command** instead of being sent as another comment.
+- **Fixed: in regular mode `/doc` no longer offers the mouse wheel or a close mark,** which do nothing there. Use Shift+↑↓ and Alt+X.
+- **Fixed: on a short terminal `/doc` asks you to enlarge it** instead of pushing the footer off the screen.
+- **Fixed: resizing no longer scrolls the selected `/doc` paragraph out of view.**
+- **Fixed: `/doc up`, `down`, `top` and `bottom` say when no document is open.**
+- **Fixed: `/panel changes` says "detached HEAD"** instead of "on not on a branch".
+- **Fixed: a commit refused because of conflicts tells you to resolve them** instead of pointing to a key that is not there.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

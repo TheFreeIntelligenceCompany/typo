@@ -73,6 +73,7 @@ punct_ranges:
     dd 0xd7, 0xd7, 0xf7, 0xf7, 0x2010, 0x2027, 0x2030, 0x205e, 0x20a0, 0x20c0
     dd 0x2190, 0x2bff, 0x3001, 0x303f, 0xfe30, 0xfe6b, 0xff01, 0xff0f, 0xff1a, 0xff20
     dd 0xff3b, 0xff40, 0xff5b, 0xff65, 0x1f300, 0x1faff, 0
+math_signs: db "_^=+*/<>()[]|-", 0
 ; what ends a bare address, besides white space
 url_stops: dd '<', '>', '"', 39, '`', 0x3002, 0x3001, 0xff0c, 0xff1b, 0xff1a, 0xff01, 0xff1f, 0
 
@@ -177,6 +178,9 @@ PRIV class
     jb .space
     cmp rdi, [end_]
     jae .space
+    call lone_tilde
+    test eax, eax
+    jnz .other
     mov rsi, [end_]
     call utf8_decode
     mov ebx, eax
@@ -196,6 +200,27 @@ PRIV class
 .space:
     xor eax, eax
     LEAVE
+
+; lone_tilde: a single "~" is an ordinary character, as the Rust version hides it from its
+; parser.  in rdi = position inside the source     out eax = 1; rdi is kept
+PRIV lone_tilde
+    xor eax, eax
+    cmp byte [rdi], '~'
+    jne .no
+    lea rcx, [rdi + 1]
+    cmp rcx, [end_]
+    jae .prev
+    cmp byte [rcx], '~'
+    je .no
+.prev:
+    cmp rdi, [base]
+    jbe .yes
+    cmp byte [rdi - 1], '~'
+    je .no
+.yes:
+    mov eax, 1
+.no:
+    ret
 
 ; before: the start of the character before rdi
 PRIV before
@@ -733,7 +758,7 @@ PRIV formula
     mov rcx, r13
     call find_unescaped
     test rax, rax
-    jz .no
+    jz .unclosed
     cmp rax, r15
     je .no
     cmp byte [rbx], '$'
@@ -796,6 +821,56 @@ PRIV formula
     ja .no
 .yes:
     add rax, r14
+    sub rax, rbx
+    LEAVE
+.unclosed:
+    ; a formula still being written keeps the rest of its line as it is, and a "\[" that
+    ; starts a line everything after it
+    cmp byte [rbx], '\'
+    jne .dollars
+    cmp byte [rbx + 1], '['
+    jne .rest
+    mov rax, rbx
+.lead:
+    cmp rax, [base]
+    jbe .all
+    cmp byte [rax - 1], 10
+    je .all
+    cmp byte [rax - 1], ' '
+    jne .rest
+    dec rax
+    jmp .lead
+.all:
+    mov r13, [end_]
+    jmp .rest
+.dollars:
+    mov rax, r15
+.pending:
+    cmp rax, r13
+    jae .no
+    movzx ecx, byte [rax]
+    inc rax
+    cmp ecx, '\'
+    jne .sign
+    cmp rax, r13
+    jae .no
+    movzx ecx, byte [rax]
+    or ecx, 32
+    sub ecx, 'a'
+    cmp ecx, 25
+    jbe .rest
+    jmp .pending
+.sign:
+    lea rdx, [math_signs]
+.signs:
+    cmp byte [rdx], 0
+    je .pending
+    cmp [rdx], cl
+    je .rest
+    inc rdx
+    jmp .signs
+.rest:
+    mov rax, r13
     sub rax, rbx
     LEAVE
 .no:
@@ -1044,6 +1119,21 @@ PRIV link_tokens
     xor esi, esi
     xor edx, edx
     call new_token
+    ; no links inside links: open brackets stay text
+    xor ecx, ecx
+.deactivate:
+    cmp rcx, [depth]
+    jae .done
+    lea rdx, [brackets]
+    mov rax, [rdx + rcx * 8]
+    add rax, [toks + BUF.ptr]
+    cmp byte [rax + TK.image], 0
+    jne .d1
+    mov byte [rax + TK.active], 0
+.d1:
+    inc rcx
+    jmp .deactivate
+.done:
     LEAVE
 
 ; ---- emphasis ----
@@ -1254,6 +1344,10 @@ PRIV scan
     call punct
     test eax, eax
     jz .plain
+    lea rdi, [rbx + 1]
+    call lone_tilde
+    test eax, eax
+    jnz .plain
     mov rdi, rbx
     call flush_run
     inc rbx                         ; the escaped character stays in the next run
@@ -1630,25 +1724,34 @@ PRIV scan
     jmp .next
 
 .url:
-    cmp qword [depth], 0
-    jne .mail
     cmp rbx, [base]
     je .scheme
-    movzx edi, byte [rbx - 1]
-    cmp edi, '@'
-    je .plain
-    call mail_char
-    test eax, eax
-    jz .scheme
     movzx eax, byte [rbx - 1]
-    or eax, 32
-    sub eax, 'a'
-    cmp eax, 25
+    mov ecx, eax
+    or ecx, 32
+    sub ecx, 'a'
+    cmp ecx, 25
     jbe .plain
-    movzx eax, byte [rbx - 1]
     sub eax, '0'
     cmp eax, 9
     jbe .plain
+    ; the Rust version links nothing between a "<" and the next ">"
+    mov rax, rbx
+.angled:
+    cmp rax, [base]
+    jbe .scheme
+    dec rax
+    cmp byte [rax], '>'
+    je .scheme
+    cmp byte [rax], '<'
+    jne .angled
+    mov rdi, rax
+    mov rsi, [end_]
+    sub rsi, rax
+    mov dl, '>'
+    call str_find_byte
+    cmp rax, -1
+    jne .plain
 .scheme:
     mov rdi, rbx
     mov rsi, [end_]
@@ -1684,8 +1787,6 @@ PRIV scan
 .mail:
     cmp byte [rbx], '@'
     je .plain
-    cmp qword [depth], 0
-    jne .plain
     cmp rbx, [base]
     je .m1
     movzx edi, byte [rbx - 1]

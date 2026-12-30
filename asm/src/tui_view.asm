@@ -785,8 +785,6 @@ PRIV render_block
     call scr_markdown
     test rax, rax
     js .text
-    cmp qword [tmp + BUF.len], 0
-    je .text
     xor r13d, r13d
 .md:
     mov rsi, [tmp + BUF.ptr]

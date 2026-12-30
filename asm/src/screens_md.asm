@@ -652,7 +652,7 @@ PRIV html_at
     cmp cl, '>'
     je .ends
     cmp cl, '/'
-    jne .seven
+    jne .no
 .ends:
     ; the block names, "<name " among them
     lea rdi, [html_blocks]
@@ -981,6 +981,13 @@ PRIV definitions
     cmp rax, 2
     jl .done
     mov r15, rax                    ; ']'
+    lea rdi, [r12 + 1]
+    lea rsi, [rax - 1]
+    mov dl, '['
+    call str_find_byte
+    cmp rax, -1
+    jne .done
+    mov rax, r15
     lea rcx, [rax + 1]
     cmp rcx, r14
     jae .done
@@ -1377,7 +1384,7 @@ PRIV block_line
     mov edi, N_HTML
     call add
     mov [rax + ND.c], r12
-    mov rdi, rbx
+    mov rdi, r15
     call add_line
     cmp r12, 6
     jae .out
@@ -2657,6 +2664,11 @@ PRIV block
     mov rdi, [rbx + ND.text]
     add rdi, [texts + BUF.ptr]
     mov rsi, [rbx + ND.tlen]
+    mov rax, [rbx + ND.stop]        ; the last line of the source has no line end
+    cmp rax, [pre + BUF.len]
+    jb .html_put
+    dec rsi
+.html_put:
     call md_text
     LEAVE
 .rule:
@@ -3444,6 +3456,9 @@ FUNC scr_markdown
     call scr_theme_load
     mov rdi, r12
     mov rsi, r13
+    call str_trim_js
+    mov rdi, rax
+    mov rsi, rdx
     call prepare
     call parse
     mov r14, rax

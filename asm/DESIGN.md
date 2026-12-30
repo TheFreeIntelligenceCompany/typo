@@ -107,6 +107,10 @@ for each one, so the program always links. A module replaces its own entries.
 - `tests/core.asm` is a small program that calls the core directly for `tests/test_core.py`
   and `tests/test_json.py`. A module may add `tests/<module>.asm` in the same way: it
   defines `main_dispatch` and links with everything except `main.asm`.
+- `build/catalog.inc`, made with `awk`, says where each provider's models start in the
+  catalog. Only the providers in use are parsed; `shipped` asks for a name without parsing.
+- Until the policy module exists, a permission mode, `permissions.json` or `hooks` refuses
+  every tool (`permission` in `src/agent.asm`).
 - Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; numbers
   keep their text and are only reformatted by `buf_num` and `buf_f64*`; `str_to_f64` is
   exact for up to 19 digits and exponents within 27, and may be off by one bit beyond.
@@ -134,5 +138,14 @@ never pretends to succeed.
 repository rule: no mocks, stubs, fake servers or simulated providers. Tests
 compare with the real Rust executable where both can run the same input
 (arguments, tools, session files, RPC without a model, terminal screens in tmux).
-Provider turns need a real key. Without one, the row stays `untested`.
+Hosted providers need a real key. Without one, their rows stay `untested`.
+
+Whole turns (`test_turns.py`, `test_chat.py`) run both programs against a real
+`llama-server` of llama.cpp with a small model that `tests/model_train.py` trains to
+answer a few prompts and to call the tools. Without these variables they are skipped:
+
+- `TYPO_LLAMA_SERVER`: the `llama-server` executable (`TYPO_LLAMA_URL`: one that runs)
+- `TYPO_MODEL`: the folder `model_train.py FOLDER` wrote (it needs Python with `jax` and `gguf`)
+- `TYPO_GGUF_PY`, `TYPO_LLAMA_TEMPLATE`: for the server tests of `test_provider.py`
+
 Parsers also run on malformed, truncated and oversized input.

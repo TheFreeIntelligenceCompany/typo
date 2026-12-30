@@ -81,7 +81,7 @@ def main():
             homes[name] = {"HOME": f"{root}/{name}", "PATH": os.environ["PATH"]}
         spawn = [once("/bin/true", [], homes["assembly"])[0] for _ in range(RUNS)]
         print(f"{'':26}{'assembly':>12}{'Rust':>12}   budget")
-        print(f"{'measuring overhead, ms':26}{statistics.median(spawn):12.3f}{'':12}   (median of /bin/true, included below)")
+        print(f"{'/bin/true, ms':26}{statistics.median(spawn):12.3f}{'':12}   (dynamically linked; for scale)")
         cases = [("--version, ms", ["--version"], b"", 1.0, lambda d: d.returncode == 0 and d.stdout),
                  ("--help, ms", ["--help"], b"", None, lambda d: d.returncode == 0 and d.stdout),
                  ("RPC get_state + exit, ms", RPC, b'{"type":"get_state"}\n', 2.0, answered)]

@@ -2984,6 +2984,8 @@ impl Agent {
             crate::freepi::rooms::stop();
             crate::freepi::video_notify::stop();
         }
+        #[cfg(any(unix, windows))]
+        crate::interactive::session_changes(sink);
         let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
         self.session_event(shutdown, sink)?;
         self.publish_cache_warms(sink)?;

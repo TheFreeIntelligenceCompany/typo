@@ -223,6 +223,13 @@ enum BetweenTurns {
     Clearing,
 }
 
+/// The session is about to change: what the inline chat shows is cleared once it has.
+pub(crate) fn session_changes(sink: &Events) {
+    if sink.mode() == "tui" && !sink.fullscreen() && BETWEEN_TURNS.get() == BetweenTurns::Yes {
+        BETWEEN_TURNS.set(BetweenTurns::Clearing);
+    }
+}
+
 /// Between turns the full screen is painted again (at start, when a command ends, when the
 /// session changes, on the way out), which would wipe what a hook or an extension just said.
 fn keep_notice_between_turns(fullscreen: bool, text: &str) {
@@ -307,9 +314,6 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
 /// Returns whether leaving the session stopped agents that were still working.
 fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<bool, Error> {
     let stopped = agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-    if !sink.fullscreen() {
-        BETWEEN_TURNS.set(BetweenTurns::Clearing);
-    }
     run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
         agent.replace_session(next, reason, sink)
     })?;
@@ -569,6 +573,18 @@ fn flush_notices(editor: &mut crate::editor::Editor) {
     for notice in notices {
         editor.show_status(&notice);
     }
+}
+
+/// The new session's header clears the inline chat: draw it first, then what was said.
+#[cfg(any(unix, windows))]
+fn show_kept_notices(editor: &mut crate::editor::Editor, agent: &Agent, fullscreen: bool) -> Result<(), Error> {
+    if BETWEEN_TURNS.replace(BetweenTurns::Yes) == BetweenTurns::Clearing {
+        editor.set_widget_host(agent.extension_commands().widget_host());
+        editor.sync_header();
+        editor.update_header(viewport_messages(agent, fullscreen))?;
+    }
+    flush_notices(editor);
+    Ok(())
 }
 
 fn script_preview(out: &mut impl Write, text: &str, limit: usize, width: usize) -> io::Result<()> {
@@ -6031,16 +6047,9 @@ pub fn run(
         std::sync::Arc::new(std::sync::Mutex::new(None));
     crate::modal::first_start_over();
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 && !crate::modal::quit_requested() {
-        // The new session's header clears the inline chat: draw it first, then what was said.
-        #[cfg(any(unix, windows))]
-        if BETWEEN_TURNS.replace(BetweenTurns::Yes) == BetweenTurns::Clearing {
-            editor.set_widget_host(agent.extension_commands().widget_host());
-            editor.sync_header();
-            editor.update_header(viewport_messages(&agent, fullscreen))?;
-        }
         // Also what the start hooks, or a hook on a message that was not sent, said.
         #[cfg(any(unix, windows))]
-        flush_notices(&mut editor);
+        show_kept_notices(&mut editor, &agent, fullscreen)?;
         if let Ok(mut slot) = journal_bg_notice.lock()
             && let Some((path, msg)) = slot.take()
             && agent.session.as_ref().is_some_and(|s| s.path == path)
@@ -6369,6 +6378,7 @@ pub fn run(
                                     editor
                                         .set_widget_host(agent.extension_commands().widget_host());
                                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
+                                    let _ = show_kept_notices(editor, &agent, fullscreen);
                                 }
                             }
                             crate::terminal::EditorEvent::ToggleThinking
@@ -7591,6 +7601,12 @@ mod help_layout_tests {
         };
         assert_eq!(kept(BetweenTurns::Yes, true), ["hook failed"]);
         assert_eq!(kept(BetweenTurns::Clearing, false), ["hook failed"]);
+        // Whoever changes the session, also an extension; only the inline chat is cleared.
+        for (sink, state) in [(Events::terminal(false, false, false), BetweenTurns::Clearing), (Events::terminal(true, false, false), BetweenTurns::Yes)] {
+            BETWEEN_TURNS.set(BetweenTurns::Yes);
+            session_changes(&sink);
+            assert!(BETWEEN_TURNS.get() == state);
+        }
         // Already in the chat: the inline one, or the thread of a turn.
         assert!(kept(BetweenTurns::Yes, false).is_empty() && kept(BetweenTurns::No, true).is_empty());
     }

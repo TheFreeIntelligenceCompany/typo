@@ -4,6 +4,7 @@
 
 - **Fixed: `typo trigger add --model` checks the model,** as `typo cron add` does. An unknown provider is refused, and a model that is not in Typo's list gives a warning.
 - **Fixed: `/compact`, Bedrock and Codex over a WebSocket wait as long as the provider asks** before they try again, up to `retry.maxAgentDelayMs`. The working line shows the retry, and Esc ends the wait.
+- **Fixed: in the inline chat, messages from hooks stay on screen when an extension changes the session.**
 
 ## 0.1.57
 

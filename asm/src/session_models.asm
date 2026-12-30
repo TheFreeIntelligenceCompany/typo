@@ -242,62 +242,65 @@ PRIV object_at
 
 ; ---- the bundled catalog ----
 
-; catalog: out rax = object of providers, each an object of models in bundle order
+; The catalog has one model on each line, those of a provider together. The Makefile writes
+; where each provider starts to build/catalog.inc, so that only the providers in use are parsed.
+struc CATROW
+    .name   resb STR_size
+    .at     resq 1                  ; offset of its first line
+endstruc
+%macro PROVIDER 2                   ; name, offset
+    [section .rodata.names]
+%%name: db %1
+%%len equ $ - %%name
+    __SECT__
+    dq %%name, %%len, %2
+%endmacro
+section .rodata
+align 8
+cat_rows:
+%include "build/catalog.inc"
+cat_rows_len equ $ - cat_rows
+    dq 0, 0, catalog_data_len
+section .text
+
+; catalog: out rax = object of providers in bundle order, each an object; bundled fills them
 PRIV catalog
-    ENTER 32
+    ENTER
     mov rax, [m_catalog]
     test rax, rax
     jnz .out
     lea rdi, [arena_cat]
     call json_new_obj
     mov rbx, rax
-    lea r12, [catalog_data]
-    lea r13, [r12 + catalog_data_len]
-.line:
-    cmp r12, r13
-    jae .done
-    mov rdi, r12
-    mov rsi, r13
-    sub rsi, r12
-    mov edx, 10
-    call str_find_byte
-    mov r14, rax
-    test rax, rax
-    jns .length
-    mov r14, r13
-    sub r14, r12
-.length:
-    lea rdi, [arena_cat]
-    mov rsi, r12
-    mov rdx, r14
-    call json_parse
-    lea r12, [r12 + r14 + 1]
-    test rax, rax
-    js .line
-    mov r15, rax
-    JSTR r15, "provider"
-    test rax, rax
-    jz .line
+    lea r12, [cat_rows]
+.row:
     lea rdi, [arena_cat]
     mov rsi, rbx
-    mov rcx, rdx
-    mov rdx, rax
+    mov rdx, [r12 + CATROW.name + STR.ptr]
+    mov rcx, [r12 + CATROW.name + STR.len]
     call object_at
-    mov r14, rax
-    JSTR r15, "id"
-    test rax, rax
-    jz .line
-    lea rdi, [arena_cat]
-    mov rsi, r14
-    mov rcx, rdx
-    mov rdx, rax
-    mov r8, r15
-    call json_set
-    jmp .line
-.done:
+    add r12, CATROW_size
+    lea rax, [cat_rows + cat_rows_len]
+    cmp r12, rax
+    jb .row
     mov [m_catalog], rbx
     mov rax, rbx
 .out:
+    LEAVE
+
+; shipped: is a provider in the catalog?  in rdi, rsi = provider  out eax = 1 when it is
+PRIV shipped
+    ENTER
+    mov rbx, rdi
+    mov r12, rsi
+    call catalog
+    mov rdi, rax
+    mov rsi, rbx
+    mov rdx, r12
+    call json_get
+    test rax, rax
+    setnz al
+    movzx eax, al
     LEAVE
 
 ; bundled: the bundled models of a provider.  in rdi, rsi = provider  out rax = object or 0
@@ -310,6 +313,61 @@ PRIV bundled
     mov rsi, rbx
     mov rdx, r12
     call json_get
+    test rax, rax
+    jz .out
+    mov r15, rax
+    cmp qword [r15 + JN.len], 0
+    jne .out                        ; parsed before
+    lea r14, [cat_rows]
+.find:
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, [r14 + CATROW.name + STR.ptr]
+    mov rcx, [r14 + CATROW.name + STR.len]
+    call str_eq
+    test eax, eax
+    jnz .found
+    add r14, CATROW_size
+    jmp .find                       ; it is there: the object has its name from this table
+.found:
+    lea r12, [catalog_data]
+    mov r13, r12
+    add r12, [r14 + CATROW.at]
+    add r13, [r14 + CATROW_size + CATROW.at]
+.line:
+    cmp r12, r13
+    jae .done
+    mov rdi, r12
+    mov rsi, r13
+    sub rsi, r12
+    mov edx, 10
+    call str_find_byte
+    test rax, rax
+    jns .length
+    mov rax, r13
+    sub rax, r12
+.length:
+    lea rdi, [arena_cat]
+    mov rsi, r12
+    mov rdx, rax
+    lea r12, [r12 + rax + 1]
+    call json_parse
+    test rax, rax
+    js .line
+    mov rbx, rax
+    JSTR rbx, "id"
+    test rax, rax
+    jz .line
+    lea rdi, [arena_cat]
+    mov rsi, r15
+    mov rcx, rdx
+    mov rdx, rax
+    mov r8, rbx
+    call json_set
+    jmp .line
+.done:
+    mov rax, r15
+.out:
     LEAVE
 
 ; ---- models.json ----
@@ -2183,7 +2241,7 @@ PRIV env_name
     jnz .out
     mov rdi, r12
     mov rsi, r13
-    call bundled
+    call shipped
     test rax, rax
     jz .none
     lea rdi, [arena_env]
@@ -2932,7 +2990,7 @@ PRIV enumerate
     jz .list
     mov rdi, [rbx + JN.key]
     mov rsi, [rbx + JN.klen]
-    call bundled
+    call shipped
     test rax, rax
     jnz .next_name
     lea rdi, [.names]

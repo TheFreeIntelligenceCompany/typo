@@ -32,6 +32,12 @@ build/test_%.o: tests/%.asm $(INC) Makefile | build/.dir
 	$(NASM) $(NASMFLAGS) -MD build/test_$*.d -MQ $@ -MP -o $@ $<
 $(TESTBIN): build/%: build/test_%.o $(filter-out build/main.o,$(OBJ))
 	$(LD) $(LDFLAGS) -o $@ $^
+# where the models of each provider start in the catalog
+CATALOG := ../data/chat-models.jsonl
+build/catalog.inc: $(CATALOG) Makefile | build/.dir
+	LC_ALL=C awk '{ name = $$0; sub(/.*"provider":"/, "", name); sub(/".*/, "", name); \
+	  if (name != last) printf "    PROVIDER \"%s\", %d\n", name, at; last = name; at += length($$0) + 1 }' $< >$@
+build/session_models.o: build/catalog.inc
 build/.dir:
 	mkdir -p build && touch $@
 

@@ -155,3 +155,20 @@ def test_no_model_and_broken_models_json(case):
             same((ours.code, ours.err), (theirs.code, theirs.err), f"{text} {arguments}")
             if "json" not in arguments:
                 same(ours.out, theirs.out, f"{text} {arguments}")
+
+
+def test_catalog_index(case):
+    """build/catalog.inc: each provider of the catalog once, at its first line."""
+    import re
+    from support import ASM
+    expected, at = [], 0
+    with open(f"{ASM}/../data/chat-models.jsonl", "rb") as file:
+        for line in file:
+            name = json.loads(line)["provider"]
+            if not expected or expected[-1][0] != name:
+                expected.append((name, at))
+            at += len(line)
+    same(len({name for name, _ in expected}), len(expected), "the models of a provider stand together")
+    with open(f"{ASM}/build/catalog.inc") as file:
+        found = [(name, int(at)) for name, at in re.findall(r'PROVIDER "([^"]+)", (\d+)', file.read())]
+    same(found, expected, "index")

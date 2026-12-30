@@ -45,8 +45,9 @@ l_req:      resb PROVREQ_size
 l_auth:     resb AUTH_size
 l_note:     resb BUF_size
 l_tells:    resb 1
-API ag_spent
 ag_spent:   resq 1                  ; the spending limit stopped a run
+ag_failure: resb STR_size           ; why the last run could not go on: nothing of it was saved
+l_hold:     resq 1                  ; the session is held for the run
 
 section .text
 
@@ -233,19 +234,23 @@ PRIV emit_message
 %endmacro
 
 ; keep: append a finished message to the session and to the run.  in rdi = node (a_run)
+; out rax < 0 when it could not be saved: the run must end, as nobody could continue from it
 PRIV keep
     ENTER
     mov r12, rdi
     call sess_append_message
+    JERR .out
     lea rdi, [a_run]
     mov rsi, r12
     call json_clone
     mov rdi, [l_msgs]
     mov rsi, rax
     call json_push
+.out:
     LEAVE
 
-; whole_message: announce and keep a message that did not stream.  in rdi = node
+; whole_message: announce and keep a message that did not stream.
+; in  rdi = node            out as keep
 PRIV whole_message
     ENTER
     mov r12, rdi
@@ -256,7 +261,7 @@ PRIV whole_message
     LEAVE
 
 ; user_message: {role: "user", content: [text, images...], timestamp}
-; in  rdi = {text, images} node
+; in  rdi = {text, images} node     out as keep
 PRIV user_message
     ENTER
     mov r12, rdi
@@ -435,6 +440,7 @@ sys_parts:  resb BUF_size
 section .text
 
 ; system_update: the system message of a run: what changed since the session's last one.
+; out as keep
 PRIV system_update
     ENTER 64
     lea rdi, [a_run]
@@ -1198,6 +1204,8 @@ PRIV turn_start
 ; end_events: agent_end, then agent_settled; the run is over.
 PRIV end_run
     ENTER
+    lea rdi, [l_hold]
+    call sess_unhold
     EVENT "agent_end"
     mov r12, rax
     mov rdi, [l_msgs]
@@ -1209,6 +1217,27 @@ PRIV end_run
     mov qword [ag_busyq], 0
     mov rdi, r12
     call ag_emit
+    call settled
+    LEAVE
+
+; fail_run: end a run whose session could not be written.  in rdi = error code
+PRIV fail_run
+    ENTER
+    call err_text
+    lea rdi, [a_run]
+    mov rsi, rax
+    call arena_dup
+    mov [ag_failure + STR.ptr], rax
+    mov [ag_failure + STR.len], rdx
+    lea rdi, [l_hold]
+    call sess_unhold
+    mov qword [l_attempts], 0
+    mov qword [ag_busyq], 0
+    call settled
+    LEAVE
+
+PRIV settled
+    ENTER
     EVENT "agent_settled"
     mov rdi, rax
     call ag_emit
@@ -1261,10 +1290,15 @@ PRIV next_turn
     jz .ask
     mov rdi, rbx
     call user_message
+    JERR .failed
     mov rbx, [rbx + JN.next]
     jmp .input
 .ask:
     call request
+    LEAVE
+.failed:
+    mov rdi, rax
+    call fail_run
     LEAVE
 
 ; continue: a turn follows. Compaction goes first when it is due.
@@ -1328,6 +1362,8 @@ PRIV after_reply
     MSG_EVENT "message_end", r12
     mov rdi, r12
     call keep
+    test rax, rax
+    js .unsaved
     JSTR r12, "stopReason"
     mov r13, rax
     mov r14, rdx
@@ -1449,6 +1485,10 @@ PRIV after_reply
     call retry_end
     mov qword [l_attempts], 0
 .out:
+    LEAVE
+.unsaved:
+    mov rdi, rax
+    call fail_run
     LEAVE
 
 ; ---- tools ----
@@ -2016,6 +2056,8 @@ PRIV collect
     JSETB rdi, r14, "isError", [r12 + CALL.err]
     mov rdi, r14
     call whole_message
+    test rax, rax
+    js .unsaved
     lea rdi, [a_run]
     mov rsi, r14
     call json_clone
@@ -2053,6 +2095,17 @@ PRIV collect
 .end:
     call end_run
     LEAVE
+.unsaved:
+    mov r15, rax
+.free:
+    lea rdi, [r12 + CALL.arena]
+    call arena_free
+    add r12, CALL_size
+    dec rbx
+    jnz .free
+    mov rdi, r15
+    call fail_run
+    LEAVE
 
 ; ---- entry points ----
 
@@ -2064,6 +2117,7 @@ FUNC agent_tell_cut_off
 ; cut_off_note: the hidden note that goes before a message when the last request was stopped,
 ; or its reply was lost to an error: neither attempt is replayed to the model.  Only the
 ; terminal says so; the transcripts of the other modes stay as Pi writes them.
+; out as keep
 PRIV cut_off_note
     ENTER
     cmp byte [l_tells], 0
@@ -2163,11 +2217,9 @@ PRIV cut_off_note
     JSETB rdi, r12, "display", 0
     mov rdi, r12
     call sess_append
-    test rax, rax
-    jns .out
-    mov rdi, rax
-    call err_report
+    LEAVE
 .out:
+    xor eax, eax
     LEAVE
 
 ; ag_start: the deferred beginning of a run, so that agent_prompt returns first.
@@ -2181,13 +2233,20 @@ PRIV start
     call ag_emit
     call turn_start
     call system_update
+    JERR .failed
     call cut_off_note
+    JERR .failed
     mov rdi, [l_input]
     call user_message
+    JERR .failed
     mov edi, 1
     call ag_dequeue
     mov rdi, rax
     call next_turn
+    LEAVE
+.failed:
+    mov rdi, rax
+    call fail_run
     LEAVE
 
 ; agent_prompt: start a run with a message.
@@ -2201,6 +2260,10 @@ FUNC agent_prompt
     jne .busy
     cmp qword [ag_model], 0
     je .no_model
+    call sess_hold
+    test rax, rax
+    js .out
+    mov [l_hold], rax
     ; the images may lie in the arena about to be reset
     lea rdi, [arena_tmp]
     call arena_mark
@@ -2250,10 +2313,12 @@ FUNC agent_prompt
     mov qword [ag_spent], 0
     mov qword [ag_busyq], 1
     mov qword [ag_idle], 0
+    mov qword [ag_failure + STR.ptr], 0
     lea rdi, [start]
     xor esi, esi
     call loop_defer
     xor eax, eax
+.out:
     LEAVE
 .busy:
     ERRF "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."

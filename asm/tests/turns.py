@@ -17,6 +17,9 @@ import urllib.request
 
 from support import RUST, TYPO, Skip
 
+# A closed port: the request fails at once in both programs, with the session written and the
+# exit code set. What tests show with it does not depend on a model.
+CLOSED = {"url": "http://127.0.0.1:9", "settings": {"retry": {"enabled": False}}}
 APIS = ("openai-completions", "openai-responses", "anthropic-messages")
 _lock = threading.Lock()
 _url = None

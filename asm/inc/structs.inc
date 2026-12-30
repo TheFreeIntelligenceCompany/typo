@@ -98,7 +98,6 @@ JT_STR  equ 3
 JT_ARR  equ 4
 JT_OBJ  equ 5
 JSON_MAX_DEPTH equ 512      ; nesting accepted by json_parse, as in the Rust version
-JSON_MAX_WRITE equ 2048     ; nesting accepted by json_write
 
 ; What to start, for proc_spawn. Zero it, then fill in what you need.
 struc SPAWN

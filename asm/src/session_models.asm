@@ -4211,6 +4211,7 @@ PRIV utf16_len
 
 section .bss
 m_level:        resb STR_size       ; thinking level written after the chosen model
+m_note:         resb STR_size       ; a session's model that could not be restored
 m_key_provider: resb STR_size       ; the provider --api-key belongs to
 section .text
 
@@ -5327,6 +5328,12 @@ FUNC cfg_model_level
     mov rdx, [m_level + 8]
     ret
 
+; cfg_model_note: why a continued session goes on with another model.  out rax, rdx; 0, 0 none
+FUNC cfg_model_note
+    mov rax, [m_note]
+    mov rdx, [m_note + 8]
+    ret
+
 ; cfg_model_pick: flags, then the --models list, the session's model, the saved default,
 ; the first usable one.
 ; in  rdi = ARGS*      out rax = model node; -E_MSG
@@ -5349,6 +5356,8 @@ FUNC cfg_model_pick
     mov rbx, rdi
     mov qword [m_level], 0
     mov qword [m_level + 8], 0
+    mov qword [m_note], 0
+    mov qword [m_note + 8], 0
     mov qword [m_key_provider], 0
     cmp qword [rbx + ARGS.model + STR.ptr], 0
     je .no_flag
@@ -5422,7 +5431,8 @@ FUNC cfg_model_pick
     call full_name
     mov rcx, rax
     mov r8, rdx
-    ERRLN "Warning: Could not restore model %s/%s. Using %s", qword [.sp], qword [.splen], qword [.si], qword [.silen], rcx, r8
+    ERRF "Warning: Could not restore model %s/%s. Using %s", qword [.sp], qword [.splen], qword [.si], qword [.silen], rcx, r8
+    call .keep_note
     jmp .chosen
 .default:
     mov rsi, [.dp]
@@ -5468,6 +5478,17 @@ FUNC cfg_model_pick
     mov rax, [.picked]
 .out:
     LEAVE
+.keep_note:                         ; rax = -E_MSG
+    sub rsp, 8
+    mov rdi, rax
+    call err_text
+    lea rdi, [arena_cat]
+    mov rsi, rax
+    call arena_dup
+    mov [m_note], rax
+    mov [m_note + 8], rdx
+    add rsp, 8
+    ret
 %undef .args
 %undef .usable
 %undef .dp

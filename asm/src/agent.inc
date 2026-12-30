@@ -13,7 +13,7 @@ API ag_context, ag_level_names, ag_policy
 ; src/agent_prompt.asm
 API ag_sections
 ; src/agent_loop.asm
-API ag_dequeue, ag_enqueue, ag_queue_clear
+API ag_dequeue, ag_enqueue, ag_queue_clear, ag_failure, ag_spent
 
 ; KSTR arena, object, "key", "value": put a constant string. Operands as for JSETS.
 %macro KSTR 4

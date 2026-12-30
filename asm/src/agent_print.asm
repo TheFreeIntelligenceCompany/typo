@@ -1,7 +1,6 @@
 ; Print and json modes: run_args in ../src/lib.rs after the agent is loaded, and input.rs
 ; (prompts, @file attachments).
 %include "src/agent.inc"
-API ag_spent
 
 LIMIT equ 16 * 1024 * 1024          ; most bytes of stdin or of one attachment
 
@@ -476,6 +475,11 @@ PRIV print_text
 PRIV outcome
     ENTER
     mov r12d, edi
+    cmp qword [ag_failure + STR.ptr], 0
+    je .saved
+    ERRLN "%s", qword [ag_failure + STR.ptr], qword [ag_failure + STR.len]
+    jmp .fail
+.saved:
     cmp qword [ag_spent], 0
     je .ran
     mov eax, 3
@@ -573,6 +577,8 @@ FUNC agent_run_print
     cmp qword [o_signal], 0
     jne .done
     cmp qword [ag_spent], 0
+    jne .done
+    cmp qword [ag_failure + STR.ptr], 0
     jne .done
     mov r14, [o_prompts + BUF.ptr]
     add r14, rbx

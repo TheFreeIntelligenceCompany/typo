@@ -737,7 +737,31 @@ FUNC tui_run
     mov rsi, [tmp + BUF.len]
     call tui_notice
 .no_problem:
+    call cfg_model_note
+    test rax, rax
+    jz .history
+    mov rdi, rax
+    mov rsi, rdx
+    call tui_notice
+.history:
     call tui_load_session
+    call sess_damage
+    test rax, rax
+    jz .whole
+    mov rdi, rax
+    mov rsi, rdx
+    call tui_notice
+.whole:
+    call sess_busy
+    test eax, eax
+    jz .ours
+    call sess_busy_text
+    mov rdi, rax
+    call err_text
+    mov rdi, rax
+    mov rsi, rdx
+    call tui_notice
+.ours:
     cmp qword [rbx + ARGS.file_args + BUF.len], 0
     je .enter
     LSTR rdi, rsi, "@file arguments are not attached in this build yet"

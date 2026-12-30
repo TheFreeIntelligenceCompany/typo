@@ -42,7 +42,7 @@ API smod_list, smod_env_value, smod_expand, smod_reset, smig_startup
 API sstore_fresh, sstore_load, sstore_free, sstore_header, sstore_read_header
 API sstore_append_entry, sstore_path, sstore_branch_from, sstore_timestamp_parse
 API sstore_check_cwd, sstore_project_dir, sstore_workspace, sstore_fork_of, g_sess
-API sstore_parse_line, sstore_migrate_root
+API sstore_lookup, sstore_parse_line, sstore_migrate_root
 
 ; src/session_proj.asm
 API sproj_user_text

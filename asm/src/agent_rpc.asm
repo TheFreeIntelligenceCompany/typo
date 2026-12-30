@@ -22,6 +22,7 @@ struc BASH
     .total  resq 1
     .utf    resq 8                  ; bytes of a character cut by a read
     .nutf   resq 1
+    .hold   resq 1                  ; keeps other Typos out of the session
 endstruc
 
 section .rodata
@@ -112,11 +113,42 @@ r_compact_arena: resb ARENA_size
 r_bash:     resb BASH_size * BASH_SLOTS
 r_chunk:    resb 65536
 r_exit:     resq 1
+r_signal:   resq 1                  ; the signal that ends us, or 0
+r_gone:     resq 1                  ; the client stopped reading after a signal
+r_pending:  resb BUF_size           ; results of shell commands that ended during a run, as lines
 r_held:     resb BUF_size           ; session changes that wait for the run to end, as lines
 
 section .text
 
 ; ---- output ----
+
+CLIENT_STALL equ 3000               ; milliseconds a client may read nothing after a signal
+
+; send: write a line, unless a signal ends us and nobody reads any more.  in rdi = node
+PRIV send
+    push rbx
+    mov rbx, rdi
+    mov rax, [r_signal]
+    test rax, rax
+    jz .write
+    cmp eax, 15                     ; as Pi: SIGTERM drops what was not written
+    je .out
+    cmp qword [r_gone], 0
+    jne .out
+    mov edi, 1
+    mov esi, 4                      ; POLLOUT
+    mov edx, CLIENT_STALL
+    call sys_poll1
+    test rax, rax
+    jg .write
+    mov qword [r_gone], 1
+    jmp .out
+.write:
+    mov rdi, rbx
+    call ag_line
+.out:
+    pop rbx
+    ret
 
 ; respond_to: write the response of a command.
 ; in  rdi = command node, rsi = data node or 0, rdx, rcx = error text or 0
@@ -173,7 +205,7 @@ PRIV respond_to
     JSETN rdi, rbx, "data", rax
 .send:
     mov rdi, rbx
-    call ag_line
+    call send
     lea rdi, [a_evt]
     call arena_reset
     LEAVE
@@ -206,12 +238,10 @@ PRIV history
     lea rdi, [a_evt]
     JSETN rdi, rbx, "command", rax
     ECHO "id"
-    mov rdi, r12
-    call ag_clone
     lea rdi, [a_evt]
-    JSETN rdi, rbx, "data", rax
+    JSETN rdi, rbx, "data", r12     ; not copied: a tree may be very deep
     mov rdi, rbx
-    call ag_line
+    call send
     lea rdi, [a_evt]
     call arena_reset
     LEAVE
@@ -274,8 +304,114 @@ PRIV new_obj
     jmp json_new_obj
 
 PRIV on_event                       ; rdi = context, rsi = event
-    mov rdi, rsi
-    jmp ag_line
+    ENTER
+    mov rbx, rsi
+    JSTR rbx, "type"
+    STREQ rax, rdx, "agent_settled"
+    jz .send
+    cmp qword [ag_failure + STR.ptr], 0
+    je .bash
+    call prompt_failure
+.bash:
+    call save_pending
+.send:
+    mov rdi, rbx
+    call send
+    LEAVE
+
+section .rodata
+failure_template: db '{"role":"assistant","content":[],"api":null,"provider":null,"model":null,'
+    db '"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,'
+    db '"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},'
+    db '"stopReason":"error","errorMessage":"","timestamp":0}'
+failure_template_len equ $ - failure_template
+section .text
+
+; prompt_failure: an accepted prompt that then failed. Pi's clients read that from an
+; assistant message; it is not stored.
+PRIV prompt_failure
+    ENTER 16
+    lea rdi, [a_evt]
+    lea rsi, [failure_template]
+    mov edx, failure_template_len
+    call json_parse
+    mov r12, rax
+%macro FROM_MODEL 2
+    JGET [ag_model], %2
+    test rax, rax
+    jz %%none
+    mov rdi, rax
+    call ag_clone
+    lea rdi, [a_evt]
+    JSETN rdi, r12, %1, rax
+%%none:
+%endmacro
+    FROM_MODEL "api", "api"
+    FROM_MODEL "provider", "provider"
+    FROM_MODEL "model", "id"
+    lea rdi, [a_evt]
+    JSETS rdi, r12, "errorMessage", [ag_failure + STR.ptr], [ag_failure + STR.len]
+    call time_now_ms
+    mov rbx, rax
+    lea rdi, [a_evt]
+    JSETI rdi, r12, "timestamp", rbx
+    EVENT "message_start"
+    mov r13, rax
+    mov rdi, r12
+    call ag_clone
+    lea rdi, [a_evt]
+    JSETN rdi, r13, "message", rax
+    mov rdi, r13
+    call send
+    EVENT "message_end"
+    mov r13, rax
+    lea rdi, [a_evt]
+    JSETN rdi, r13, "message", r12
+    mov rdi, r13
+    call send
+    ERRLN "%s", qword [ag_failure + STR.ptr], qword [ag_failure + STR.len]
+    LEAVE
+
+; save_pending: record the shell commands that ended during the run: the results of its tool
+; calls had to follow the calls.
+PRIV save_pending
+    ENTER 24
+    lea rdi, [arena_tmp]
+    call arena_mark
+    mov [L(0)], rax
+    mov [L(8)], rdx
+    xor ebx, ebx                    ; bytes done
+.next:
+    mov r12, [r_pending + BUF.ptr]
+    add r12, rbx
+    mov r13, [r_pending + BUF.len]
+    sub r13, rbx
+    jz .out
+    mov rdi, r12
+    mov rsi, r13
+    mov dl, 10
+    call str_find_byte
+    mov r13, rax
+    lea rbx, [rbx + rax + 1]
+    lea rdi, [arena_tmp]
+    mov rsi, r12
+    mov rdx, r13
+    call json_parse
+    mov rdi, rax
+    call sess_append_message
+    test rax, rax
+    jns .next
+    mov rdi, rax
+    call err_text
+    ERRLN "Could not save bash result: %s", rax, rdx
+    jmp .next
+.out:
+    mov qword [r_pending + BUF.len], 0
+    lea rdi, [arena_tmp]
+    mov rsi, [L(0)]
+    mov rdx, [L(8)]
+    call arena_release
+    LEAVE
 
 ; ---- commands ----
 ; Each is called with rdi = command object and r_cmd set to it.
@@ -553,6 +689,8 @@ PRIV cmd_cycle_level
     mov rdi, rax
     mov rsi, rdx
     call agent_set_thinking
+    test rax, rax
+    js .failed
     call new_obj
     mov r12, rax
     call agent_thinking
@@ -562,6 +700,10 @@ PRIV cmd_cycle_level
     JSETS rdi, r12, "level", r13, r14
     mov rdi, r12
     call ok
+    LEAVE
+.failed:
+    mov rdi, rax
+    call fail_code
     LEAVE
 .none:
     lea rdi, [r_arena]
@@ -649,9 +791,15 @@ PRIV cmd_set_model
 .found:
     mov rdi, rbx
     call agent_set_model
+    test rax, rax
+    js .failed
     call agent_model
     mov rdi, rax
     call ok
+    jmp .out
+.failed:
+    mov rdi, rax
+    call fail_code
     jmp .out
 .missing:
     mov qword [r_line + BUF.len], 0
@@ -729,6 +877,8 @@ PRIV cmd_cycle_model
 .take:
     mov rdi, rbx
     call agent_set_model
+    test rax, rax
+    js .failed
     call new_obj
     mov r12, rax
     lea rdi, [r_arena]
@@ -745,6 +895,10 @@ PRIV cmd_cycle_model
     JSETB rdi, r12, "isScoped", 0
     mov rdi, r12
     call ok
+    jmp .out
+.failed:
+    mov rdi, rax
+    call fail_code
     jmp .out
 .none:
     lea rdi, [r_arena]
@@ -1095,85 +1249,17 @@ PRIV cmd_get_entries
     call fail
     LEAVE
 
-; tree: {leafId, tree: [{entry, children}]}. Entries name their parent; one whose parent
-; is not in the file is a root.
 PRIV cmd_get_tree
-    ENTER 48
-    lea rdi, [r_arena]
-    call json_new_arr
-    mov r12, rax                    ; roots
-    lea rdi, [r_arena]
-    call json_new_obj
-    mov r13, rax                    ; id -> children array
-    call sess_entries
-    test rax, rax
-    jle .send
-    mov rbx, [rax + JN.ptr]
-.next:
-    test rbx, rbx
-    jz .send
-    call new_obj
-    mov r14, rax                    ; {entry, children}
-    lea rdi, [r_arena]
-    mov rsi, rbx
-    call json_clone
-    lea rdi, [r_arena]
-    JSETN rdi, r14, "entry", rax
-    lea rdi, [r_arena]
-    call json_new_arr
-    mov r15, rax
-    lea rdi, [r_arena]
-    JSETN rdi, r14, "children", r15
-    mov rax, r12
-    mov [L(0)], rax
-    JSTR rbx, "parentId"
-    test rax, rax
-    jz .attach
-    mov rdi, r13
-    mov rsi, rax
-    call json_get
-    test rax, rax
-    jz .attach
-    ; the value of a member is a text node holding the array's address
-    mov rdi, rax
-    call json_str
-    mov rax, [rax]
-    mov [L(0)], rax
-.attach:
-    mov rdi, [L(0)]
-    mov rsi, r14
-    call json_push
-    JSTR rbx, "id"
-    test rax, rax
-    jz .step
-    mov [L(8)], rax
-    mov [L(16)], rdx
-    lea rdi, [r_arena]
-    mov esi, 8
-    call arena_alloc
-    mov [rax], r15
-    mov [L(24)], rax
-    lea rdi, [r_arena]
-    mov rsi, rax
-    mov edx, 8
-    call json_new_str
-    mov r8, rax
-    lea rdi, [r_arena]
-    mov rsi, r13
-    mov rdx, [L(8)]
-    mov rcx, [L(16)]
-    call json_set
-.step:
-    mov rbx, [rbx + JN.next]
-    jmp .next
-.send:
+    ENTER
     call new_obj
     mov r14, rax
     call leaf_node
     lea rdi, [r_arena]
     JSETN rdi, r14, "leafId", rax
     lea rdi, [r_arena]
-    JSETN rdi, r14, "tree", r12
+    call sess_tree
+    lea rdi, [r_arena]
+    JSETN rdi, r14, "tree", rax
     mov rdi, r14
     call history
     LEAVE
@@ -1243,18 +1329,21 @@ PRIV queue_mode
     FAIL "Invalid queue mode"
     LEAVE
 .all:
-    mov byte [r13], 1
+    mov ebx, 1
     jmp .save
 .one:
-    mov byte [r13], 0
+    xor ebx, ebx
 .save:
     JGET r12, "mode"
     mov rdx, rax
     mov rdi, r14
     mov rsi, r15
     call cfg_save
-    xor edi, edi
-    call ok
+    test rax, rax
+    js .answer
+    mov [r13], bl
+.answer:
+    call reply_result
     LEAVE
 
 PRIV cmd_steering_mode
@@ -1325,12 +1414,7 @@ PRIV enabled
     cmp byte [rax + JN.type], JT_BOOL
     jne .bad
     movzx ebx, byte [rax + JN.flag]
-    mov [r13], bl
-    lea rdi, [r_arena]
-    mov rsi, [ag_settings]
-    mov rdx, r14
-    mov rcx, r15
-    mov rdi, rsi
+    mov rdi, [ag_settings]
     mov rsi, r14
     mov rdx, r15
     call json_get
@@ -1352,8 +1436,11 @@ PRIV enabled
     mov rsi, r15
     mov rdx, r12
     call cfg_save
-    xor edi, edi
-    call ok
+    test rax, rax
+    js .answer
+    mov [r13], bl
+.answer:
+    call reply_result
     LEAVE
 .bad:
     FAIL "Expected enabled to be a boolean"
@@ -1370,9 +1457,17 @@ PRIV cmd_auto_retry
 
 ; ---- session changes ----
 
-; after_run: a session change during a run stops the run and is carried out once the
-; results are recorded.
+; after_run: a session change stops the run and the shell commands and is carried out once
+; their results are recorded.
 PRIV after_run
+    sub rsp, 8
+    call kill_bash
+    call hold_command
+    add rsp, 8
+    ret
+
+; hold_command: stop the run and keep the current command until it has ended
+PRIV hold_command
     sub rsp, 8
     lea rdi, [r_held]
     mov rsi, [r_cmd]
@@ -1385,8 +1480,9 @@ PRIV after_run
     ret
 
 %macro IDLE_ONLY 0
-    cmp qword [ag_busyq], 0
-    je %%idle
+    call any_bash
+    or rax, [ag_busyq]
+    jz %%idle
     call after_run
     LEAVE
 %%idle:
@@ -1581,7 +1677,11 @@ PRIV compact_done                   ; rdi = context, rsi = result node or 0
 PRIV cmd_compact
     ENTER
     mov r12, rdi
-    IDLE_ONLY
+    cmp qword [ag_busyq], 0
+    je .idle
+    call hold_command
+    LEAVE
+.idle:
     lea rdi, [r_compact_arena]
     call arena_reset
     lea rdi, [r_compact_arena]
@@ -1770,13 +1870,34 @@ PRIV bash_finish
     lea rdi, [r_arena]
     JSETN rdi, r14, "excludeFromContext", rax
 .record:
+    xor eax, eax
+    cmp qword [ag_busyq], 0
+    je .now
+    lea rdi, [r_pending]
+    mov rsi, r14
+    call json_write
+    lea rdi, [r_pending]
+    mov esi, 10
+    call buf_byte
+    jmp .recorded
+.now:
     mov rdi, r14
     call sess_append_message
-    mov rdi, [r12 + BASH.cmd]
-    mov rsi, r13
+.recorded:
     xor edx, edx
     xor ecx, ecx
+    test rax, rax
+    jns .respond
+    mov rdi, rax
+    call err_text
+    mov rcx, rdx
+    mov rdx, rax
+.respond:
+    mov rdi, [r12 + BASH.cmd]
+    mov rsi, r13
     call respond_to
+    lea rdi, [r12 + BASH.hold]
+    call sess_unhold
     mov qword [r12 + BASH.used], 0
     lea rdi, [r12 + BASH.out]
     call buf_free
@@ -1904,6 +2025,12 @@ PRIV cmd_bash
     jz .no_command
     mov r13, rax
     mov r14, rdx
+    mov rdi, rax
+    mov rsi, rdx
+    xor edx, edx
+    call str_find_byte
+    test rax, rax
+    jns .nul
     lea r15, [r_bash]
     mov ebx, BASH_SLOTS
 .slot:
@@ -1919,6 +2046,10 @@ PRIV cmd_bash
     mov esi, BASH_size
     call mem_zero
     mov qword [r15 + BASH.fd], -1
+    call sess_hold
+    test rax, rax
+    js .refused
+    mov [r15 + BASH.hold], rax
     lea rdi, [r15 + BASH.arena]
     mov rsi, r12
     call json_clone
@@ -1961,8 +2092,18 @@ PRIV cmd_bash
     call loop_child_add
     LEAVE
 .spawn_failed:
+    mov rbx, rax
+    lea rdi, [r15 + BASH.arena]
+    call arena_free
+    lea rdi, [r15 + BASH.hold]
+    call sess_unhold
+    mov rax, rbx
+.refused:
     mov rdi, rax
     call fail_code
+    LEAVE
+.nul:
+    FAIL "nul byte found in provided data"
     LEAVE
 .no_command:
     FAIL "Expected shell command"
@@ -2131,7 +2272,21 @@ PRIV lines
 .out:
     LEAVE
 
-; any_bash: out eax = 1 while a shell command runs
+; stopping_bash: out eax != 0 while a shell command that was told to stop still runs
+PRIV stopping_bash
+    lea rcx, [r_bash]
+    mov edx, BASH_SLOTS
+    xor eax, eax
+.next:
+    mov r8, [rcx + BASH.used]
+    and r8, [rcx + BASH.cancel]
+    or rax, r8
+    add rcx, BASH_size
+    dec edx
+    jnz .next
+    ret
+
+; any_bash: out eax != 0 while a shell command runs
 PRIV any_bash
     lea rcx, [r_bash]
     mov edx, BASH_SLOTS
@@ -2165,24 +2320,43 @@ PRIV on_stdin                       ; rdi = context, esi = events, edx = fd
     mov qword [r_exit], 1
     jmp .out
 .end:
-    xor edi, edi
-    call loop_fd_del
-    mov qword [r_eof], 1
     mov edi, 1
     call lines
-    ; the client is gone: stop the run and the shell commands, then leave once ended
-    call kill_bash
-    call agent_abort
+    call leave
 .out:
     LEAVE
+
+; leave: no more commands: stop the run and the shell commands, then end once both have
+PRIV leave
+    sub rsp, 8
+    cmp qword [r_eof], 0
+    jne .stop
+    mov qword [r_eof], 1
+    xor edi, edi
+    call loop_fd_del
+.stop:
+    call kill_bash
+    call agent_abort
+    add rsp, 8
+    ret
 
 PRIV nothing
     ret
 
 PRIV on_signal                      ; rdi = context, esi = signal
+    cmp qword [r_signal], 0
+    jne .again
+    mov eax, esi
+    mov [r_signal], rax
+    jmp leave                       ; what was cut off is recorded before we end
+.again:
     sub rsp, 8
     lea edi, [rsi + 128]
     call sys_exit
+
+section .rodata
+end_signals: db 1, 2, 3, 15, 0      ; SIGHUP, SIGINT, SIGQUIT, SIGTERM
+section .text
 
 ; held_command: carry out the first session change that waited.  out eax = 1 when there was one
 PRIV held_command
@@ -2208,28 +2382,50 @@ PRIV held_command
     pop rbx
     ret
 
+; own_folder: a folder for sessions that the user named has to exist before the first command.
+; in  rdi = ARGS*       out rax = 0 / error
+PRIV own_folder
+    sub rsp, 8
+    xor eax, eax
+    cmp qword [rdi + ARGS.session_dir + STR.len], 0
+    je .out
+    call sess_file
+    test rax, rax
+    jz .out
+    mov rdi, rax
+    mov rsi, rdx
+    call path_dir
+    mov rdi, rax
+    mov rsi, rdx
+    mov edx, 0o777
+    call dir_make_all
+.out:
+    add rsp, 8
+    ret
+
 ; agent_run_rpc: serve until stdin ends and nothing is running.
 ; in  rdi = ARGS*       out eax = exit code
 FUNC agent_run_rpc
     ENTER
+    mov r12, rdi
     call agent_init
     test rax, rax
     js .report
     lea rdi, [on_event]
     xor esi, esi
     call agent_subscribe
-    mov edi, 1
+    mov rdi, r12
+    call own_folder
+    JERR .report
+    lea rbx, [end_signals]
+.signal:
+    movzx edi, byte [rbx]
     lea rsi, [on_signal]
     xor edx, edx
     call loop_signal_add
-    mov edi, 2
-    lea rsi, [on_signal]
-    xor edx, edx
-    call loop_signal_add
-    mov edi, 15
-    lea rsi, [on_signal]
-    xor edx, edx
-    call loop_signal_add
+    inc rbx
+    cmp byte [rbx], 0
+    jne .signal
     xor edi, edi
     mov esi, 1
     lea rdx, [on_stdin]
@@ -2242,6 +2438,9 @@ FUNC agent_run_rpc
     jne .served
     cmp qword [ag_idle], 0
     je .wait
+    call stopping_bash
+    test eax, eax
+    jnz .wait
     call held_command
     test eax, eax
     jnz .serve
@@ -2258,6 +2457,11 @@ FUNC agent_run_rpc
     jmp .serve
 .served:
     mov eax, [r_exit]
+    mov ecx, [r_signal]
+    test ecx, ecx
+    jz .out
+    lea eax, [rcx + 128]
+.out:
     LEAVE
 .report:
     mov rdi, rax

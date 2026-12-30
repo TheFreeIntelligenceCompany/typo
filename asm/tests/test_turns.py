@@ -134,7 +134,7 @@ def test_rpc_answers(case):
 
 def test_rpc_answers_without_a_server(case):
     """The same when both turns fail because nothing listens."""
-    rpc_answers(turns.sides(case, **CLOSED))
+    rpc_answers(turns.sides(case, **turns.CLOSED))
 
 
 def rpc_answers(both):
@@ -322,11 +322,6 @@ def test_unenforceable_rules_stop_the_tools(case):
             os.remove(path)
 
 
-# A closed port: the request fails at once in both programs, with the session written and the
-# exit code set. What these tests show does not depend on a model.
-CLOSED = {"url": "http://127.0.0.1:9", "settings": {"retry": {"enabled": False}}}
-
-
 def test_flags_in_a_turn(case):
     """Command lines of -p and json mode: the answer, the exit code and what the session keeps."""
     flags(case, turns.sides(case))
@@ -334,7 +329,7 @@ def test_flags_in_a_turn(case):
 
 def test_flags_without_a_server(case):
     """The same command lines when nothing listens: prompt, model, tools and session."""
-    flags(case, turns.sides(case, **CLOSED))
+    flags(case, turns.sides(case, **turns.CLOSED))
 
 
 def flags(case, both):
@@ -391,7 +386,7 @@ def test_session_flags_in_a_turn(case):
 
 
 def test_session_flags_without_a_server(case):
-    session_flags(turns.sides(case, **CLOSED))
+    session_flags(turns.sides(case, **turns.CLOSED))
 
 
 def session_flags(both):

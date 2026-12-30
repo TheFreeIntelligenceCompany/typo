@@ -1541,10 +1541,8 @@ FUNC json_clone
 ; Writer
 ; ---------------------------------------------------------------------------
 
-; json_write: append a tree as compact JSON.
-; in  rdi = BUF*, rsi = node or 0 (null)
-; out rax = 0, or -E_JSON_DEPTH beyond JSON_MAX_WRITE nested containers (the text is
-;     then incomplete)
+; json_write: append a tree as compact JSON, however deep it is nested.
+; in  rdi = BUF*, rsi = node or 0 (null)      out rax = 0
 FUNC json_write
     mov rdx, -1
     jmp write_root
@@ -1553,79 +1551,77 @@ FUNC json_write
 ; in  rdi = BUF*, rsi = node or 0, edx = spaces per level       out as json_write
 FUNC json_write_pretty
 PRIV write_root
-    ENTER 16
+    ENTER BUF_size + 8
     mov r12, rdi                    ; buffer
     mov r13, rdx                    ; spaces per level, -1 compact
-    xor r14d, r14d                  ; depth
     mov rbx, rsi
-    call write_node
-    LEAVE
-
-; write_node: in rbx = node or 0; r12, r13, r14 as in write_root  out rax = 0 / error
-; keeps rbx
-PRIV write_node
+    xor r14d, r14d                  ; depth
+    xor r15d, r15d                  ; type of the container that is open
+    mov [L(BUF.ptr)], r15           ; the nodes of the open containers
+    mov [L(BUF.len)], r15
+    mov [L(BUF.cap)], r15
+.node:
+    xor eax, eax
     test rbx, rbx
     jz .null
-    movzx eax, byte [rbx + JN.type]
-    cmp al, JT_STR
-    je .string
+    mov al, [rbx + JN.type]
     cmp al, JT_ARR
     jae .container
     cmp al, JT_NUM
+    ja .string
     je .number
-    cmp al, JT_BOOL
-    je .bool
-.null:
-    LSTR rsi, rdx, "null"
-    jmp .raw
-.bool:
+    test al, al
+    jz .null
     LSTR rsi, rdx, "true"
     cmp byte [rbx + JN.flag], 0
     jne .raw
     LSTR rsi, rdx, "false"
+    jmp .raw
+.null:
+    LSTR rsi, rdx, "null"
     jmp .raw
 .number:
     mov rsi, [rbx + JN.ptr]
     mov rdx, [rbx + JN.len]
 .raw:
     mov rdi, r12
-    sub rsp, 8
     call buf_append
-    add rsp, 8
-    xor eax, eax
-    ret
+    jmp .after
 .string:
     mov rdi, r12
     mov rsi, [rbx + JN.ptr]
     mov rdx, [rbx + JN.len]
-    sub rsp, 8
     call json_write_str
-    add rsp, 8
-    xor eax, eax
-    ret
+    jmp .after
 .container:
-    cmp r14, JSON_MAX_WRITE
-    jae .deep
-    push rbx
-    push r15
-    sub rsp, 8
-    xor r15d, r15d
-    cmp al, JT_OBJ
-    sete r15b                       ; 1 for objects
     mov esi, '['
-    mov ecx, '{'
-    test r15d, r15d
-    cmovnz esi, ecx
+    cmp al, JT_ARR
+    je .open
+    mov esi, '{'
+.open:
+    push rax
+    push rax
     mov rdi, r12
     call buf_byte
-    mov rbx, [rbx + JN.ptr]
-    test rbx, rbx
-    jz .close
+    pop rax
+    pop rax
+    cmp qword [rbx + JN.ptr], 0
+    je .close                       ; al = its type
+    mov r15d, eax
+    push rbx
+    push rbx
+    lea rdi, [L(0)]
+    mov rsi, rsp
+    mov edx, 8
+    call buf_append
+    pop rbx
+    pop rbx
     inc r14
+    mov rbx, [rbx + JN.ptr]
 .child:
     call write_line
-    test r15d, r15d
-    jz .value
+    cmp r15d, JT_OBJ
+    jne .node
     mov rdi, r12
     mov rsi, [rbx + JN.key]
     mov rdx, [rbx + JN.klen]
@@ -1634,14 +1630,22 @@ PRIV write_node
     mov esi, ':'
     call buf_byte
     test r13, r13
-    js .value
+    js .node
     mov rdi, r12
     mov esi, ' '
     call buf_byte
-.value:
-    call write_node
-    test rax, rax
-    jnz .out
+    jmp .node
+.close:
+    mov esi, ']'
+    cmp al, JT_ARR
+    je .closed
+    mov esi, '}'
+.closed:
+    mov rdi, r12
+    call buf_byte
+.after:                             ; rbx is written: its neighbour, or the end of its container
+    test r14, r14
+    jz .done
     mov rbx, [rbx + JN.next]
     test rbx, rbx
     jz .last
@@ -1652,22 +1656,23 @@ PRIV write_node
 .last:
     dec r14
     call write_line
-.close:
-    mov esi, ']'
-    mov ecx, '}'
-    test r15d, r15d
-    cmovnz esi, ecx
-    mov rdi, r12
-    call buf_byte
+    mov rax, [L(BUF.ptr)]
+    mov rbx, [rax + r14 * 8]
+    lea rcx, [r14 * 8]
+    mov [L(BUF.len)], rcx
+    movzx r15d, byte [rbx + JN.type]
+    mov eax, r15d
+    test r14, r14
+    jz .close
+    mov rcx, [L(BUF.ptr)]
+    mov rcx, [rcx + r14 * 8 - 8]
+    movzx r15d, byte [rcx + JN.type]
+    jmp .close
+.done:
+    lea rdi, [L(0)]
+    call buf_free
     xor eax, eax
-.out:
-    add rsp, 8
-    pop r15
-    pop rbx
-    ret
-.deep:
-    mov rax, -E_JSON_DEPTH
-    ret
+    LEAVE
 
 ; write_line: line break and indentation of the pretty form, nothing in the compact form
 PRIV write_line

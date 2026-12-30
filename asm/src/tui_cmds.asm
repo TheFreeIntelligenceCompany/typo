@@ -4,6 +4,7 @@
 ; user_bash.rs, events.rs.
 %include "inc/typo.inc"
 %include "src/tui.inc"
+API ag_failure
 
 SHELL_KEEP  equ 50 * 1024
 LIST_ROWS   equ 5
@@ -30,6 +31,7 @@ held:            resb BUF_size      ; a mistyped command that Enter would send
 shell_pid:       resq 1
 shell_fd:        resq 1             ; -1 closed
 shell_blk:       resq 1
+shell_hold:      resq 1             ; keeps other Typos out of the session meanwhile
 shell_status:    resq 1
 shell_exited:    resq 1
 shell_killed:    resq 1
@@ -513,6 +515,21 @@ FUNC tui_on_event
     mov qword [cur_think], 0
     jmp .done
 .n2:
+    IS "agent_settled"
+    jz .n2b
+    cmp qword [ag_failure + STR.ptr], 0
+    je .done
+    ; the run could not be saved, so it ended without agent_end
+    xor edi, edi
+    call set_busy
+    mov qword [cur_answer], 0
+    mov qword [cur_think], 0
+    mov edi, BK_ERROR
+    mov rsi, [ag_failure + STR.ptr]
+    mov rdx, [ag_failure + STR.len]
+    call add_block
+    jmp .done
+.n2b:
     IS "message_start"
     jz .n3
     mov qword [cur_answer], 0
@@ -1001,6 +1018,8 @@ PRIV shell_drop
     call shell_close
     mov qword [shell_blk], 0
     mov qword [shell_pid], 0
+    lea rdi, [shell_hold]
+    call sess_unhold
 .done:
     LEAVE
 
@@ -1154,8 +1173,17 @@ PRIV shell_finish
     call json_set_bool
     mov rdi, r13
     call sess_append_message
+    mov r13, rax
+    lea rdi, [shell_hold]
+    call sess_unhold
     lea rdi, [ev_arena]
     call arena_reset
+    test r13, r13
+    jns .noted
+    mov rdi, r13
+    LSTR rsi, rdx, "Saving the output"
+    call fail
+.noted:
     ; the note on the screen is not output
     test r12d, r12d
     jz .shown
@@ -1205,6 +1233,10 @@ PRIV shell_start
     call add_block
     LEAVE
 .free:
+    call sess_hold
+    test rax, rax
+    js .failed
+    mov [shell_hold], rax
     mov qword [shell_cmd + BUF.len], 0
     lea rdi, [shell_cmd]
     mov rsi, rbx
@@ -1267,7 +1299,10 @@ PRIV shell_start
     call tui_dirty
     LEAVE
 .failed:
-    mov rdi, rax
+    mov rbx, rax
+    lea rdi, [shell_hold]
+    call sess_unhold
+    mov rdi, rbx
     LSTR rsi, rdx, "Running a command"
     call fail
     LEAVE

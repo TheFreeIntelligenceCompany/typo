@@ -173,8 +173,8 @@ def test_depth(case):
     actual = core_errors(case, limits)
     same(actual, rust_errors(case, limits), "depth")
     assert actual[0] is None and actual[-1] is not None, actual
-    same(case.core("json-deep", "2048").out, b"ok", "write 2048 levels")
-    assert case.core("json-deep", "2049").out.startswith(b"error: ")
+    for levels in ("1", "2049", "300000"):
+        same(case.core("json-deep", levels).out, b"ok", f"write {levels} levels")
 
 
 def test_very_large(case):

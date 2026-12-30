@@ -288,9 +288,10 @@ FUNC agent_thinking
 .out:
     ret
 
-; record_model / record_thinking: append the session entry of a change.
+; record_model / record_thinking: append the session entry of a change.  out rax < 0 = error
 PRIV record_model
     ENTER
+    xor eax, eax
     mov r12, [ag_model]
     test r12, r12
     jz .out
@@ -333,7 +334,7 @@ PRIV emit_level
     LEAVE
 
 ; agent_set_thinking: clamp to the model, keep, record and tell.
-; in  rdi, rsi = level      out rax = 0
+; in  rdi, rsi = level      out rax = 0 / error, nothing is changed then
 FUNC agent_set_thinking
     ENTER
     mov rdx, rsi
@@ -349,12 +350,20 @@ FUNC agent_set_thinking
     call str_eq
     test eax, eax
     jnz .out
+    mov rbx, [ag_think + STR.ptr]
+    mov r14, [ag_think + STR.len]
     mov [ag_think + STR.ptr], r12
     mov [ag_think + STR.len], r13
     call record_thinking
+    test rax, rax
+    js .failed
     call emit_level
 .out:
     xor eax, eax
+    LEAVE
+.failed:
+    mov [ag_think + STR.ptr], rbx
+    mov [ag_think + STR.len], r14
     LEAVE
 
 ; agent_set_model: in rdi = model node      out rax = 0 / error
@@ -363,15 +372,21 @@ FUNC agent_set_model
     mov rsi, rdi
     lea rdi, [arena_perm]
     call json_clone
+    mov rbx, [ag_model]
     mov [ag_model], rax
     call record_model
+    test rax, rax
+    js .failed
+    xor eax, eax
     mov rdi, [ag_think + STR.ptr]
     mov rsi, [ag_think + STR.len]
     test rdi, rdi
     jz .out
     call agent_set_thinking
 .out:
-    xor eax, eax
+    LEAVE
+.failed:
+    mov [ag_model], rbx
     LEAVE
 
 ; agent_toolset_add: in rdi = TOOLSET*, which stays valid     out rax = 0 / -E_TOOBIG
@@ -601,15 +616,24 @@ FUNC agent_session_changed
     call load_session
     LEAVE
 
-; saved_thinking: the last thinking_level_change of the session.
-; out rax, rdx = level, 0 when there is none
+; saved_thinking: what the session of a start or switch already holds.
+; out rax, rdx = level of the last thinking_level_change on the branch, 0 = no level;
+;     ecx = 1 when the branch has such an entry, r8d = 1 when it has messages
 PRIV saved_thinking
-    ENTER
+    ENTER 32
     xor r12d, r12d
     xor r13d, r13d
-    call sess_entries
-    test rax, rax
-    jle .out
+    xor r14d, r14d
+    lea rdi, [arena_tmp]
+    call arena_mark
+    mov [L(0)], rax
+    mov [L(8)], rdx
+    lea rdi, [arena_tmp]
+    call sess_context
+    cmp qword [rax + JN.len], 0
+    setne r15b
+    lea rdi, [arena_tmp]
+    call sess_branch
     mov rbx, [rax + JN.ptr]
 .next:
     test rbx, rbx
@@ -617,44 +641,30 @@ PRIV saved_thinking
     JSTR rbx, "type"
     STREQ rax, rdx, "thinking_level_change"
     jz .skip
+    mov r14d, 1
     JSTR rbx, "thinkingLevel"
-    test rax, rax
-    jz .skip
     mov r12, rax
     mov r13, rdx
 .skip:
     mov rbx, [rbx + JN.next]
     jmp .next
 .out:
+    test r12, r12
+    jz .release
+    lea rdi, [arena_perm]
+    mov rsi, r12
+    mov rdx, r13
+    call arena_dup
+    mov r12, rax
+.release:
+    lea rdi, [arena_tmp]
+    mov rsi, [L(0)]
+    mov rdx, [L(8)]
+    call arena_release
     mov rax, r12
     mov rdx, r13
-    LEAVE
-
-; has_entry: does the session hold an entry of a type?  in rdi, rsi  out eax
-PRIV has_entry
-    ENTER
-    mov r12, rdi
-    mov r13, rsi
-    call sess_entries
-    test rax, rax
-    jle .no
-    mov rbx, [rax + JN.ptr]
-.next:
-    test rbx, rbx
-    jz .no
-    JSTR rbx, "type"
-    mov rdi, rax
-    mov rsi, rdx
-    mov rdx, r12
-    mov rcx, r13
-    call str_eq
-    test eax, eax
-    jnz .out
-    mov rbx, [rbx + JN.next]
-    jmp .next
-.no:
-    xor eax, eax
-.out:
+    mov ecx, r14d
+    movzx r8d, r15b
     LEAVE
 
 ; ---- tool selection ----
@@ -1030,7 +1040,11 @@ PRIV permission
 ; load_session: folder, settings, model and level of the open session.
 ; out rax = 0 / error
 PRIV load_session
-    ENTER
+    ENTER 32
+    %define .saved    L(0)
+    %define .entry    L(16)
+    %define .existing L(20)
+    %define .flagged  L(24)         ; the command line gives the level
     ; the folder of the session, or ours
     call sess_header
     test rax, rax
@@ -1077,17 +1091,38 @@ PRIV load_session
     call json_clone
     mov [ag_model], rax
 .level:
-    ; --thinking, else what the session holds, else the setting, else medium
+    ; --thinking, --model x:level, what the session holds, the setting, medium
+    call saved_thinking
+    mov [.saved + STR.ptr], rax
+    mov [.saved + STR.len], rdx
+    mov [.entry], ecx
+    mov [.existing], r8d
+    mov dword [.flagged], 0
     mov r12, [ag_args]
     mov r13, [r12 + ARGS.thinking + STR.ptr]
     mov r14, [r12 + ARGS.thinking + STR.len]
     test r13, r13
-    jnz .clamp
-    call saved_thinking
+    jnz .flag
+    cmp qword [ag_model], 0
+    je .stored
+    call cfg_model_level
     mov r13, rax
     mov r14, rdx
     test rax, rax
+    jz .stored
+    cmp qword [r12 + ARGS.model + STR.ptr], 0
+    je .clamp
+.flag:
+    mov dword [.flagged], 1
+    jmp .clamp
+.stored:
+    cmp dword [.existing], 0
+    je .setting
+    mov r13, [.saved + STR.ptr]
+    mov r14, [.saved + STR.len]
+    test r13, r13
     jnz .clamp
+.setting:
     JSTR [ag_settings], "defaultThinkingLevel"
     mov r13, rax
     mov r14, rdx
@@ -1105,22 +1140,40 @@ PRIV load_session
 .level_set:
     mov [ag_think + STR.ptr], rax
     mov [ag_think + STR.len], rdx
-    ; a new session records its model and level, as the Rust version does
-    LSTR rdi, rsi, "model_change"
-    call has_entry
-    test eax, eax
-    jnz .level_entry
+    ; a new session records its model and level; one that is continued only a level that
+    ; the command line changes or that it never had
+    cmp dword [.existing], 0
+    jne .continued
     call record_model
-.level_entry:
-    LSTR rdi, rsi, "thinking_level_change"
-    call has_entry
+    test rax, rax
+    js .out
+    jmp .record
+.continued:
+    cmp dword [.entry], 0
+    je .record
+    cmp dword [.flagged], 0
+    je .loaded
+    cmp qword [ag_model], 0
+    je .loaded
+    mov rdi, [ag_think + STR.ptr]
+    mov rsi, [ag_think + STR.len]
+    mov rdx, [.saved + STR.ptr]
+    mov rcx, [.saved + STR.len]
+    call str_eq
     test eax, eax
     jnz .loaded
+.record:
     call record_thinking
+    test rax, rax
+    js .out
 .loaded:
     xor eax, eax
 .out:
     LEAVE
+    %undef .saved
+    %undef .entry
+    %undef .existing
+    %undef .flagged
 
 ; agent_init: after sess_open: settings, model, level, tools and optional parts. The
 ; session and the modes both call it: a second call does nothing.

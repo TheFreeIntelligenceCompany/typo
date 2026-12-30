@@ -118,6 +118,8 @@ API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = 
                                     ; pattern. out rax = model node or 0
 API cfg_models_error             ; out rax, rdx = why models.json was not used, or 0, 0
 API cfg_model_level              ; out rax, rdx = level written with the chosen model or 0, 0
+API cfg_model_note               ; out rax, rdx = why a continued session has another model
+                                    ; or 0, 0 (told in the terminal only)
 API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest
 API cfg_model_pick               ; in rdi = ARGS*: flags, session, default, then first
                                     ; usable. out rax = model node or -E_MSG
@@ -147,6 +149,13 @@ API sess_context                 ; in rdi = ARENA*. out rax = array node of the 
 API sess_append_message          ; in rdi = message node. out rax, rdx = entry id
 API sess_append                  ; in rdi = entry node without id, parentId, timestamp.
                                     ; out rax, rdx = entry id
+API sess_hold                    ; keep other Typos from writing into the open session. out
+                                    ; rax = token, 0 = nothing to hold, -E_MSG = one is at work
+API sess_unhold                  ; in rdi = &token, which is cleared
+API sess_busy                    ; out eax = 1 while another Typo works in the session
+API sess_busy_text               ; out rax = -E_MSG with the words for it
+API sess_tree                    ; in rdi = ARENA*. out rax = array node for get_tree; it
+                                    ; refers to the session's nodes: write it at once
 API sess_navigate                ; in rdi, rsi = entry id. out rax = 0 / error
 API sess_stats                   ; in rdi = ARENA*. out rax = node as get_session_stats
 API sess_list                    ; in rdi = ARENA*, rsi = ARGS*, edx = 1 for all folders.

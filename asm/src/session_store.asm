@@ -321,8 +321,8 @@ PRIV add_entry
     pop rbx
     ret
 
-; lookup: the wrapper of an id.  in rdi = SESS*, rsi = id node  out rax = wrapper or 0
-PRIV lookup
+; sstore_lookup: the wrapper of an id.  in rdi = SESS*, rsi = id node  out rax = wrapper or 0
+FUNC sstore_lookup
     ENTER BUF_size + 8
     mov rbx, rdi
     mov r12, rsi
@@ -360,7 +360,7 @@ FUNC sstore_path
     jz .unmark
     mov rdi, rbx
     mov rsi, r12
-    call lookup
+    call sstore_lookup
     test rax, rax
     jz .unmark
     cmp byte [rax + JN.flag], 0
@@ -386,7 +386,7 @@ FUNC sstore_path
     JGET r14, "id"
     mov rdi, rbx
     mov rsi, rax
-    call lookup
+    call sstore_lookup
     test rax, rax
     jz .skip
     mov byte [rax + JN.flag], 0
@@ -1114,7 +1114,7 @@ PRIV flush
     call only_renames
     test eax, eax
     jnz .open
-    ERRF "Another Typo is still working in this session. When it is done, open it again with /resume. To go on now, use /new, or start Typo with --fork to work in a copy."
+    call sess_busy_text
     jmp .out
 .open:
     mov rdi, [rbx + SESS.path + STR.ptr]
@@ -1218,33 +1218,215 @@ PRIV flush
 .out:
     LEAVE
 
-; sstore_busy: is another Typo working in the session at this moment?  It holds a flock on
-; <agent>/working/<hash of the path>, as session.rs does.
-; in  rdi, rsi = session path       out eax
+; Who works in a session holds a flock on <agent>/working/<hash of the path>, as session.rs
+; does, so that a second Typo writes nothing into it. One hold of this process serves the
+; run and every shell command in the same session.
+MAX_HOLDS equ 8                     ; a run and the shell commands of one or more sessions
+struc HOLD
+    .users  resq 1                  ; 0 = free row
+    .hash   resq 1
+    .fd     resq 1
+endstruc
+section .bss
+alignb 8
+holds:      resb HOLD_size * MAX_HOLDS
+section .text
+
+; held: the row with a hash.  in rax = hash      out rax = HOLD* or 0
+PRIV held
+    lea rcx, [holds]
+    mov edx, MAX_HOLDS
+.next:
+    cmp qword [rcx + HOLD.users], 0
+    je .skip
+    cmp [rcx + HOLD.hash], rax
+    je .found
+.skip:
+    add rcx, HOLD_size
+    dec edx
+    jnz .next
+    xor ecx, ecx
+.found:
+    mov rax, rcx
+    ret
+
+; sess_busy_text: the refusal while another Typo works in the session.  out rax = -E_MSG
+FUNC sess_busy_text
+    sub rsp, 8
+    ERRF "Another Typo is still working in this session. When it is done, open it again with /resume. To go on now, use /new, or start Typo with --fork to work in a copy."
+    add rsp, 8
+    ret
+
+; sess_hold: hold the open session while something works in it.
+; out rax = token for sess_unhold; 0 when there is nothing to hold or no lock can be made, as
+;     in a folder that cannot be written; -E_MSG while another Typo works there
+FUNC sess_hold
+    ENTER 48
+    %define .mark   L(0)
+    %define .file   L(16)
+    %define .hash   L(32)
+    mov rbx, [g_sess]
+    test rbx, rbx
+    jz .nothing
+    cmp qword [rbx + SESS.path + STR.len], 0
+    je .nothing
+    lea rdi, [arena_tmp]
+    call arena_mark
+    mov [.mark], rax
+    mov [.mark + 8], rdx
+    ; the lock is named after the real folder, which a link leads to once it exists
+    mov rdi, [rbx + SESS.path + STR.ptr]
+    mov rsi, [rbx + SESS.path + STR.len]
+    call path_dir
+    mov rdi, rax
+    mov rsi, rdx
+    mov edx, 0o777
+    call dir_make_all
+    test rax, rax
+    js .without
+    mov rdi, [rbx + SESS.path + STR.ptr]
+    mov rsi, [rbx + SESS.path + STR.len]
+    call working_file
+    test rax, rax
+    js .without
+    mov [.file + STR.ptr], rax
+    mov [.file + STR.len], rdx
+    mov [.hash], rcx
+    mov rax, rcx
+    call held
+    mov r12, rax
+    test rax, rax
+    jnz .shared
+    lea r12, [holds]
+    mov ecx, MAX_HOLDS
+.row:
+    cmp qword [r12 + HOLD.users], 0
+    je .make
+    add r12, HOLD_size
+    dec ecx
+    jnz .row
+    jmp .without
+.make:
+    mov rdi, [.file + STR.ptr]
+    mov rsi, [.file + STR.len]
+    call path_dir
+    mov rdi, rax
+    mov rsi, rdx
+    mov edx, 0o777
+    call dir_make_all
+    test rax, rax
+    js .without
+    mov rdi, [.file + STR.ptr]
+    mov rsi, [.file + STR.len]
+    mov edx, O_CREAT | O_WRONLY
+    mov ecx, 0o666
+    call sys_open
+    test rax, rax
+    js .without
+    mov r13, rax
+    mov edi, eax
+    mov esi, LOCK_EX | LOCK_NB
+    SYSCALL SYS_flock
+    test rax, rax
+    js .refused
+    mov [r12 + HOLD.fd], r13
+    mov rax, [.hash]
+    mov [r12 + HOLD.hash], rax
+.shared:
+    inc qword [r12 + HOLD.users]
+    jmp .release
+.refused:
+    mov r12, rax
+    mov edi, r13d
+    call sys_close
+    cmp r12, -EAGAIN
+    jne .without
+    call sess_busy_text
+    mov r12, rax
+    jmp .release
+.without:
+    xor r12d, r12d
+.release:
+    lea rdi, [arena_tmp]
+    mov rsi, [.mark]
+    mov rdx, [.mark + 8]
+    call arena_release
+    mov rax, r12
+    LEAVE
+.nothing:
+    xor eax, eax
+    LEAVE
+    %undef .mark
+    %undef .file
+    %undef .hash
+
+; sess_unhold: in rdi = &token of sess_hold, 0 for none; it is cleared
+FUNC sess_unhold
+    mov rax, [rdi]
+    mov qword [rdi], 0
+    test rax, rax
+    jz .out
+    dec qword [rax + HOLD.users]
+    jnz .out
+    mov edi, [rax + HOLD.fd]        ; the file stays: whoever opened it would hold a lost lock
+    jmp sys_close
+.out:
+    ret
+
+; sess_busy: is another Typo working in the open session at this moment?  out eax
+FUNC sess_busy
+    mov rax, [g_sess]
+    mov rdi, [rax + SESS.path + STR.ptr]
+    mov rsi, [rax + SESS.path + STR.len]
+    test rsi, rsi
+    jnz sstore_busy
+    xor eax, eax
+    ret
+
+; sstore_busy: is another Typo working in a session?  in rdi, rsi = session path  out eax
 FUNC sstore_busy
-    ENTER
+    ENTER 16
     mov r12, rdi
     mov r13, rsi
+    lea rdi, [arena_tmp]
+    call arena_mark
+    mov [L(0)], rax
+    mov [L(8)], rdx
+    mov rdi, r12
+    mov rsi, r13
     call working_file
     test rax, rax
     js .no
-    mov rdi, rax
-    mov rsi, rdx
+    mov r12, rax
+    mov r13, rdx
+    mov rax, rcx
+    call held
+    test rax, rax
+    jnz .no                         ; that is us
+    mov rdi, r12
+    mov rsi, r13
     call file_open_read
-    JERR .no
+    test rax, rax
+    js .no
     mov ebx, eax
     mov edi, ebx
-    mov esi, 1 | 4                  ; LOCK_SH | LOCK_NB
+    mov esi, LOCK_SH | LOCK_NB      ; shared: two that only ask are not at work
     SYSCALL SYS_flock
     mov r12, rax
     mov edi, ebx
     call sys_close
+    xor ebx, ebx
     cmp r12, -EAGAIN
-    jne .no
-    mov eax, 1
-    LEAVE
+    sete bl
+    jmp .out
 .no:
-    xor eax, eax
+    xor ebx, ebx
+.out:
+    lea rdi, [arena_tmp]
+    mov rsi, [L(0)]
+    mov rdx, [L(8)]
+    call arena_release
+    mov eax, ebx
     LEAVE
 
 ; SipHash-1-3 with zero keys, fed like Rust's DefaultHasher.
@@ -1311,7 +1493,8 @@ PRIV siphash13
     ret
 
 ; working_file: the lock file that stands for a session file.
-; in  rdi, rsi = session path       out rax, rdx = <agent>/working/<16 hex>; negative
+; in  rdi, rsi = session path       out rax, rdx = <agent>/working/<16 hex> in arena_tmp,
+; rcx = the hash; rax negative without an agent folder
 PRIV working_file
     ENTER BUF_size + 32
     mov r12, rdi
@@ -1324,7 +1507,7 @@ PRIV working_file
     mov rdi, r12
     mov rsi, r13
     call path_dir
-    lea rdi, [arena_perm]
+    lea rdi, [arena_tmp]
     mov rsi, rax
     call path_canonical
     test rax, rax
@@ -1338,7 +1521,7 @@ PRIV working_file
     mov r8, rdx
     mov rsi, r14
     mov rdx, r15
-    lea rdi, [arena_perm]
+    lea rdi, [arena_tmp]
     call path_join
     mov r12, rax
     mov r13, rdx
@@ -1407,15 +1590,17 @@ PRIV working_file
     inc ebx
     cmp ebx, 16
     jb .hex
-    mov rdi, r12
-    mov rsi, r13
-    LSTR rdx, rcx, "working"
-    call sutil_join
-    mov rdi, rax
-    mov rsi, rdx
-    lea rdx, [L(BUF_size)]
-    mov ecx, 16
-    call sutil_join
+    lea rdi, [arena_tmp]
+    mov rsi, r12
+    mov rdx, r13
+    LSTR rcx, r8, "working"
+    call path_join
+    mov rsi, rax
+    lea rdi, [arena_tmp]
+    lea rcx, [L(BUF_size)]
+    mov r8d, 16
+    call path_join
+    mov rcx, r14
 .out:
     LEAVE
 
@@ -1445,7 +1630,7 @@ FUNC sstore_append_entry
     mov r15, rax
     mov rdi, rbx
     mov rsi, rax
-    call lookup
+    call sstore_lookup
     test rax, rax
     jnz .id
     lea rdi, [rbx + SESS.arena]

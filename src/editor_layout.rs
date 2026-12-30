@@ -344,6 +344,8 @@ impl Layout {
         }
     }
 
+    /// `frame` is the last one drawn; its caller has told it that the window is `narrowed`.
+    /// `fill` is for the full screen, see `contents`.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -356,11 +358,12 @@ impl Layout {
         frame: &mut Frame,
         scroll: &mut usize,
         border_color: Option<(&str, &str)>,
+        fill: bool,
         out: &mut impl Write,
     ) -> io::Result<()> {
-        frame.narrowed(width);
         frame.clear(out)?;
-        let (next, col) = self.draw_contents(
+        let mut contents = Vec::new();
+        let (mut next, col) = self.contents(
             text,
             cursor,
             width,
@@ -369,8 +372,12 @@ impl Layout {
             padding_x,
             scroll,
             border_color,
-            out,
+            fill,
+            &mut contents,
         )?;
+        next.hold_bottom(frame.floor.min(height));
+        out.write_all("\r\n".repeat(next.gap).as_bytes())?;
+        out.write_all(&contents)?;
         *frame = next;
         let up = frame.rows.saturating_sub(frame.cursor_row + 1);
         if up > 0 {
@@ -397,6 +404,26 @@ impl Layout {
         border_color: Option<(&str, &str)>,
         out: &mut impl Write,
     ) -> io::Result<(Frame, Option<usize>)> {
+        self.contents(text, cursor, width, height, widgets, padding_x, scroll, border_color, true, out)
+    }
+
+    /// `fill` pads the rows of the draft with spaces. In the regular screen that shows nothing,
+    /// and a padded row takes more rows when the window narrows.
+    #[allow(clippy::too_many_arguments)]
+    fn contents(
+        &self,
+        text: &str,
+        cursor: usize,
+        width: usize,
+        height: usize,
+        widgets: &Widgets,
+        padding_x: usize,
+        scroll: &mut usize,
+        border_color: Option<(&str, &str)>,
+        fill: bool,
+        out: &mut impl Write,
+    ) -> io::Result<(Frame, Option<usize>)> {
+        let pad = |cells: usize| " ".repeat(if fill { cells } else { 0 });
         let (above, below) = widgets.visible(height);
         let suggestions = &widgets.suggestions[..widgets
             .suggestions
@@ -422,10 +449,20 @@ impl Layout {
             let last_row = custom.len().saturating_sub(1);
             let cursor = widgets.editor_cursor.filter(|(row, _)| *row <= last_row);
             let cursor_row = cursor.map_or(last_row, |(row, _)| row);
+            let cells = |line: &String| crate::width::visible_width(line);
             return Ok((
                 Frame {
                     rows: above.len() + custom.len().max(1) + below.len() + suggestions.len(),
                     cursor_row: above.len() + cursor_row,
+                    width,
+                    cells: above
+                        .iter()
+                        .map(cells)
+                        .chain(custom.iter().map(cells))
+                        .chain(std::iter::repeat_n(0, usize::from(custom.is_empty())))
+                        .chain(suggestions.iter().chain(below).map(cells))
+                        .collect(),
+                    col: cursor.map_or(0, |(_, col)| col),
                     ..Frame::default()
                 },
                 cursor.map(|(_, col)| col),
@@ -462,6 +499,8 @@ impl Layout {
         };
         let top = crate::canvas::paint_line(&top);
         write!(out, "{top}\r\n")?;
+        let mut cells: Vec<usize> = above.iter().map(|line| crate::width::visible_width(line)).collect();
+        cells.push(width);
         for (i, row) in self.rows[first..first + count].iter().enumerate() {
             if i > 0 {
                 write!(out, "\r\n")?;
@@ -504,10 +543,10 @@ impl Layout {
                 }
                 _ => display,
             };
-            let fill = " ".repeat(content_width.saturating_sub(line_width));
-            let right = " ".repeat(padding.saturating_sub(usize::from(cursor_in_padding)));
+            let right = pad(content_width.saturating_sub(line_width) + padding.saturating_sub(usize::from(cursor_in_padding)));
+            cells.push(padding + line_width + right.len());
             let line = format!(
-                "{}{}{fill}{right}",
+                "{}{}{right}",
                 " ".repeat(padding),
                 crate::width::normalize_terminal_text(&display)
             );
@@ -523,19 +562,21 @@ impl Layout {
         };
         let bottom = crate::canvas::paint_line(&paint(border_color, &bottom));
         write!(out, "\r\n{bottom}")?;
+        cells.push(width);
         for line in suggestions {
             let clipped = crate::footer::truncate(line, content_width, "");
-            let cells = crate::width::visible_width(&clipped);
-            let fill = " ".repeat(content_width.saturating_sub(cells));
+            let taken = crate::width::visible_width(&clipped);
+            let right = pad(content_width.saturating_sub(taken) + padding);
+            cells.push(padding + taken + right.len());
             let rendered = format!(
-                "{}{}{fill}{}",
+                "{}{}{right}",
                 " ".repeat(padding),
                 crate::width::normalize_terminal_text(&clipped),
-                " ".repeat(padding)
             );
             write!(out, "\r\n{}", crate::canvas::paint_line(&rendered))?;
         }
         for line in below {
+            cells.push(crate::width::visible_width(line));
             write!(
                 out,
                 "\r\n{}",
@@ -547,13 +588,9 @@ impl Layout {
                 cursor_row: 1 + local + above.len(),
                 rows: 2 + count + above.len() + below.len() + suggestions.len(),
                 width,
-                above: above
-                    .iter()
-                    .map(|line| crate::width::visible_width(line))
-                    // The top border and the draft rows before the cursor fill the width.
-                    .chain(std::iter::repeat_n(width, 1 + local))
-                    .collect(),
+                cells,
                 col,
+                ..Frame::default()
             },
             Some(col),
         ))
@@ -594,11 +631,15 @@ pub(crate) fn push_output(paint: &mut Vec<u8>, bytes: &[u8]) {
 pub struct Frame {
     cursor_row: usize,
     rows: usize,
-    /// The terminal width this was drawn at, the cells of each row above the cursor
-    /// and the cursor's column, to find the top again after the window narrows.
+    /// The terminal width this was drawn at, the cells of each row and the cursor's
+    /// column, to find the top and the bottom again after the window narrows.
     width: usize,
-    above: Vec<usize>,
+    cells: Vec<usize>,
     col: usize,
+    /// Empty rows drawn first, so that the last row stays where it was.
+    gap: usize,
+    /// How many rows the frame takes at least, see `hold_bottom`.
+    floor: usize,
 }
 impl Frame {
     /// Terminals wrap what is on screen again when the window narrows, so each row
@@ -609,12 +650,44 @@ impl Frame {
         if width == 0 || width >= self.width {
             return;
         }
-        let extra: usize = self.above.iter().map(|&cells| cells.saturating_sub(1) / width).sum();
-        self.cursor_row += extra + self.col / width;
-        self.rows += extra + self.col / width;
+        let extra = |cells: &[usize]| cells.iter().map(|&cells| cells.saturating_sub(1) / width).sum::<usize>();
+        let inner = (self.cursor_row - self.gap).min(self.cells.len());
+        self.rows += extra(&self.cells);
+        self.cursor_row += extra(&self.cells[..inner]) + self.col / width;
+        self.rows = self.rows.max(self.cursor_row + 1);
+        self.floor = self.rows;
         self.width = width;
-        self.above.clear();
+        self.cells.clear();
         self.col = 0;
+        self.gap = 0;
+    }
+
+    /// Take `floor` rows, with empty ones first. The box is lower when it is drawn again in a
+    /// narrowed window. tmux keeps the empty rows below it, so with each step the box climbed,
+    /// until its own rows went into the scrollback.
+    fn hold_bottom(&mut self, floor: usize) {
+        self.floor = floor;
+        self.gap = floor.saturating_sub(self.rows);
+        self.rows += self.gap;
+        self.cursor_row += self.gap;
+    }
+
+    /// The frame to draw after `output` was written where this one began: what the output
+    /// takes, the empty rows no longer do.
+    pub(crate) fn after_output(&self, output: &[u8]) -> Self {
+        let mut taken = output.iter().filter(|&&byte| byte == b'\n').count() as i64;
+        for sequence in output.split(|&byte| byte == 0x1b).skip(1) {
+            let digits = sequence.iter().skip(1).take_while(|byte| byte.is_ascii_digit()).count();
+            if sequence.first() == Some(&b'[') && sequence.get(1 + digits) == Some(&b'A') {
+                let up = std::str::from_utf8(&sequence[1..1 + digits]).ok().and_then(|up| up.parse().ok());
+                taken -= up.unwrap_or(1i64).min(1000);
+            }
+        }
+        Self { floor: usize::try_from(self.floor as i64 - taken).unwrap_or(0), ..Self::default() }
+    }
+
+    pub(crate) fn width(&self) -> usize {
+        self.width
     }
 
     pub(crate) fn rows(&self) -> usize {
@@ -705,6 +778,32 @@ mod tests {
         // The 100-cell border now wraps onto three rows of 45.
         frame.narrowed(45);
         assert_eq!(frame.cursor_row, 3);
+    }
+
+    #[test]
+    fn a_narrowed_box_keeps_its_last_row_where_it_was() {
+        let draw = |width: usize, frame: &mut Frame| {
+            let mut out = Vec::new();
+            Layout::new("hello", 5, width, &Pastes::default())
+                .draw("hello", 5, width, 20, &Widgets::default(), 0, frame, &mut 0, None, false, &mut out)
+                .unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let mut frame = Frame::default();
+        // No spaces after the draft: they would wrap onto rows of their own.
+        assert!(draw(100, &mut frame).contains("\x1b[7m \x1b[0m\r\n"));
+        // Both borders wrap onto three rows of 45, the draft stays on one.
+        frame.narrowed(45);
+        assert_eq!((frame.rows, frame.cursor_row), (7, 3));
+        assert!(draw(45, &mut frame).contains("\x1b[J\r\r\n\r\n\r\n\r\n─"));
+        assert_eq!((frame.rows, frame.cursor_row), (7, 5));
+        // The rows of a reply take the place of the empty ones.
+        let mut frame = frame.after_output(b"\r\x1b[1A\x1b[Jone\ntwo\nthree\nfour\n");
+        draw(45, &mut frame);
+        assert_eq!(frame.rows, 4);
+        let mut frame = frame.after_output(b"one\ntwo\n");
+        draw(45, &mut frame);
+        assert_eq!(frame.rows, 3);
     }
 
     #[test]
@@ -829,7 +928,7 @@ mod tests {
         let mut frame = Frame::default();
         let mut scroll = 0;
         layout
-            .draw("", 0, 80, 24, &widgets, 1, &mut frame, &mut scroll, None, &mut out)
+            .draw("", 0, 80, 24, &widgets, 1, &mut frame, &mut scroll, None, true, &mut out)
             .unwrap();
         let rendered = String::from_utf8(out).unwrap();
         // 1 bottom border + 2 footer lines + 1 breathing row = 4 rows up, 1 column right

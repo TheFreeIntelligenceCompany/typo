@@ -113,6 +113,7 @@ struct Doc {
     /// `None` for text that did not come from a file.
     loaded: Option<Loaded>,
     edited: bool,
+    base: Option<String>,
 }
 
 impl Doc {
@@ -132,6 +133,8 @@ impl Doc {
 
 struct DocPanelState {
     loaded: Option<Loaded>,
+    /// The model's text that the person's edits were made to.
+    base: Option<String>,
     /// The current document holds an edit made by a comment.
     edited: bool,
     /// Every document with comments that something else took the place of, oldest first.
@@ -160,6 +163,7 @@ impl Default for DocPanelState {
     fn default() -> Self {
         Self {
             loaded: None,
+            base: None,
             edited: false,
             kept: Vec::new(),
             notice: None,
@@ -264,7 +268,7 @@ impl DocPanelManager {
         let unsent = set_aside(st);
         let blocks = parse_blocks(&content, &mut st.next_id);
         let shared = SharedDocument { title: title.trim().to_owned(), content, path };
-        show(st, Doc { shared, blocks, loaded: None, edited: false });
+        show(st, Doc { shared, blocks, loaded: None, edited: false, base: None });
         refresh_notice(st, unsent);
         drop(guard);
         self.mark_dirty();
@@ -279,17 +283,26 @@ impl DocPanelManager {
             .or_else(|| st.last.as_ref().map(|d| d.title.clone()))
             .unwrap_or_else(|| "Document".to_owned());
         let next_path = path.or_else(|| st.active.as_ref().and_then(|d| d.path.clone()));
+        let (mut content, mut said) = (content, None);
         if let Some(mut old) = current(st).filter(Doc::unsaved)
             && old.shared.content != content
             // The new text can be the edit and more: then nothing of it is lost.
             && !old.loaded.as_ref().is_some_and(|l| has_edit(&content, &l.disk, &old.shared.content))
         {
-            // A comment still being answered is about the new text.
-            for block in &mut old.blocks {
-                block.comments.retain(|c| c.status != CommentStatus::Replying);
+            if let Some(base) = &old.base
+                && old.loaded.as_ref().is_none_or(|l| next_path.as_ref() == Some(&l.path))
+                && let Some(both) = merged(base, &old.shared.content, &content)
+            {
+                st.base = Some(std::mem::replace(&mut content, both));
+                said = Some("Your edit was put into the new text.".to_owned());
+            } else {
+                // A comment still being answered is about the new text.
+                for block in &mut old.blocks {
+                    block.comments.retain(|c| c.status != CommentStatus::Replying);
+                }
+                st.kept.push(old);
+                st.edited = false;
             }
-            st.kept.push(old);
-            st.edited = false;
         }
         if st.loaded.as_ref().is_some_and(|l| next_path.as_ref() != Some(&l.path)) {
             st.loaded = None;
@@ -298,7 +311,7 @@ impl DocPanelManager {
         let doc = SharedDocument { title: next_title, content, path: next_path };
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        refresh_notice(st, None);
+        refresh_notice(st, said);
         drop(guard);
         self.mark_dirty();
     }
@@ -406,6 +419,15 @@ impl DocPanelManager {
             Some(kept) if kept.unsaved() && kept.loaded.as_ref().is_some_and(|l| l.disk == content) => {
                 Doc { loaded: Some(loaded), ..kept }
             }
+            Some(mut kept) if kept.unsaved()
+                && let Some(both) = kept.loaded.as_ref().and_then(|l| merged(&l.disk, &kept.shared.content, &content))
+                && file_text(&both, &content) != content =>
+            {
+                said = Some(format!("{} changed on disk. Your edit was put into the new version.", loaded.name));
+                kept.blocks = diff_blocks(kept.blocks, &both, &mut st.next_id);
+                kept.shared.content = both;
+                Doc { loaded: Some(loaded), base: Some(content), ..kept }
+            }
             other => {
                 if let Some((kept, before)) = other.as_ref().filter(|k| k.unsaved()).and_then(|k| Some((k, k.loaded.as_ref()?)))
                     && !has_edit(&content, &before.disk, &kept.shared.content)
@@ -418,6 +440,7 @@ impl DocPanelManager {
                     blocks,
                     loaded: Some(loaded),
                     edited: false,
+                    base: None,
                 }
             }
         };
@@ -527,6 +550,7 @@ impl DocPanelManager {
                 name: doc.loaded.as_ref().map(|l| l.name.clone()),
                 disk: doc.loaded.as_ref().map(|l| l.disk.clone()),
                 edited: doc.edited,
+                base: doc.base.as_deref(),
                 blocks: blocks,
             });
         }
@@ -575,6 +599,7 @@ impl DocPanelManager {
                     disk: text("disk").unwrap_or_default(),
                 }),
                 edited: doc["edited"] == true,
+                base: text("base"),
             });
         }
         if saved["current"] == true && let Some(doc) = st.kept.pop() {
@@ -607,10 +632,9 @@ impl DocPanelManager {
         let now = crate::resources::read_regular(&loaded.path)
             .map_err(|e| format!("Not saved: {name} cannot be read ({e})."))?;
         if now != loaded.disk.as_bytes() {
-            return Err(format!(
-                "Not saved: {name} changed on disk since it was opened. /doc {name} shows the new version without your edit; comment again, then /doc save."
-            )
-            .into());
+            let both = std::str::from_utf8(&now).ok().and_then(|now| merged(&loaded.disk, &doc.content, now));
+            let next = if both.is_some() { "puts your edit into the new version" } else { "shows the new version without your edit; comment again" };
+            return Err(format!("Not saved: {name} changed on disk since it was opened. /doc {name} {next}, then /doc save.").into());
         }
         let text = file_text(&doc.content, &loaded.disk);
         if text == loaded.disk {
@@ -911,6 +935,9 @@ impl DocPanelManager {
         }
         if let Some(text) = updated {
             if here {
+                if !st.edited {
+                    st.base = Some(asked.to_owned());
+                }
                 rewrite(st, &text);
                 st.edited |= reconstruct_live_markdown(&st.blocks) != asked;
                 if let Some(doc) = &mut st.last {
@@ -920,6 +947,9 @@ impl DocPanelManager {
                     st.active = st.last.clone();
                 }
             } else if let Some(doc) = kept.map(|at| &mut st.kept[at]) {
+                if !doc.edited {
+                    doc.base = Some(asked.to_owned());
+                }
                 doc.blocks = diff_blocks(std::mem::take(&mut doc.blocks), &text, &mut st.next_id);
                 doc.edited |= reconstruct_live_markdown(&doc.blocks) != asked;
                 doc.shared.content = text;
@@ -1509,6 +1539,64 @@ fn changes<'a>(old: &str, new: &'a str) -> Vec<(std::ops::Range<usize>, Vec<&'a 
     runs
 }
 
+/// `before` with the changes of both texts, or `None` where they meet: a line changed in two
+/// ways, or something added at the same place in both.
+fn merged(before: &str, ours: &str, theirs: &str) -> Option<String> {
+    let lines: Vec<_> = before.lines().collect();
+    let (ours, theirs) = (file_text(ours, before), file_text(theirs, before));
+    let (ours, theirs) = (Edits::new(lines.len(), before, &ours), Edits::new(lines.len(), before, &theirs));
+    let mut text: Vec<&str> = Vec::new();
+    for at in 0..=lines.len() {
+        match (&ours.added[at], &theirs.added[at]) {
+            (one, two) if !one.is_empty() && !two.is_empty() && one != two => return None,
+            (one, _) if !one.is_empty() && theirs.closed[at] => return None,
+            (_, two) if !two.is_empty() && ours.closed[at] => return None,
+            (one, two) => text.extend(if one.is_empty() { two } else { one }),
+        }
+        let Some(line) = lines.get(at) else { break };
+        match (&ours.changed[at], &theirs.changed[at]) {
+            (Some(one), Some(two)) if one != two => return None,
+            (Some(new), _) | (_, Some(new)) => text.extend(&new.1),
+            (None, None) => text.push(*line),
+        }
+    }
+    Some(text.join("\n"))
+}
+
+/// What a text does to each line of the one it was made from.
+struct Edits<'a> {
+    /// The lines changed as one, and what stands there instead, at the first of them.
+    changed: Vec<Option<(std::ops::Range<usize>, Vec<&'a str>)>>,
+    /// Lines added before each line, and after the last.
+    added: Vec<Vec<&'a str>>,
+    /// Places in or beside a change that may have added something there itself.
+    closed: Vec<bool>,
+}
+
+impl<'a> Edits<'a> {
+    fn new(count: usize, before: &str, after: &'a str) -> Self {
+        let mut edits = Self { changed: vec![None; count], added: vec![Vec::new(); count + 1], closed: vec![false; count + 1] };
+        for (range, new) in changes(before, after) {
+            if range.is_empty() {
+                edits.added[range.start] = new;
+            } else if new.is_empty() || new.len() == range.len() {
+                for (nth, at) in range.clone().enumerate() {
+                    edits.changed[at] = Some((at..at + 1, new.get(nth).copied().into_iter().collect()));
+                    edits.closed[at] |= new.is_empty() && nth > 0;
+                }
+            } else {
+                let grown = new.len() > range.len();
+                for at in range.clone() {
+                    edits.changed[at] = Some((range.clone(), if at == range.start { new.clone() } else { Vec::new() }));
+                    edits.closed[at] |= grown || at > range.start;
+                }
+                edits.closed[range.end] |= grown;
+            }
+        }
+        edits
+    }
+}
+
 fn has_comment(blocks: &[DocBlock], id: u64) -> bool {
     blocks.iter().flat_map(|b| &b.comments).any(|c| c.id == id)
 }
@@ -1520,6 +1608,7 @@ fn current(st: &DocPanelState) -> Option<Doc> {
         blocks: st.blocks.clone(),
         loaded: st.loaded.clone(),
         edited: st.edited,
+        base: st.base.clone(),
     })
 }
 
@@ -1582,6 +1671,7 @@ fn set_aside(st: &mut DocPanelState) -> Option<String> {
     st.last = None;
     st.loaded = None;
     st.edited = false;
+    st.base = None;
     st.blocks.clear();
     st.focus = DocFocus::Unfocused;
     unsent
@@ -1593,6 +1683,7 @@ fn show(st: &mut DocPanelState, doc: Doc) {
     st.blocks = doc.blocks;
     st.loaded = doc.loaded;
     st.edited = doc.edited;
+    st.base = doc.base;
     st.scroll = 0;
     st.focus = DocFocus::Unfocused;
     st.selected_block = 0;
@@ -2700,10 +2791,52 @@ mod tests {
         std::fs::write(dir.join("p.md"), before).unwrap();
         mgr.open_file(&dir, "p.md", None).unwrap();
         comment_edit(&mgr, edit);
-        mgr.update(None, "# One\nColor: red\n\n# Two\nColor: blue".into(), None);
+        mgr.update(None, "# One\nColor: green\n\n# Two\nColor: blue".into(), None);
         assert!(mgr.save().unwrap_err().to_string().contains("/doc p.md shows your edit"));
         assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), before);
         assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, edit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changes_to_different_lines_are_merged_and_only_a_real_overlap_is_not() {
+        let base = "a\nb\nc\nd\n";
+        let both = |ours, theirs| {
+            let one = merged(base, ours, theirs);
+            assert_eq!(one, merged(base, theirs, ours));
+            one
+        };
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nC\nd").unwrap(), "a\nB\nC\nd", "lines next to each other");
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nnew\nc\nd").unwrap(), "a\nB\nnew\nc\nd", "a line added next to it");
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nd").unwrap(), "a\nB\nd", "a line removed next to it");
+        assert_eq!(both("A\nB\nc\nd", "A\nb\nC\nD\nE").as_deref(), Some("A\nB\nC\nD\nE"), "the same change in both counts once");
+        assert_eq!(both("a\nb\nc\nd\nmine", "x").unwrap(), "x\nmine");
+        assert_eq!(both("a\nB\nc\nd", "a\nbb\nc\nd"), None, "one line, two ways");
+        assert_eq!(both("a\nB\nc\nd", "a\nc\nd"), None, "changed and removed");
+        assert_eq!(both("a\nmine\nb\nc\nd", "a\nyours\nb\nc\nd"), None, "added at the same place");
+        assert_eq!(both("a\nB\nmine\nc\nd", "a\nb\nyours\nc\nd"), None, "added at the same place, one with a change");
+        assert_eq!(both("a\nb\nmine\nc\nd", "a\nd"), None, "added in what the other removed");
+
+        // The same in the panel: nothing is set aside, on an update and after a change on disk.
+        let (dir, mgr) = plan("merge");
+        std::fs::write(dir.join("p.md"), base).unwrap();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC\nd");
+        mgr.update(None, "a\nb\nC2\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC2\nd", "the model changes its own line again");
+        assert!(shown(&mgr).contains("Not saved to p.md"));
+        std::fs::write(dir.join("p.md"), "A\nb\nc\nd\n").unwrap();
+        assert!(mgr.save().unwrap_err().to_string().contains("puts your edit into the new version"));
+        assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, "A\nB\nC2\nd");
+        mgr.save().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), "A\nB\nC2\nd\n");
+        // Text without a file, too.
+        mgr.open("T".into(), base.into(), None);
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC\nd");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

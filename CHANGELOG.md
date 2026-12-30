@@ -15,6 +15,12 @@
 - **Fixed: messages from hooks and extensions stay on screen when an extension changes the session,** in the full screen and in the inline chat, and after `/reload`.
 - **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.
 - **Fixed: after a failed reply nothing that waited runs by itself.** Messages go back to the message box, waiting commands, `!` lines and further command-line prompts are named and `↑` finds them, and Typo says so. An unsent `!` line in the box is kept apart from returned messages, so it is never sent to the model.
+- **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
+- **Fixed: in regular mode, text right under a long table shows while it is written,** not only when its line is finished.
+- **Fixed: in `/doc`, your edit is no longer set aside when the model changes a line next to it.** Changes to different lines are put together, also when the file changed on disk. Only the same line changed in two ways, or text added at the same place by both, still sets your edit aside.
+- **Fixed: the preview in a question scrolls through every row of a change.** Over 5000 rows, the middle was left out. Home and End go to its ends, replacing a file of up to 16 MB shows what is removed, and the full-screen view of a changed file no longer stops at 1500 lines.
+- **Fixed: `/resume` and `/tree` close at once in a long conversation,** and opening a long session is faster. Every reply read `models.json` again when the conversation was drawn.
+- **Fixed: after resuming a session from an older Typo, messages from agents show as the agents',** as they did live. They were missing, or looked typed by you.
 
 ## 0.1.57
 

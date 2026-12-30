@@ -1033,6 +1033,8 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
+    let sent = prompt.clone();
+    sink.take_resend_offer();
     aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
     let (result, mut commands) = std::thread::scope(|scope| {
@@ -1084,6 +1086,10 @@ pub(crate) fn run(
         progress?;
         Ok(reply)
     });
+    // The chat said ↑ brings the message back, so it must be newer than lines entered since.
+    if sink.take_resend_offer() {
+        editor.recall_next(&sent);
+    }
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();

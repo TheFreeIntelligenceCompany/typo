@@ -40,6 +40,7 @@ ag_auto_retry:  resb 1
 alignb 8
 ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
 ag_refuse:      resb 1              ; a permission mode is asked for that cannot be enforced
+ag_redeclare:   resb 1              ; tools were added during a run
 ag_policy:      resb 1              ; policy_check exists and is to be asked
 
 section .rodata

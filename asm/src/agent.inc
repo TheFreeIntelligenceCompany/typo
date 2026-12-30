@@ -9,7 +9,7 @@ API ag_steer, ag_follow, ag_all_steer, ag_all_follow, ag_auto_compact, ag_auto_r
 API ag_max_retries, ag_refuse, ag_settings, ag_model_error, ag_busyq, ag_idle
 API a_run, a_req, a_evt, a_q
 API ag_emit, ag_event, ag_clone, ag_queue_event, ag_queue_count, ag_clamp, ag_levels
-API ag_context, ag_level_names, ag_policy, ag_rules_note
+API ag_context, ag_level_names, ag_policy, ag_rules_note, ag_redeclare
 ; src/agent_prompt.asm
 API ag_sections
 ; src/agent_error.asm

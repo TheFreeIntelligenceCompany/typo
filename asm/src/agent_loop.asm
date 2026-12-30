@@ -1295,6 +1295,12 @@ PRIV next_turn
     mov rbx, [rbx + JN.next]
     jmp .input
 .ask:
+    cmp byte [ag_redeclare], 0      ; a tool was declared during the run
+    je .go
+    mov byte [ag_redeclare], 0
+    call system_update
+    JERR .failed
+.go:
     call request
     LEAVE
 .failed:

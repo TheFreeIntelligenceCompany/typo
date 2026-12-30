@@ -11,6 +11,7 @@ section .bss
 alignb 8
 ag_has_bg:  resq 1                  ; offer background_shell
 ag_has_wf:  resq 1                  ; offer workflow
+ag_added:   resq 1                  ; the tool set is registered
 
 section .rodata
 align 8
@@ -253,12 +254,54 @@ FUNC agents_init
     mov rax, [ag_has_bg]
     or rax, [ag_has_wf]
     jz .out
-    lea rdi, [agents_set]
-    call agent_toolset_add
+    call register
     jmp .done
 .out:
     xor eax, eax
 .done:
+    LEAVE
+
+PRIV register
+    sub rsp, 8
+    mov qword [ag_added], 1
+    lea rdi, [agents_set]
+    call agent_toolset_add
+    add rsp, 8
+    ret
+
+; declare_control: a run without background_shell gets it with its first background
+; command: the model could not read or stop that command otherwise (agent.rs).
+PRIV declare_control
+    ENTER
+    cmp qword [ag_has_bg], 0
+    jne .out
+    mov r12, [ag_args]
+    test r12, r12
+    jz .out
+    lea rdi, [r12 + ARGS.exclude_tools]
+    LSTR rsi, rdx, "background_shell"
+    call in_rows
+    test eax, eax
+    jnz .out
+    mov qword [ag_has_bg], 1
+    mov byte [ag_redeclare], 1
+    cmp qword [ag_added], 0
+    jne .push
+    call register
+    jmp .out
+.push:
+    lea rdi, [arena_perm]
+    lea rsi, [def_bg]
+    mov edx, def_bg_len
+    call json_parse
+    test rax, rax
+    jle .out
+    mov rsi, rax
+    mov rdi, [ag_defs]
+    test rdi, rdi
+    jz .out
+    call json_push
+.out:
     LEAVE
 
 ; ag_json_const: parse one of the constants above.  in rdi = ARENA*, rsi, rdx = text
@@ -358,7 +401,9 @@ FUNC agents_shell_bash
     call sh_spawn
     test rax, rax
     js .out
-    mov rsi, rax
+    mov rbx, rax
+    call declare_control
+    mov rsi, rbx
     mov rdi, r12
     mov edx, 1
     call sh_started_result

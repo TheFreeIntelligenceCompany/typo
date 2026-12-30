@@ -58,6 +58,9 @@ builtins:
     TEXTS "powershell"
     TEXTS "Execute PowerShell commands"
     TEXTS "You can inspect PI_* environment variables for current model and session details."
+    TEXTS "background_shell"
+    TEXTS "Run long commands in the background without blocking, or check/wait/stop them"
+    TEXTS 'Use background_shell(action: "start", command, label) for slow builds, test suites, or dev servers so you can keep working while they run; check progress with status/wait/stop.'
     dq 0
 
 context_names:

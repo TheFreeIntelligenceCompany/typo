@@ -2967,9 +2967,10 @@ mod tests {
             trust_tier: TrustTier::Subagent,
         };
         let mut reader = authenticate(&server, &address);
+        // Set first: macOS refuses it on a connection the other side has closed.
+        reader.get_mut().set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         // The server may close while this is still being sent, which ends the write or loses the reply.
         let sent = reader.get_mut().write_all(&vec![b'x'; MAX_PAYLOAD_BYTES + 32 * 1024]).and_then(|()| reader.get_mut().write_all(b"\n"));
-        reader.get_mut().set_read_timeout(Some(Duration::from_secs(30))).unwrap();
         let mut answer = String::new();
         let closed = std::io::Read::read_to_string(&mut reader, &mut answer);
         assert!(

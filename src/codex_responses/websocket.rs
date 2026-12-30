@@ -549,6 +549,15 @@ fn frame_text(frame: &Value) -> String {
     crate::unicode::sanitized_dump(frame)
 }
 
+/// The wait an `error` event asks for: it carries the headers an HTTP answer would have had.
+fn event_wait(event: &Value) -> Option<f64> {
+    let mut headers = Value::new_object();
+    for (name, value) in event["headers"].entries() {
+        headers[name.to_ascii_lowercase()] = value.to_string().into();
+    }
+    crate::provider::classifier_http::server_delay(&headers)
+}
+
 pub(crate) fn complete(
     options: Options<'_>,
     body: &Value,
@@ -558,6 +567,7 @@ pub(crate) fn complete(
     observer: Option<&ProviderObserver>,
     sdk_hook: Option<&crate::extensions::ModelHooks>,
     start: Option<&crate::provider::MessageStart>,
+    asked_wait_ms: &mut Option<f64>,
 ) -> Result<Option<Completion>, Error> {
     let stats_session = options.session.filter(|session| !session.is_empty());
     if is_fallback_session(options.session) {
@@ -571,6 +581,7 @@ pub(crate) fn complete(
     let mut retry_limit = true;
     let mut retry_missing = true;
     loop {
+        *asked_wait_ms = None;
         let mut started = false;
         let attempt = (|| {
             let mut lease = Lease::acquire(&options, &sink.cancel).map_err(Failure::Transport)?;
@@ -632,6 +643,7 @@ pub(crate) fn complete(
                     } else {
                         super::failed_error(&event["response"])
                     };
+                    *asked_wait_ms = event_wait(&event);
                     return Err(Failure::Retry(code.into(), error));
                 }
                 started = true;
@@ -689,6 +701,10 @@ pub(crate) fn complete(
                 return Err(e);
             }
             Err(Failure::Transport(e) | Failure::Retry(_, e)) => {
+                if let Some((said, wait)) = e.downcast_ref::<super::socket::Refused>().and_then(super::socket::Refused::wait_and_retry) {
+                    *asked_wait_ms = Some(wait);
+                    return Err(said.into());
+                }
                 response.transport_failure(
                     options.transport,
                     &e.to_string(),
@@ -716,6 +732,13 @@ pub(crate) fn complete(
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_error_event_names_the_wait_in_its_headers() {
+        let event = object! {type:"error",status:503,error:{message:"busy"},headers:{"Retry-After":"12"}};
+        assert_eq!(event_wait(&event), Some(12_000.));
+        assert_eq!(event_wait(&object! {type:"error",headers:{"retry-after-ms":1500}}), Some(1500.));
+        assert_eq!(event_wait(&object! {type:"error",error:{message:"busy"}}), None);
+    }
     #[test]
     fn a_request_frame_carries_no_lone_surrogate() {
         let frame = object! {input: [json::parse(r#""cut \ud83d""#).unwrap()]};
@@ -829,6 +852,7 @@ mod tests {
             None,
             None,
             None,
+            &mut None,
         )
         .unwrap()
         .unwrap();
@@ -847,6 +871,7 @@ mod tests {
             None,
             None,
             None,
+            &mut None,
         )
         .unwrap()
         .unwrap();
@@ -877,6 +902,7 @@ mod tests {
             None,
             None,
             None,
+            &mut None,
         );
         assert!(result.is_err());
         let mut message = Value::new_object();

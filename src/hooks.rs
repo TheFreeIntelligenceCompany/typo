@@ -117,7 +117,7 @@ pub(crate) struct Input<'a> {
     pub target: Option<&'a str>,
     /// Event-specific fields merged into the JSON the commands receive.
     pub fields: Value,
-    /// Aborting it kills the hooks that are running (never `SessionEnd`'s).
+    /// Aborting it kills the hooks that are running. None when Typo closes: `SessionEnd` finishes.
     pub cancel: Option<&'a crate::provider::Cancellation>,
 }
 
@@ -273,9 +273,8 @@ impl Hooks {
             payload[key] = value.clone();
         }
         let stdin = payload.dump();
-        // `SessionEnd` hooks run after an abort, so none cancels them. Nor does an abort
-        // from before the event: the signal to stop is one that arrives while they run.
-        let cancel = input.cancel.filter(|c| input.event != Event::SessionEnd && !c.aborted());
+        // Not an abort from before the event: the signal to stop is one that arrives while they run.
+        let cancel = input.cancel.filter(|c| !c.aborted());
         let results: Vec<Result<crate::proc::Captured, String>> = thread::scope(|scope| {
             let handles: Vec<_> = matching
                 .iter()
@@ -604,10 +603,13 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_abort_kills_running_hooks_blocks_what_they_guard_and_spares_session_end() {
-        let run = |event: Event| {
+    fn an_abort_kills_running_hooks_blocks_what_they_guard_and_spares_later_ones() {
+        let run = |event: Event, stopped_before: bool| {
             let settings = object! {hooks: {[event.name()]: [ {hooks: [ {command: "sleep 2"} ]} ]}};
             let cancel = crate::provider::Cancellation::default();
+            if stopped_before {
+                cancel.abort();
+            }
             let aborting = cancel.clone();
             let abort = std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(200));
@@ -620,11 +622,13 @@ mod tests {
             abort.join().unwrap();
             (outcome, started.elapsed())
         };
-        let (outcome, took) = run(Event::PreToolUse);
+        let (outcome, took) = run(Event::PreToolUse, false);
         assert!(took < Duration::from_millis(1500) && outcome.block.is_some(), "{took:?} {outcome:?}");
-        let (outcome, took) = run(Event::Stop);
+        let (outcome, took) = run(Event::Stop, false);
         assert!(took < Duration::from_millis(1500) && outcome.block.is_none(), "{took:?} {outcome:?}");
-        let (outcome, took) = run(Event::SessionEnd);
+        let (outcome, took) = run(Event::SessionEnd, false);
+        assert!(took < Duration::from_millis(1500) && outcome.block.is_none(), "{took:?} {outcome:?}");
+        let (outcome, took) = run(Event::SessionEnd, true);
         assert!(took >= Duration::from_secs(2) && outcome == Outcome::default(), "{took:?} {outcome:?}");
     }
 

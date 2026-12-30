@@ -125,7 +125,7 @@ Common settings:
 }
 ```
 
-When a provider answers with `Retry-After`, Typo waits at least that long before trying again. If it asks for longer than `retry.maxAgentDelayMs`, Typo does not try again and says how long to wait.
+When a provider answers with `Retry-After`, Typo waits at least that long before trying again, also for the summary of a compaction and over a Codex WebSocket. The working line shows the retry, and Esc ends the wait. If it asks for longer than `retry.maxAgentDelayMs`, Typo does not try again and says how long to wait.
 
 `defaultTools` also supports modifiers relative to defaults, e.g. `["+grep", "+find", "-write"]`. With only modifiers, the terminal keeps its subagent tools unless you remove one of them, for example with `"-subagent"`. A plain list replaces the defaults, subagent tools included. `"-web_search"` and `"-docs_lookup"` switch off [Freepi web search](FREEPI.md#web-search-with-any-model).
 

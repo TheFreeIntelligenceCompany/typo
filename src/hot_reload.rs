@@ -415,6 +415,7 @@ pub fn verify_binary(binary: &Path) -> Result<String, String> {
 /// Preserves the current terminal/TTY and PID while swapping in the target binary.
 #[cfg(unix)]
 pub fn exec_replace(binary: &Path, args: &[String], handoff_path: &Path) -> Result<(), Error> {
+    crate::agent::finish_closing();
     use std::os::unix::process::CommandExt;
 
     let mut cmd = Command::new(binary);

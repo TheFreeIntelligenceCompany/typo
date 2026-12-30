@@ -1228,3 +1228,134 @@ mode_names:
     ALIAS "readonly", "read-only"
     ALIAS "read_only", "read-only"
     dq 0
+
+section .rodata
+; the flags that take a value (takes_a_value in ../src/lib.rs), each between spaces
+valued: db " "
+    db "--api-key "
+    db "--append-system-prompt "
+    db "--exclude-tools "
+    db "--export "
+    db "--extension "
+    db "--fork "
+    db "--model "
+    db "--models "
+    db "--prompt-template "
+    db "--provider "
+    db "--redeem "
+    db "--ref "
+    db "--session "
+    db "--session-dir "
+    db "--session-id "
+    db "--skill "
+    db "--src "
+    db "--system-prompt "
+    db "--theme "
+    db "--thinking "
+    db "--tools "
+    db "--agent "
+    db "--hot-reload-policy "
+    db "--max-subagent-depth "
+    db "--mode "
+    db "--name "
+    db "--permission-mode "
+    db "--reload-handoff "
+    db "--service-tier "
+    db "--spend-limit "
+    db "--tui-mode "
+    db "--use-theme "
+valued_len equ $ - valued
+section .bss
+unknown_text:  resb BUF_size
+unknown_error: resb BUF_size
+section .text
+
+; args_unknown_flags: refuse the flags no extension registered, as extensions.rs does.
+; out rax = 0 / -E_MSG
+FUNC args_unknown_flags
+    ENTER 32
+    xor r15d, r15d                  ; unknown ones
+    mov r12, [g_args + ARGS.unknown_flags + BUF.ptr]
+    mov r14, r12
+    add r14, [g_args + ARGS.unknown_flags + BUF.len]
+.row:
+    cmp r12, r14
+    jae .told
+    ; "--model=x" reads as an extension's flag; the plain "--model" never gets here
+    mov qword [unknown_text + BUF.len], 0
+    lea rbx, [unknown_text]
+    BFMT rbx, " --%s ", qword [r12], qword [r12 + 8]
+    lea rdi, [valued]
+    mov esi, valued_len
+    mov rdx, [unknown_text + BUF.ptr]
+    mov rcx, [unknown_text + BUF.len]
+    call str_find
+    test rax, rax
+    js .unknown
+    lea rbx, [unknown_error]
+    call .line
+    BFMT rbx, "Error: write --%s followed by a space and the value, not --%s=value", qword [r12], qword [r12 + 8], qword [r12], qword [r12 + 8]
+    jmp .next
+.unknown:
+    inc r15
+.next:
+    add r12, 32
+    jmp .row
+.told:
+    test r15, r15
+    jz .all
+    lea rbx, [unknown_error]
+    call .line
+    LSTR rsi, rdx, "Error: Unknown option: "
+    cmp r15, 1
+    je .noun
+    LSTR rsi, rdx, "Error: Unknown options: "
+.noun:
+    mov rdi, rbx
+    call buf_append
+    mov r12, [g_args + ARGS.unknown_flags + BUF.ptr]
+    xor r13d, r13d
+.name:
+    cmp r12, r14
+    jae .all
+    mov qword [unknown_text + BUF.len], 0
+    lea rbx, [unknown_text]
+    BFMT rbx, " --%s ", qword [r12], qword [r12 + 8]
+    lea rdi, [valued]
+    mov esi, valued_len
+    mov rdx, [unknown_text + BUF.ptr]
+    mov rcx, [unknown_text + BUF.len]
+    call str_find
+    test rax, rax
+    jns .named
+    lea rbx, [unknown_error]
+    test r13, r13
+    jz .first
+    mov rdi, rbx
+    LSTR rsi, rdx, ", "
+    call buf_append
+.first:
+    inc r13
+    BFMT rbx, "--%s", qword [r12], qword [r12 + 8]
+.named:
+    add r12, 32
+    jmp .name
+.all:
+    xor eax, eax
+    mov r12, [unknown_error + BUF.ptr]
+    mov r13, [unknown_error + BUF.len]
+    test r13, r13
+    jz .out
+    ERRF "%s", r12, r13
+.out:
+    LEAVE
+.line:                              ; a new line, unless it is the first
+    cmp qword [rbx + BUF.len], 0
+    je .same
+    sub rsp, 8
+    mov rdi, rbx
+    mov esi, 10
+    call buf_byte
+    add rsp, 8
+.same:
+    ret

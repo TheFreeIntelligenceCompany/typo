@@ -1276,6 +1276,8 @@ FUNC session_main
     call cfg_load
     JERR .error
     call scfg_init_auth
+    call args_unknown_flags         ; extensions that register flags are not part of this build
+    JERR .error
     mov rdi, rbx
     call agent_init
     JERR .error

@@ -5393,6 +5393,10 @@ FUNC cfg_model_pick
     mov [.picked], rax
     test rax, rax
     jnz .chosen
+    ; only a model the command line names says whose key --api-key is
+    mov rax, [.args]
+    cmp qword [rax + ARGS.api_key + STR.len], 0
+    jne .key_needs_model
 .resume:
     mov rdi, [.usable]
     cmp qword [.sp], 0

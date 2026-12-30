@@ -166,3 +166,20 @@ def test_prompt_and_file_from_the_command_line(case):
         seen.append([e["message"].get("content") for e in branch(side)
                      if e.get("message", {}).get("role") == "user"])
     same(json.dumps(seen[0]), json.dumps(seen[1]), "user message")
+
+
+def test_command_names(case):
+    """The commands with a second name, and the two that end the program."""
+    side = sides(case)[0]
+    for leave in ("/quit", "/exit"):
+        pane = open_chat(case, side)
+        ask(case, pane, "/rename other", "Session name set: other.")
+        ask(case, pane, "/name", "Session name: other")
+        for name in ("/shortcuts", "/keys", "/hotkeys"):
+            ask(case, pane, name, "Ctrl+- undo")
+        ask(case, pane, "/clear", "New session started")
+        ask(case, pane, "/model small", "Model: small")
+        ask(case, pane, "/thinking", "Thinking level: off")
+        type_text(case, pane, leave)
+        keys(case, pane, "Enter")
+        case.wait_screen(pane, "EXIT=0")

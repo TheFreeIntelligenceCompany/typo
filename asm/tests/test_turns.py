@@ -305,3 +305,78 @@ def test_unenforceable_rules_stop_the_tools(case):
         assert not os.path.exists(f"{side.work}/made.txt"), name
         if path:
             os.remove(path)
+
+
+def test_flags_in_a_turn(case):
+    """Command lines of -p and json mode: the answer, the exit code and what the session keeps."""
+    lines = [
+        ["-p", "hello"], ["--print", "hello"], ["--mode", "text", "-p", "hello"], ["-p", "hello", "table"],
+        ["-p", "--model", "small", "hello"], ["-p", "--provider", "local", "--model", "small", "hello"],
+        ["-p", "--models", "local/*", "hello"], ["-p", "--model", "nothing", "hello"],
+        ["-p", "--model", "local/small:high", "hello"], ["-p", "--thinking", "off", "hello"],
+        ["-p", "--thinking", "high", "hello"], ["-p", "--api-key", "k", "hello"],
+        ["-p", "--api-key", "k", "--model", "small", "hello"], ["-p", "--no-session", "hello"],
+        ["-p", "--new", "hello"], ["-p", "--name", "a name", "hello"], ["-p", "-n", "b", "hello"],
+        ["-p", "--no-tools", "hello"], ["-p", "-nt", "hello"], ["-p", "--no-builtin-tools", "hello"],
+        ["-p", "-nbt", "hello"], ["-p", "--tools", "read,ls", "hello"], ["-p", "-t", "read", "hello"],
+        ["-p", "--exclude-tools", "bash", "hello"], ["-p", "-xt", "bash,edit", "hello"],
+        ["-p", "--no-context-files", "hello"], ["-p", "-nc", "hello"], ["-p", "hello"],
+        ["-p", "--system-prompt", "Be brief.", "hello"], ["-p", "--append-system-prompt", "More.", "hello"],
+        ["-p", "--offline", "hello"], ["-p", "--permission-mode", "unrestricted", "run ls"],
+        ["-p", "--", "hello"], ["-p", "--", "-hello"], ["-p", "@note.txt", "hello"], ["-p", "@missing", "hello"],
+        ["-p", "@empty", "hello"], ["-p", "@folder", "hello"], ["-p", "-a", "hello"], ["-p", "-na", "hello"],
+        ["-p", "--approve", "hello"], ["-p", "--no-approve", "hello"], ["-p", "/model small"], ["-p", "/quit"], ["-p"],
+        ["-p", ""], ["-p", "--unknown-flag", "hello"], ["-p", "--one", "1", "--two=2", "--model=x", "--name=y", "hello"],
+    ]
+    inputs = [(line, b"") for line in lines] + [(["-p"], b"hello\n"), (["-p", "hello"], b"  piped \r\n text\n\n"),
+                                                (["-p", "@note.txt", "hello"], b"piped")]
+    both = turns.sides(case)
+    for side in both:
+        for name, text in (("note.txt", "a note\n"), ("empty", ""), ("AGENTS.md", "Be kind.\n"), (".pi/settings.json", "{}")):
+            os.makedirs(os.path.dirname(f"{side.work}/{name}"), exist_ok=True)
+            with open(f"{side.work}/{name}", "w") as file:
+                file.write(text)
+        os.makedirs(f"{side.work}/folder")
+    problems = []
+    for line, piped in inputs:
+        seen = []
+        for side in both:
+            before = set(side.sessions())
+            done = side.run(*line, "-ns", input=piped) if "--" not in line else side.run("-ns", *line, input=piped)
+            sessions = []
+            for path in sorted(set(side.sessions()) - before):
+                with open(path) as file:
+                    sessions.append(turns.plain([json.loads(x) for x in file], side))
+            seen.append((done.code, turns.plain(done.out.decode(), side), turns.plain(done.err.decode(), side),
+                         json.dumps(sessions, sort_keys=True)))
+        for what, ours, theirs in zip(("exit code", "stdout", "stderr", "session"), *seen):
+            try:
+                same(ours, theirs, f"{line} {piped}: {what}")
+            except AssertionError as error:
+                problems.append(str(error))
+    assert not problems, "\n".join(problems)
+
+
+def test_session_flags_in_a_turn(case):
+    """Which file each session flag writes, and what it then holds."""
+    results = []
+    for side in turns.sides(case):
+        def run(*flags):
+            before = {path: os.path.getsize(path) for path in side.sessions()}
+            done = side.run("-p", "-ns", *flags, "hello", input=b"")
+            changed = [path for path in side.sessions() if before.get(path) != os.path.getsize(path)]
+            entries = []
+            for path in changed:
+                with open(path) as file:
+                    entries.append([(e["type"], e.get("message", {}).get("role"), bool(e.get("parentSession")))
+                                    for e in map(json.loads, file)])
+            return done.code, done.out.decode(), turns.plain(done.err.decode(), side), len(before), entries
+        out = [run(), run("--continue"), run("-c")]
+        first = side.sessions()[0]
+        out += [run("--session", first), run("--session", os.path.basename(first).split("_")[1][:13]),
+                run("--session-id", "my-id"), run("--session-id", "my-id"), run("--fork", first), run("--session", "no-such"),
+                run("--new"), run("--no-session"), run("--session-dir", f"{side.agent}/sessions/other"),
+                run("-c", "--session-dir", f"{side.agent}/sessions/other")]
+        results.append(out)
+    for number, (ours, theirs) in enumerate(zip(*results)):
+        same(json.dumps(ours), json.dumps(theirs), f"run {number}")

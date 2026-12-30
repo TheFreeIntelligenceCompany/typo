@@ -67,7 +67,7 @@ API loop_stop, loop_run, loop_run_until, loop_once
 ; src/args.asm
 API g_args
 API args_parse, args_check, args_check_id, args_interactive
-API args_permission_mode, args_spend_limit
+API args_permission_mode, args_unknown_flags, args_spend_limit
 
 ; src/main.asm
 API main_dispatch, main_run, guide_cli

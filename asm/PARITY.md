@@ -6,20 +6,20 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-13 done, 0 untested, 1062 open, 7 blocked.
+147 done, 32 untested, 896 open, 7 blocked.
 
 ## Modes
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| interactive terminal | open |  |
-| print (`-p`) | open |  |
-| `--mode text` | open |  |
-| `--mode json` | open |  |
-| `--mode rpc` | open |  |
+| interactive terminal | open | chats, runs tools, stops, queues and continues sessions (`chat:*`, `tui:*`); missing: Markdown, pickers, panels, themes, title line, answer times, retry, approval questions |
+| print (`-p`) | done | `turns:flags_in_a_turn`, `turns:print_mode_answers`; answers, exit codes and session files equal the Rust version with a real local server. A failed request is not retried yet: row `retry` |
+| `--mode text` | done | `turns:flags_in_a_turn`, `turns:print_mode_answers`; answers, exit codes and session files equal the Rust version with a real local server. A failed request is not retried yet: row `retry` |
+| `--mode json` | done | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own |
+| `--mode rpc` | open | `turns:rpc_answers`, `turns:rpc_conversation`; still missing: the commands open below, skills, `contextUsage` |
 | `--mode acp` | open |  |
-| TUI mode `regular` | open |  |
-| TUI mode `fullscreen` | open |  |
+| TUI mode `regular` | open | works (`chat:*`, `tui:*`); what the interactive terminal lacks is missing here too |
+| TUI mode `fullscreen` | open | scrolls and resizes (`tui:fullscreen_scroll_and_resize`); no search, selection or panels |
 
 ## Command line flags
 
@@ -29,27 +29,27 @@ Tests are named as `make test` prints them.
 | `-h` | done | `cli:help` |
 | `--version` | done | `cli:version` |
 | `-v` | done | `cli:version` |
-| `--describe` | open | parsed as in the Rust version, without effect yet |
-| `--continue` | open | parsed as in the Rust version, without effect yet |
-| `-c` | open | parsed as in the Rust version, without effect yet |
-| `--new` | open | parsed as in the Rust version, without effect yet |
+| `--describe` | done | `agent:describe`, the same bytes as the Rust version |
+| `--continue` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `-c` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--new` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
 | `--import` | open | parsed as in the Rust version, without effect yet |
-| `--resume` | open | parsed as in the Rust version, without effect yet |
-| `-r` | open | parsed as in the Rust version, without effect yet |
-| `--no-session` | open | parsed as in the Rust version, without effect yet |
-| `--no-tools` | open | parsed as in the Rust version, without effect yet |
-| `-nt` | open | parsed as in the Rust version, without effect yet |
-| `--no-builtin-tools` | open | parsed as in the Rust version, without effect yet |
-| `-nbt` | open | parsed as in the Rust version, without effect yet |
+| `--resume` | open | only the refusal without a terminal (`session_store:resume_needs_terminal`); no picker |
+| `-r` | open | only the refusal without a terminal (`session_store:resume_needs_terminal`); no picker |
+| `--no-session` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--no-tools` | done | `turns:flags_in_a_turn` |
+| `-nt` | done | `turns:flags_in_a_turn` |
+| `--no-builtin-tools` | done | `turns:flags_in_a_turn` |
+| `-nbt` | done | `turns:flags_in_a_turn` |
 | `--no-extensions` | open | parsed as in the Rust version, without effect yet |
 | `-ne` | open | parsed as in the Rust version, without effect yet |
-| `--no-skills` | open | parsed as in the Rust version, without effect yet |
-| `-ns` | open | parsed as in the Rust version, without effect yet |
+| `--no-skills` | open | accepted; this build finds no skills yet |
+| `-ns` | open | accepted; this build finds no skills yet |
 | `--no-prompt-templates` | open | parsed as in the Rust version, without effect yet |
 | `-np` | open | parsed as in the Rust version, without effect yet |
 | `--no-themes` | open | parsed as in the Rust version, without effect yet |
-| `--no-context-files` | open | parsed as in the Rust version, without effect yet |
-| `-nc` | open | parsed as in the Rust version, without effect yet |
+| `--no-context-files` | done | `turns:flags_in_a_turn` |
+| `-nc` | done | `turns:flags_in_a_turn` |
 | `--subagents` | open | parsed as in the Rust version, without effect yet |
 | `--no-subagents` | open | parsed as in the Rust version, without effect yet |
 | `--peer-bus` | open | parsed as in the Rust version, without effect yet |
@@ -64,47 +64,47 @@ Tests are named as `make test` prints them.
 | `--allow-self-exec` | open | parsed as in the Rust version, without effect yet |
 | `--hot-reload-policy` | open | parsed as in the Rust version, without effect yet |
 | `--spend-limit` | open | parsed as in the Rust version, without effect yet |
-| `--permission-mode` | open | parsed as in the Rust version, without effect yet |
+| `--permission-mode` | open | `unrestricted` works; the others refuse every tool until the policy module exists (`turns:unenforceable_rules_stop_the_tools`) |
 | `--reload-handoff` | open | parsed as in the Rust version, without effect yet |
 | `--verbose` | open | parsed as in the Rust version, without effect yet |
-| `--offline` | open | parsed as in the Rust version, without effect yet |
+| `--offline` | open | accepted; nothing in this build goes online on its own yet |
 | `--timp` | open | parsed as in the Rust version, without effect yet |
-| `--provider` | open | parsed as in the Rust version, without effect yet |
-| `--model` | open | parsed as in the Rust version, without effect yet |
-| `--api-key` | open | parsed as in the Rust version, without effect yet |
-| `--system-prompt` | open | parsed as in the Rust version, without effect yet |
-| `--session` | open | parsed as in the Rust version, without effect yet |
-| `--session-id` | open | parsed as in the Rust version, without effect yet |
-| `--fork` | open | parsed as in the Rust version, without effect yet |
-| `--session-dir` | open | parsed as in the Rust version, without effect yet |
+| `--provider` | done | `turns:flags_in_a_turn` |
+| `--model` | done | `turns:flags_in_a_turn` |
+| `--api-key` | done | `turns:flags_in_a_turn` |
+| `--system-prompt` | done | `turns:flags_in_a_turn` |
+| `--session` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--session-id` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--fork` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--session-dir` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
 | `--export` | open | parsed as in the Rust version, without effect yet |
-| `--append-system-prompt` | open | parsed as in the Rust version, without effect yet |
+| `--append-system-prompt` | done | `turns:flags_in_a_turn` |
 | `--extension` | open | parsed as in the Rust version, without effect yet |
 | `-e` | open | parsed as in the Rust version, without effect yet |
 | `--skill` | open | parsed as in the Rust version, without effect yet |
 | `--prompt-template` | open | parsed as in the Rust version, without effect yet |
 | `--theme` | open | parsed as in the Rust version, without effect yet |
-| `--models` | open | parsed as in the Rust version, without effect yet |
-| `--tools` | open | parsed as in the Rust version, without effect yet |
-| `-t` | open | parsed as in the Rust version, without effect yet |
-| `--exclude-tools` | open | parsed as in the Rust version, without effect yet |
-| `-xt` | open | parsed as in the Rust version, without effect yet |
-| `--approve` | open | parsed as in the Rust version, without effect yet |
-| `-a` | open | parsed as in the Rust version, without effect yet |
-| `--no-approve` | open | parsed as in the Rust version, without effect yet |
-| `-na` | open | parsed as in the Rust version, without effect yet |
-| `--name` | open | parsed as in the Rust version, without effect yet |
-| `-n` | open | parsed as in the Rust version, without effect yet |
-| `--print` | open | parsed as in the Rust version, without effect yet |
-| `-p` | open | parsed as in the Rust version, without effect yet |
-| `--list-models` | open | parsed as in the Rust version, without effect yet |
+| `--models` | done | `turns:flags_in_a_turn` |
+| `--tools` | done | `turns:flags_in_a_turn` |
+| `-t` | done | `turns:flags_in_a_turn` |
+| `--exclude-tools` | done | `turns:flags_in_a_turn` |
+| `-xt` | done | `turns:flags_in_a_turn` |
+| `--approve` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
+| `-a` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
+| `--no-approve` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
+| `-na` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
+| `--name` | done | `turns:flags_in_a_turn` |
+| `-n` | done | `turns:flags_in_a_turn` |
+| `--print` | done | `turns:flags_in_a_turn` |
+| `-p` | done | `turns:flags_in_a_turn` |
+| `--list-models` | done | `session_models:list_every_key`, `session_models:list_queries` |
 | `--device-login` | open | parsed as in the Rust version, without effect yet |
 | `--redeem` | open | parsed as in the Rust version, without effect yet |
 | `--ref` | open | parsed as in the Rust version, without effect yet |
 | `--src` | open | parsed as in the Rust version, without effect yet |
-| `--thinking` | open | parsed as in the Rust version, without effect yet |
-| `--mode` | open | parsed as in the Rust version, without effect yet |
-| `--tui-mode` | open | parsed as in the Rust version, without effect yet |
+| `--thinking` | done | `turns:flags_in_a_turn` |
+| `--mode` | open | text, json and rpc work; acp does not |
+| `--tui-mode` | done | `tui:fullscreen_scroll_and_resize`, `chat:chat_and_tools` |
 | `--use-theme` | open | parsed as in the Rust version, without effect yet |
 
 ## Command line behaviour
@@ -112,13 +112,13 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | argument errors: every message, stream and exit code | done | `cli:argument_errors` compares 73 command lines with the Rust version |
-| `@file` arguments | open | parsed; only refused in RPC mode so far |
-| arguments behind `--` | open | parsed; nothing uses them yet |
-| piped stdin as part of the prompt | open |  |
+| `@file` arguments | done | text, empty, missing and folder: `turns:flags_in_a_turn`, `chat:prompt_and_file_from_the_command_line`; pictures are attached without resizing: row images |
+| arguments behind `--` | done | `turns:flags_in_a_turn` |
+| piped stdin as part of the prompt | done | `turns:flags_in_a_turn` |
 | a misplaced subcommand is reported | done | `cli:argument_errors` |
 | arguments that are not UTF-8 are refused | done | `cli:invalid_utf8_argument` |
 | session flags that conflict are refused | done | `cli:argument_errors` |
-| unknown `--flags` go to extensions, or are refused | open | collected; nothing checks them yet |
+| unknown `--flags` go to extensions, or are refused | open | refused as in the Rust version (`turns:flags_in_a_turn`); no extension can register one yet |
 | `--help` laid out for terminals under 80 columns | done | `cli:help_on_terminals`, 20 to 100 columns |
 | `--help` lists flags of extensions | open |  |
 
@@ -206,7 +206,7 @@ Tests are named as `make test` prints them.
 | `/provider` | open |  |
 | `/card` | open |  |
 | `/theme` | open |  |
-| `/help` | open |  |
+| `/help` | open | lists this build's commands only |
 | `/drive` | open |  |
 | `/hive` | open |  |
 | `/remote` | open |  |
@@ -217,9 +217,9 @@ Tests are named as `make test` prints them.
 | `/spend-bonus-credits` | open |  |
 | `/jobs` | open |  |
 | `/preview` | open |  |
-| `/model` | open |  |
+| `/model` | open | takes a name (`chat:command_names`); no picker |
 | `/tree` | open |  |
-| `/thinking` | open |  |
+| `/thinking` | open | takes a name (`chat:command_names`); no picker |
 | `/favourites` | open |  |
 | `/favorites` | open |  |
 | `/scoped-models` | open |  |
@@ -227,16 +227,16 @@ Tests are named as `make test` prints them.
 | `/import` | open |  |
 | `/share` | open |  |
 | `/bug` | open |  |
-| `/copy` | open |  |
-| `/name` | open |  |
-| `/session` | open |  |
-| `/status` | open |  |
+| `/copy` | open | written; seen by hand only, the clipboard was not read back |
+| `/name` | done | `chat:continue_rename_and_new`, `chat:command_names` |
+| `/session` | open | shows the numbers as JSON, not the Rust layout |
+| `/status` | open | shows the numbers as JSON, not the Rust layout |
 | `/wallet` | open |  |
 | `/timp` | open |  |
 | `/proof` | open |  |
 | `/keeper` | open |  |
 | `/copy-code` | open |  |
-| `/rename` | open |  |
+| `/rename` | done | `chat:continue_rename_and_new`, `chat:command_names` |
 | `/tools` | open |  |
 | `/todos` | open |  |
 | `/panel` | open |  |
@@ -262,28 +262,28 @@ Tests are named as `make test` prints them.
 | `/journal` | open |  |
 | `/sound` | open |  |
 | `/changelog` | open |  |
-| `/hotkeys` | open |  |
+| `/hotkeys` | open | shows this build's keys (`chat:command_names`), not the Rust list |
 | `/fork` | open |  |
 | `/clone` | open |  |
 | `/trust` | open |  |
 | `/login` | open |  |
 | `/logout` | open |  |
-| `/new` | open |  |
-| `/clear` | open |  |
+| `/new` | done | `chat:continue_rename_and_new`, `chat:command_names` |
+| `/clear` | done | `chat:continue_rename_and_new`, `chat:command_names` |
 | `/compact` | open |  |
 | `/resume` | open |  |
 | `/reload` | open |  |
 | `/hooks` | open |  |
 | `/reload-app` | open |  |
-| `/exit` | open |  |
+| `/exit` | done | `chat:command_names` |
 | `/context` | open |  |
 | `/skills` | open |  |
 | `/extensions` | open |  |
 | `/cost` | open |  |
 | `/price` | open |  |
-| `/shortcuts` | open |  |
-| `/keys` | open |  |
-| `/quit` | open |  |
+| `/shortcuts` | open | shows this build's keys (`chat:command_names`), not the Rust list |
+| `/keys` | open | shows this build's keys (`chat:command_names`), not the Rust list |
+| `/quit` | done | `chat:command_names` |
 | `/free` | open |  |
 | `/usage` | open |  |
 | `/buy-credits` | open |  |
@@ -305,13 +305,13 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `ls` | open |  |
-| `find` | open |  |
-| `grep` | open |  |
-| `read` | open |  |
-| `write` | open |  |
-| `edit` | open |  |
-| `bash` | open |  |
+| `ls` | done | `tools:ls` |
+| `find` | done | `tools:find` |
+| `grep` | done | `tools:grep` |
+| `read` | done | `tools:read`, `tools:read_ranges`, `chat:chat_and_tools`; pictures: row images |
+| `write` | done | `tools:write`, `chat:chat_and_tools` |
+| `edit` | done | `tools:edit`, `tools:edit_random`, `chat:chat_and_tools` |
+| `bash` | done | `tools:bash`, `tools:bash_processes`, `chat:chat_and_tools` |
 | `powershell` | blocked | Windows-only: ../src/shell.rs refuses it elsewhere |
 | `scheduled_job` | open |  |
 | `background_shell` | open |  |
@@ -380,64 +380,64 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `prompt` | open |  |
-| `steer` | open |  |
-| `follow_up` | open |  |
-| `abort` | open |  |
+| `prompt` | done | `turns:rpc_conversation`, `turns:rpc_answers` |
+| `steer` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
+| `follow_up` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
+| `abort` | done | `turns:rpc_abort_stops_the_command` |
 | `abort_subagent` | open |  |
 | `list_subagents` | open |  |
 | `list_peers` | open |  |
 | `send_bus_message` | open |  |
 | `poll_bus_inbox` | open |  |
-| `get_state` | open |  |
-| `get_messages` | open |  |
-| `get_last_assistant_text` | open |  |
-| `get_session_stats` | open |  |
-| `get_available_models` | open |  |
-| `set_model` | open |  |
-| `set_thinking_level` | open |  |
+| `get_state` | done | `turns:rpc_answers` |
+| `get_messages` | done | `turns:rpc_answers` |
+| `get_last_assistant_text` | done | `turns:rpc_answers` |
+| `get_session_stats` | open | lacks `contextUsage` |
+| `get_available_models` | open | lacks the Claude Code models |
+| `set_model` | done | `turns:rpc_answers` |
+| `set_thinking_level` | done | `turns:rpc_answers` |
 | `compact` | open |  |
-| `new_session` | open |  |
-| `switch_session` | open |  |
-| `fork` | open |  |
-| `clone` | open |  |
+| `new_session` | done | `turns:rpc_answers`, `turns:rpc_session_change_ends_the_run` |
+| `switch_session` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
+| `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
+| `clone` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
 | `export_html` | open |  |
-| `bash` | open |  |
-| `abort_bash` | open |  |
-| `get_entries` | open |  |
-| `get_tree` | open |  |
-| `get_commands` | open |  |
-| `get_fork_messages` | open |  |
-| `get_available_thinking_levels` | open |  |
-| `cycle_thinking_level` | open |  |
-| `cycle_model` | open |  |
-| `set_session_name` | open |  |
-| `set_steering_mode` | open |  |
-| `set_follow_up_mode` | open |  |
-| `clear_queue` | open |  |
-| `set_auto_compaction` | open |  |
-| `set_auto_retry` | open |  |
-| `abort_retry` | open |  |
+| `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
+| `abort_bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
+| `get_entries` | done | `turns:rpc_answers` |
+| `get_tree` | done | `turns:rpc_answers` |
+| `get_commands` | open | answers an empty list |
+| `get_fork_messages` | done | `turns:rpc_answers` |
+| `get_available_thinking_levels` | done | `turns:rpc_answers` |
+| `cycle_thinking_level` | done | `turns:rpc_answers` |
+| `cycle_model` | done | `turns:rpc_answers` |
+| `set_session_name` | done | `turns:rpc_answers` |
+| `set_steering_mode` | done | `turns:rpc_answers` |
+| `set_follow_up_mode` | done | `turns:rpc_answers` |
+| `clear_queue` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
+| `set_auto_compaction` | open | answers as the Rust version; there is nothing to switch yet |
+| `set_auto_retry` | open | answers as the Rust version; there is nothing to switch yet |
+| `abort_retry` | open | answers as the Rust version; there is nothing to switch yet |
 | `extension_ui_response` | open |  |
 
 ## Events (JSON and RPC output)
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `response` | open |  |
-| `agent_start` | open |  |
-| `turn_start` | open |  |
-| `message_start` | open |  |
-| `message_update` | open |  |
-| `message_end` | open |  |
-| `tool_execution_start` | open |  |
-| `tool_execution_update` | open |  |
-| `tool_execution_end` | open |  |
+| `response` | done | `turns:rpc_answers` |
+| `agent_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `turn_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
 | `subagent_update` | open |  |
 | `agent_message` | open |  |
-| `turn_end` | open |  |
-| `agent_end` | open |  |
-| `agent_settled` | open |  |
+| `turn_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `agent_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `agent_settled` | done | `turns:rpc_conversation` |
 | `compaction_start` | open |  |
 | `compaction_end` | open |  |
 
@@ -445,9 +445,9 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `openai-completions` | open |  |
-| `openai-responses` | open |  |
-| `anthropic-messages` | open |  |
+| `openai-completions` | done | `provider:chat_requests_match_rust`, `turns:openai_completions_turns` against a real llama.cpp server; hosted services have rows of their own |
+| `openai-responses` | done | `provider:responses_requests_match_rust`, `turns:openai_responses_turns` against a real llama.cpp server; hosted services have rows of their own |
+| `anthropic-messages` | done | `provider:anthropic_requests_match_rust`, `turns:anthropic_messages_turns` against a real llama.cpp server; hosted services have rows of their own |
 | `google-generative-ai` | open |  |
 | `google-vertex` | open |  |
 | `bedrock-converse-stream` | open |  |
@@ -462,16 +462,16 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | `amazon-bedrock` | open |  |
-| `ant-ling` | open |  |
-| `anthropic` | open |  |
+| `ant-ling` | untested | needs a key; its API works against a local server |
+| `anthropic` | untested | needs a key; its API works against a local server |
 | `azure-openai-responses` | open |  |
-| `baseten` | open |  |
+| `baseten` | untested | needs a key; its API works against a local server |
 | `boundless` | open |  |
-| `cerebras` | open |  |
-| `cloudflare-ai-gateway` | open |  |
-| `cloudflare-workers-ai` | open |  |
-| `deepseek` | open |  |
-| `fireworks` | open |  |
+| `cerebras` | untested | needs a key; its API works against a local server |
+| `cloudflare-ai-gateway` | untested | needs a key; its API works against a local server |
+| `cloudflare-workers-ai` | untested | needs a key; its API works against a local server |
+| `deepseek` | untested | needs a key; its API works against a local server |
+| `fireworks` | untested | needs a key; its API works against a local server |
 | `free-pi` | open |  |
 | `free-pi-defense` | open |  |
 | `google` | open |  |
@@ -479,33 +479,33 @@ Tests are named as `make test` prints them.
 | `github-copilot` | open |  |
 | `radius` | open |  |
 | `typesafe` | open |  |
-| `groq` | open |  |
-| `huggingface` | open |  |
-| `kimi-coding` | open |  |
-| `meta` | open |  |
-| `minimax` | open |  |
-| `minimax-cn` | open |  |
+| `groq` | untested | needs a key; its API works against a local server |
+| `huggingface` | untested | needs a key; its API works against a local server |
+| `kimi-coding` | untested | needs a key; its API works against a local server |
+| `meta` | untested | needs a key; its API works against a local server |
+| `minimax` | untested | needs a key; its API works against a local server |
+| `minimax-cn` | untested | needs a key; its API works against a local server |
 | `mistral` | open |  |
-| `moonshotai` | open |  |
-| `moonshotai-cn` | open |  |
-| `nvidia` | open |  |
-| `openai` | open |  |
+| `moonshotai` | untested | needs a key; its API works against a local server |
+| `moonshotai-cn` | untested | needs a key; its API works against a local server |
+| `nvidia` | untested | needs a key; its API works against a local server |
+| `openai` | untested | needs a key; its API works against a local server |
 | `opencode` | open |  |
-| `opencode-go` | open |  |
-| `openrouter` | open |  |
-| `qwen-token-plan` | open |  |
-| `qwen-token-plan-cn` | open |  |
-| `qwen-token-plan-individual` | open |  |
-| `together` | open |  |
+| `opencode-go` | untested | needs a key; its API works against a local server |
+| `openrouter` | untested | needs a key; its API works against a local server |
+| `qwen-token-plan` | untested | needs a key; its API works against a local server |
+| `qwen-token-plan-cn` | untested | needs a key; its API works against a local server |
+| `qwen-token-plan-individual` | untested | needs a key; its API works against a local server |
+| `together` | untested | needs a key; its API works against a local server |
 | `timp` | open |  |
-| `vercel-ai-gateway` | open |  |
-| `xai` | open |  |
-| `xiaomi` | open |  |
-| `xiaomi-token-plan-ams` | open |  |
-| `xiaomi-token-plan-cn` | open |  |
-| `xiaomi-token-plan-sgp` | open |  |
-| `zai` | open |  |
-| `zai-coding-cn` | open |  |
+| `vercel-ai-gateway` | untested | needs a key; its API works against a local server |
+| `xai` | untested | needs a key; its API works against a local server |
+| `xiaomi` | untested | needs a key; its API works against a local server |
+| `xiaomi-token-plan-ams` | untested | needs a key; its API works against a local server |
+| `xiaomi-token-plan-cn` | untested | needs a key; its API works against a local server |
+| `xiaomi-token-plan-sgp` | untested | needs a key; its API works against a local server |
+| `zai` | untested | needs a key; its API works against a local server |
+| `zai-coding-cn` | untested | needs a key; its API works against a local server |
 
 ## Known provider addresses
 
@@ -615,11 +615,11 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `settings.json` (global and project settings) | open |  |
-| `auth.json` (keys and tokens) | open | only created empty by `--help` (`cli:help`) |
-| `models.json` (custom providers and models) | open |  |
-| `trust.json` (trusted folders) | open |  |
-| `permissions.json` (tool permissions) | open |  |
+| `settings.json` (global and project settings) | open | read, merged and trusted (`session_models:*`); most settings have no effect yet, nothing writes the file |
+| `auth.json` (keys and tokens) | open | read (`session_models:list_auth_file`); no sign-in writes it |
+| `models.json` (custom providers and models) | done | `session_models:list_custom_provider`, `session_models:models_json_errors`, `session_models:no_model_and_broken_models_json` |
+| `trust.json` (trusted folders) | open | read (`session_models:project_settings_need_trust`); no command changes it |
+| `permissions.json` (tool permissions) | open | not read: its presence refuses every tool (`turns:unenforceable_rules_stop_the_tools`) |
 | `keybindings.json` (keys) | open |  |
 | `mcp.json` (MCP servers) | open |  |
 | `harnesses.json` (external harnesses) | open |  |
@@ -628,16 +628,16 @@ Tests are named as `make test` prints them.
 | `accounts.json` (several accounts) | open |  |
 | `freepi.json` (FreePi state) | open |  |
 | `package.json` (package manifests) | open |  |
-| session `.jsonl`, version 3 (Pi) | open |  |
-| older session versions, migrated | open |  |
-| sessions in the agent folder, migrated | open |  |
-| `oauth.json` and `settings.json` keys, migrated | open |  |
-| `AGENTS.md`, `CLAUDE.md` and other context files | open |  |
+| session `.jsonl`, version 3 (Pi) | done | `session_store:*`, `turns:each_program_continues_the_others_session` |
+| older session versions, migrated | done | `session_store:read_old_versions` |
+| sessions in the agent folder, migrated | done | `session_store:old_layouts_are_migrated` |
+| `oauth.json` and `settings.json` keys, migrated | done | `session_store:old_layouts_are_migrated` |
+| `AGENTS.md`, `CLAUDE.md` and other context files | done | `agent:prompt_context_files`, `agent:prompt_parent_folders` |
 | `SKILL.md` | open |  |
 | prompt templates | open |  |
 | agent modes (Markdown with frontmatter) | open |  |
 | themes (JSON) | open |  |
-| models.dev and bundled model catalog | open |  |
+| models.dev and bundled model catalog | open | bundled (`session_models:list_every_key`, `session_models:catalog_index`); no refresh from models.dev |
 | cron and trigger jobs | open |  |
 | journal entries | open |  |
 | HTML export | open |  |
@@ -987,8 +987,8 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `tui.editor.historyPrevious` | open |  |
-| `tui.editor.historyNext` | open |  |
+| `tui.editor.historyPrevious` | done | `tui:shell_commands_history_and_abort`, the default key |
+| `tui.editor.historyNext` | done | `tui:shell_commands_history_and_abort`, the default key |
 | `app.thinking.cycle` | open |  |
 | `app.model.cycleForward` | open |  |
 | `app.model.cycleBackward` | open |  |
@@ -1001,29 +1001,29 @@ Tests are named as `make test` prints them.
 | `app.session.new` | open |  |
 | `app.session.fork` | open |  |
 | `app.session.resume` | open |  |
-| `app.interrupt` | open |  |
-| `app.clear` | open |  |
-| `app.exit` | open |  |
+| `app.interrupt` | done | `chat:stop_returns_the_queue`, the default key |
+| `app.clear` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `app.exit` | done | `chat:chat_and_tools`, the default key |
 | `app.editor.external` | open |  |
-| `tui.editor.undo` | open |  |
-| `tui.editor.deleteToLineEnd` | open |  |
-| `tui.editor.deleteToLineStart` | open |  |
-| `tui.editor.deleteWordBackward` | open |  |
+| `tui.editor.undo` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.deleteToLineEnd` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.deleteToLineStart` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.deleteWordBackward` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.deleteWordForward` | open |  |
-| `tui.editor.deleteCharBackward` | open |  |
-| `tui.editor.deleteCharForward` | open |  |
-| `tui.editor.yank` | open |  |
+| `tui.editor.deleteCharBackward` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.deleteCharForward` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.yank` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.yankPop` | open |  |
-| `tui.editor.cursorLineStart` | open |  |
-| `tui.editor.cursorLineEnd` | open |  |
+| `tui.editor.cursorLineStart` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.cursorLineEnd` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.cursorWordLeft` | open |  |
-| `tui.editor.cursorWordRight` | open |  |
-| `tui.input.newLine` | open |  |
-| `tui.input.submit` | open |  |
+| `tui.editor.cursorWordRight` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.input.newLine` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.input.submit` | done | `chat:chat_and_tools`, the default key |
 | `tui.input.tab` | open |  |
-| `tui.editor.cursorUp` | open |  |
-| `tui.editor.cursorDown` | open |  |
-| `tui.editor.cursorRight` | open |  |
+| `tui.editor.cursorUp` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.cursorDown` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
+| `tui.editor.cursorRight` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.cursorLeft` | open |  |
 | `tui.editor.pageUp` | open |  |
 | `tui.editor.pageDown` | open |  |
@@ -1042,17 +1042,17 @@ Tests are named as `make test` prints them.
 | `app.tree.unfoldOrDown` | open |  |
 | `app.tree.editLabel` | open |  |
 | `app.tree.toggleLabelTimestamp` | open |  |
-| `app.tools.expand` | open |  |
+| `app.tools.expand` | done | `tui:fullscreen_scroll_and_resize`, the default key |
 | `app.thinking.toggle` | open |  |
 | `app.session.toggleNamedFilter` | open |  |
 | `app.session.togglePath` | open |  |
 | `app.session.toggleSort` | open |  |
 | `app.suspend` | open |  |
-| `app.message.followUp` | open |  |
-| `app.message.dequeue` | open |  |
+| `app.message.followUp` | done | `chat:alt_up_takes_the_queue`, the default key |
+| `app.message.dequeue` | done | `chat:alt_up_takes_the_queue`, the default key |
 | `tui.input.copy` | open |  |
-| `tui.altScreen.pageUp` | open |  |
-| `tui.altScreen.pageDown` | open |  |
+| `tui.altScreen.pageUp` | done | `tui:fullscreen_scroll_and_resize`, the default key |
+| `tui.altScreen.pageDown` | done | `tui:fullscreen_scroll_and_resize`, the default key |
 | `tui.altScreen.halfPageUp` | open |  |
 | `tui.altScreen.halfPageDown` | open |  |
 | `tui.altScreen.lineUp` | open |  |
@@ -1103,8 +1103,8 @@ Tests are named as `make test` prints them.
 | `compaction` | open |  |
 | `contextBudget` | open |  |
 | `defaultClassifierModel` | open |  |
-| `defaultModel` | open |  |
-| `defaultProvider` | open |  |
+| `defaultModel` | done | `session_models:settings_default_model` |
+| `defaultProvider` | done | `session_models:settings_default_model` |
 | `defaultThinkingLevel` | open |  |
 | `defaultTools` | open |  |
 | `deviceId` | open |  |
@@ -1117,7 +1117,7 @@ Tests are named as `make test` prints them.
 | `fullscreenBottomMargin` | open |  |
 | `fullscreenExitOutput` | open |  |
 | `harnesses` | open |  |
-| `hooks` | open |  |
+| `hooks` | open | not enforced: every tool is refused when it is set to a limit (`turns:unenforceable_rules_stop_the_tools`) |
 | `httpIdleTimeoutMs` | open |  |
 | `httpProxy` | open |  |
 | `idleCompaction` | open |  |
@@ -1136,14 +1136,14 @@ Tests are named as `make test` prints them.
 | `outputPad` | open |  |
 | `packages` | open |  |
 | `permissionClassifierThreshold` | open |  |
-| `permissionMode` | open |  |
+| `permissionMode` | open | not enforced: every tool is refused when it is set to a limit (`turns:unenforceable_rules_stop_the_tools`) |
 | `reserveTokens` | open |  |
-| `retry` | open |  |
+| `retry` | open | read; no request is retried yet |
 | `scope` | open |  |
 | `serviceTier` | open |  |
 | `sessionSpendLimit` | open |  |
-| `shellCommandPrefix` | open |  |
-| `shellPath` | open |  |
+| `shellCommandPrefix` | done | `tools:bash_settings` |
+| `shellPath` | done | `tools:bash_settings` |
 | `showResponseStats` | open |  |
 | `skills` | open |  |
 | `skipPrompt` | open |  |
@@ -1163,11 +1163,11 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | 0: Success | done | `cli:version` |
-| 1: Error or aborted request | open | errors do (`cli:argument_errors`); there are no requests yet |
+| 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_in_a_turn` |
 | 3: Spending limit reached (-p and --mode json) | open |  |
-| 129: Terminated by SIGHUP | open |  |
-| 130: Terminated by SIGINT | open |  |
-| 143: Terminated by SIGTERM | open |  |
+| 129: Terminated by SIGHUP | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
+| 130: Terminated by SIGINT | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
+| 143: Terminated by SIGTERM | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 
 ## Other platforms
 

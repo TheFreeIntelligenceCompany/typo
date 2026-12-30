@@ -34,7 +34,24 @@ fn text_of(content: &json::JsonValue) -> String {
 /// A first message as a session's title.
 pub(crate) fn first_words(content: &json::JsonValue) -> String {
     let text = text_of(content);
-    clean(&crate::builtin_files::typed_plan(&text).unwrap_or(text))
+    let (asked, file) = without_files(&text);
+    if let Some(name) = file.filter(|_| asked.is_empty()) {
+        return clean(file_name(name));
+    }
+    clean(&crate::builtin_files::typed_plan(asked).unwrap_or_else(|| asked.to_owned()))
+}
+/// The message after the files attached before it, and the first of their paths.
+fn without_files(message: &str) -> (&str, Option<&str>) {
+    let (mut asked, mut file) = (message, None);
+    while let Some((name, rest)) = asked.strip_prefix("<file name=\"").and_then(|rest| rest.split_once("\">")) {
+        let Some((_, after)) = rest.split_once("</file>") else { break };
+        file = file.or(Some(name));
+        asked = after.trim_start();
+    }
+    (asked, file)
+}
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 /// One clean line of at most a few words: only the start of a long text is looked at.
 pub(crate) fn one_line(text: &str) -> Option<String> {
@@ -46,14 +63,9 @@ pub(crate) fn one_line(text: &str) -> Option<String> {
 /// What a user's message asks for, on one line: what was typed for `/plan`, `/goal` or a skill,
 /// without the files attached before it. A message of files alone is called by the first one.
 pub(crate) fn headline(message: &str) -> Option<String> {
-    let (mut asked, mut file) = (message, None);
-    while let Some((name, rest)) = asked.strip_prefix("<file name=\"").and_then(|rest| rest.split_once("\">")) {
-        let Some((_, after)) = rest.split_once("</file>") else { break };
-        file = file.or(Some(name));
-        asked = after.trim_start();
-    }
+    let (asked, file) = without_files(message);
     if let Some(name) = file.filter(|_| asked.is_empty()) {
-        return one_line(name.rsplit(['/', '\\']).next().unwrap_or(name));
+        return one_line(file_name(name));
     }
     let label = crate::tasks_loop::goal_label(asked);
     let asked = label.as_deref().unwrap_or(asked);
@@ -265,6 +277,13 @@ mod count_tests {
         assert_eq!(item.first, "/plan a todo app");
         assert_eq!(item.search, "abc   /plan a todo app /w");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_title_is_what_was_asked_not_the_attached_file() {
+        let attached = "<file name=\"/w/huge.txt\">\nwords\n</file>\n";
+        assert_eq!(super::first_words(&format!("{attached}say ok").into()), "say ok");
+        assert_eq!(super::first_words(&attached.into()), "huge.txt");
     }
 
     #[test]

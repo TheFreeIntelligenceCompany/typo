@@ -975,6 +975,7 @@ pub(crate) fn run(
     hooks.hide_thinking = live_hide_thinking;
     hooks.transcript_display = agent.settings.transcript_display.clone();
     hooks.transcript_display.lock().unwrap().pins_notices = true;
+    editor.sync_display();
     hooks.subagents = Some(agent.subagents.clone());
     let mut source = crate::interactive::panel::Source::from_agent(agent);
     source.turn = Some(Arc::clone(&hooks.done));

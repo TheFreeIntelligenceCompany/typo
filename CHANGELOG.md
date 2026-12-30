@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: `/reload` starts your extensions again after their process has ended,** for example after Esc stopped one that was stuck.
+- **Fixed: a message no longer vanishes after the extensions have stopped.** Typo says so once and goes on without them. If an extension could change what you send, the message stays in the box; if one checks tool calls, no tool runs until `/reload`.
 - **Fixed: an extension that fails while handling a tool's result is reported in the terminal.** The model gets that result unchanged.
 - **Fixed: a late error in an extension is a notice with the file and line,** instead of text written over the message box. `/extensions` lists it too.
 - **Fixed: `typo list` and `typo install -l` say when a project's packages are left out** because the folder is not trusted.

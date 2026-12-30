@@ -2922,6 +2922,13 @@ impl Editor {
         }
         Ok(())
     }
+    /// Typo's own change to how replies are drawn, made before a turn, needs no redraw after it:
+    /// that redraw would drop a message that was not sent, and why.
+    pub(crate) fn sync_display(&mut self) {
+        if let Some(host) = &self.widget_host {
+            self.last_display = host.transcript_display.lock().unwrap().clone();
+        }
+    }
     pub fn replace_header(&mut self, messages: Vec<(bool, String)>) {
         if let Some(viewport) = &mut self.viewport {
             viewport.keep_notes = true;

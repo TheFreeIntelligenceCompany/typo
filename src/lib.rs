@@ -496,17 +496,26 @@ pub(crate) fn stop_on_signals(
 #[cfg_attr(not(unix), allow(unused_variables))]
 fn unless_signalled<T: Send + 'static>(
     agent: &mut agent::Agent,
+    // Said once on stderr if it takes long: a caller that leaves its input open looks like a hang.
+    waiting: Option<&str>,
     read: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Error> {
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sent.send(read());
     });
+    let started = std::time::Instant::now();
+    let mut waiting = waiting;
     loop {
         match received.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(value) => return Ok(value),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(error) => return Err(error.into()),
+        }
+        if started.elapsed().as_secs() >= 5
+            && let Some(text) = waiting.take()
+        {
+            eprintln!("{text}");
         }
         #[cfg(unix)]
         if terminal::process_signal() != 0 {
@@ -748,14 +757,15 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        stdin = unless_signalled(&mut agent, || {
+        let waiting = "Waiting for the end of the piped input. If there is none, add `< /dev/null` to the command.";
+        stdin = unless_signalled(&mut agent, Some(waiting), || {
             let mut bytes = Vec::new();
             io::stdin().read_to_end(&mut bytes).map(|_| bytes)
         })??;
     }
     // An @file may be a pipe that nothing has written to yet.
     let files = args.file_args.clone();
-    let (file_text, mut images) = unless_signalled(&mut agent, move || {
+    let (file_text, mut images) = unless_signalled(&mut agent, None, move || {
         input::attachments(&files).map_err(|error| error.to_string())
     })??;
     let prompts = input::prompts(

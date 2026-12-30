@@ -170,6 +170,7 @@ Runs one or more prompts to completion, executes tool calls, and prints the fina
 typo -p --no-session "Count the Rust files in src/"
 
 # Attach files directly with @file or pipe stdin
+# (piped input is read to its end first; in a script without any, add < /dev/null)
 git diff | typo -p --no-session @Cargo.toml "Review this diff"
 ```
 

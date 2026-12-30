@@ -3,6 +3,7 @@
 ; events, the reply is kept, its tool calls run side by side, and the next request follows
 ; until nothing is left to send. Nothing here blocks.
 %include "src/agent.inc"
+API pol_spend_check, pol_prompt_hooks, pol_stop_hooks, pol_stop_reset
 API ag_retrying
 
 MAX_CALLS equ 256                   ; tool calls taken from one reply
@@ -845,6 +846,10 @@ PRIV request
     ENTER 64
     cmp qword [l_aborted], 0
     jne .aborted
+    ; no more money is spent once the limit is reached
+    call pol_spend_check
+    test rax, rax
+    js .over
     lea rdi, [a_req]
     call arena_reset
     mov qword [l_started], 0
@@ -954,6 +959,26 @@ PRIV request
     call err_text
     mov rdi, rax
     mov rsi, rdx
+    LSTR rdx, rcx, "error"
+    call failed_reply
+    LEAVE
+.over:
+    mov qword [ag_spent], 1
+    mov qword [l_started], 0
+    call time_now_ms
+    mov [l_t0], rax
+    mov rdi, -E_MSG
+    call err_text
+    mov rbx, rax
+    mov r12, rdx
+    mov rdi, [ag_args]
+    call args_interactive
+    test eax, eax
+    jnz .told
+    ERRLN "%s", rbx, r12
+.told:
+    mov rdi, rbx
+    mov rsi, r12
     LSTR rdx, rcx, "error"
     call failed_reply
     LEAVE
@@ -1215,9 +1240,43 @@ PRIV end_run
     JSETN rdi, r12, "messages", rax
     lea rdi, [a_evt]
     JSETB rdi, r12, "willRetry", 0
-    mov qword [ag_busyq], 0
     mov rdi, r12
     call ag_emit
+    ; a Stop hook may send the model on, unless the run was stopped or failed
+    cmp qword [l_aborted], 0
+    jne .settle
+    cmp qword [ag_spent], 0
+    jne .settle
+    mov rax, [l_final]
+    test rax, rax
+    jz .settle
+    JSTR rax, "stopReason"
+    STREQ rax, rdx, "error"
+    jnz .settle
+    call pol_stop_hooks
+    test rax, rax
+    jz .settle
+    mov r13, rax
+    mov r14, rdx
+    lea rdi, [a_run]
+    mov rsi, rax
+    call arena_dup
+    mov r13, rax
+    lea rdi, [a_run]
+    call json_new_obj
+    mov [l_input], rax
+    lea rdi, [a_run]
+    JSETS rdi, [l_input], "text", r13, r14
+    call sess_hold
+    test rax, rax
+    js .settle
+    mov [l_hold], rax
+    lea rdi, [stop_again]
+    xor esi, esi
+    call loop_defer
+    LEAVE
+.settle:
+    mov qword [ag_busyq], 0
     call settled
     LEAVE
 
@@ -1368,13 +1427,6 @@ PRIV after_reply
     JSTR r12, "stopReason"
     mov r13, rax
     mov r14, rdx
-    JGET r12, "usage"
-    mov rdi, rax
-    call policy_spend
-    cmp rax, -E_MSG
-    jne .reason
-    mov qword [ag_spent], 1
-.reason:
     STREQ r13, r14, "aborted"
     jnz .failed
     STREQ r13, r14, "error"
@@ -1853,6 +1905,28 @@ PRIV shell_start
     pop rbx
     ret
 
+; begin_call: start the tool of a call.  in rdi = TOOLCALL*      out as tool_start
+PRIV begin_call
+    ENTER
+    lea r12, [rdi - CALL.tc]
+    mov rax, [r12 + CALL.set]
+    test rax, rax
+    jz .builtin
+    call [rax + TOOLSET.start]
+    LEAVE
+.builtin:
+    call shell_start
+    lea rdi, [r12 + CALL.tc]
+    call tool_start
+    LEAVE
+
+; cancel_call: stop it.  in rdi = handle, rsi = TOOLCALL*
+PRIV cancel_call
+    mov rax, [rsi - CALL.tc + CALL.set]
+    test rax, rax
+    jz tool_cancel
+    jmp [rax + TOOLSET.cancel]
+
 ; launch: run one call.  in rdi = CALL*
 PRIV launch
     ENTER 64
@@ -1873,24 +1947,18 @@ PRIV launch
     jne .refused
     cmp byte [ag_policy], 0
     je .go
+    ; hooks, rules, mode and the user's answer come first
+    xor ecx, ecx
+    cmp qword [r12 + CALL.set], 0
+    sete cl
     lea rdi, [r12 + CALL.tc]
-    call policy_check
-    test rax, rax
-    jz .go
-    js .denied
-    LSTR rsi, rdx, "This call needs the user's approval, and this mode has no way to ask. Use the terminal interface, or another --permission-mode."
-    jmp .error
+    lea rsi, [begin_call]
+    lea rdx, [cancel_call]
+    call policy_start
+    jmp .started
 .go:
     lea rdi, [r12 + CALL.tc]
-    mov rax, [r12 + CALL.set]
-    test rax, rax
-    jz .builtin
-    call [rax + TOOLSET.start]
-    jmp .started
-.builtin:
-    call shell_start
-    lea rdi, [r12 + CALL.tc]
-    call tool_start
+    call begin_call
 .started:
     test rax, rax
     js .denied
@@ -2237,6 +2305,13 @@ PRIV cut_off_note
 ; ag_start: the deferred beginning of a run, so that agent_prompt returns first.
 PRIV start
     ENTER
+    ; hooks may refuse the message or add to it
+    mov rdi, [l_input]
+    lea rsi, [a_run]
+    call pol_prompt_hooks
+    test eax, eax
+    jnz .blocked
+.begin:
     lea rdi, [a_run]
     call json_new_arr
     mov [l_msgs], rax
@@ -2260,6 +2335,17 @@ PRIV start
     mov rdi, rax
     call fail_run
     LEAVE
+.blocked:
+    lea rdi, [l_hold]
+    call sess_unhold
+    mov qword [ag_busyq], 0
+    call settled
+    LEAVE
+
+; stop_again: go on with what a Stop hook said, in [l_input]
+PRIV stop_again
+    ENTER
+    jmp start.begin
 
 ; agent_prompt: start a run with a message.
 ; in  rdi, rsi = text, rdx = images or 0     out rax = 0 / -E_MSG
@@ -2272,10 +2358,6 @@ FUNC agent_prompt
     jne .busy
     cmp qword [ag_model], 0
     je .no_model
-    mov rdi, [ag_args]
-    call cfg_spend_limit
-    test eax, eax
-    jnz .limited
     call sess_hold
     test rax, rax
     js .out
@@ -2330,6 +2412,7 @@ FUNC agent_prompt
     mov qword [ag_busyq], 1
     mov qword [ag_idle], 0
     mov qword [ag_failure + STR.ptr], 0
+    call pol_stop_reset
     lea rdi, [start]
     xor esi, esi
     call loop_defer
@@ -2338,9 +2421,6 @@ FUNC agent_prompt
     LEAVE
 .busy:
     ERRF "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."
-    LEAVE
-.limited:
-    ERRF "The assembly build cannot enforce a spending limit yet, so nothing was sent. To go on without a limit, start Typo with --spend-limit off."
     LEAVE
 .no_model:
     ERRF "%s", qword [ag_model_error + STR.ptr], qword [ag_model_error + STR.len]
@@ -2405,13 +2485,12 @@ FUNC agent_abort
     cmp qword [r12 + CALL.state], 1
     jne .cancel
     mov rdi, [r12 + CALL.handle]
-    mov rax, [r12 + CALL.set]
-    test rax, rax
-    jz .builtin
-    call [rax + TOOLSET.cancel]
-    jmp .cancel
-.builtin:
-    call tool_cancel
+    call policy_cancel
+    test eax, eax
+    jnz .cancel
+    mov rdi, [r12 + CALL.handle]
+    lea rsi, [r12 + CALL.tc]
+    call cancel_call
     jmp .cancel
 .kick:
     lea rdi, [schedule]

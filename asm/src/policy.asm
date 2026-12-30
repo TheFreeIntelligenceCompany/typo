@@ -2,6 +2,7 @@
 ; and the answers the user has given. The asynchronous way through it (hooks, classifier,
 ; question, then the tool) is policy_gate.asm.
 %include "src/policy.inc"
+API pol_hooks_load, pol_hook_warnings, pol_problems
 API scfg_cwd
 
 section .bss
@@ -809,6 +810,55 @@ FUNC pol_load
 %undef WHYN
 %undef SETTINGS
 
+; pol_problems: what is wrong with the rules and hooks, a "Warning:" line each.
+; in  rdi = BUF*
+FUNC pol_problems
+    ENTER
+    mov rbx, rdi
+    cmp qword [pol + POL.broken + STR.ptr], 0
+    je .rules
+    BFMT rbx, "Warning: %s", qword [pol + POL.broken + STR.ptr], qword [pol + POL.broken + STR.len]
+.rules:
+    xor r12d, r12d
+.warning:
+    cmp r12, [pol + POL.warnings + BUF.len]
+    jae .hooks
+    call .line
+    mov rax, [pol + POL.warnings + BUF.ptr]
+    add rax, r12
+    BFMT rbx, "Warning: %s", qword [rax], qword [rax + 8]
+    add r12, STR_size
+    jmp .warning
+.hooks:
+    call pol_hook_warnings
+    mov r13, rax
+    mov r14, rdx
+    xor r12d, r12d
+.hook:
+    cmp r12, r14
+    jae .unreadable
+    call .line
+    BFMT rbx, "Warning: hooks: %s", qword [r13 + r12], qword [r13 + r12 + 8]
+    add r12, STR_size
+    jmp .hook
+.unreadable:
+    cmp qword [pol + POL.unreadable + STR.ptr], 0
+    je .out
+    call .line
+    BFMT rbx, "%s", qword [pol + POL.unreadable + STR.ptr], qword [pol + POL.unreadable + STR.len]
+.out:
+    LEAVE
+.line:
+    cmp qword [rbx + BUF.len], 0
+    je .first
+    sub rsp, 8
+    mov rdi, rbx
+    mov esi, 10
+    call buf_byte
+    add rsp, 8
+.first:
+    ret
+
 ; policy_init: load the rules for the open project.  in rdi = ARGS*    out rax = 0
 FUNC policy_init
     ENTER
@@ -837,6 +887,11 @@ FUNC policy_init
     mov qword [pol + POL.configured], 1
 .out:
     mov qword [pol_loaded], 1
+    call cfg_trusted
+    mov edx, eax
+    mov rdi, rbx
+    mov rsi, r13
+    call pol_hooks_load
     lea rdi, [arena_tmp]
     mov rsi, r14
     mov rdx, r15
@@ -1331,6 +1386,3 @@ FUNC policy_allow
     ret
 
 section .text
-; ---- not built yet ----
-STUB policy_hook
-STUB policy_spend

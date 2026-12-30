@@ -8,6 +8,7 @@
 ;   tui_cmds.asm    submitting, slash commands, "!" commands, agent events
 %include "inc/typo.inc"
 %include "src/tui.inc"
+API pol_dialog_key
 API ag_rules_note
 
 TCGETS     equ 0x5401
@@ -240,6 +241,10 @@ FUNC tui_probe_reply
 FUNC tui_key
     ENTER
     mov rbx, rdi
+    ; a question about a tool call takes every key
+    call pol_dialog_key
+    test eax, eax
+    jnz .after
     ; an open list of commands takes its keys first
     mov rdi, rbx
     call tui_complete_key

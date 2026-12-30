@@ -240,6 +240,11 @@ API policy_hook                  ; run configured hooks. in rdi, rsi = event nam
 API policy_spend                 ; after a reply. in rdi = usage node. out rax = 0 go on,
                                     ; -E_MSG the limit is reached
 API policy_secret_cli            ; typo secret
+API pol_secret_lookup            ; a vault secret. in rdi = ARENA*, rsi, rdx = name. out rax,
+                                 ; rdx = value, or rax = 0
+API policy_start                 ; in rdi = TOOLCALL*, rsi = begin, rdx = cancel, ecx = own.
+                                 ; out rax = handle, or 0 when .done was called
+API policy_cancel                ; in rdi = handle. out eax = 1 when policy_start's
 
 ; ---- context (src/context.asm, wave 2) ----
 API ctx_compact                  ; in rdi, rsi = instructions or 0, rdx = callback(rdi =

@@ -4,6 +4,7 @@
 ; user_bash.rs, events.rs.
 %include "inc/typo.inc"
 %include "src/tui.inc"
+API pol_command
 API ag_failure, ag_plain_error
 
 SHELL_KEEP  equ 50 * 1024
@@ -88,6 +89,7 @@ NAMED n_resume, "resume"
 NAMED n_tree, "tree"
 NAMED n_fork, "fork"
 NAMED n_permissions, "permissions"
+NAMED n_hooks, "hooks"
 NAMED n_login, "login"
 NAMED n_logout, "logout"
 NAMED n_provider, "provider"
@@ -142,7 +144,8 @@ handlers:                           ; name, length, handler, function of another
     H n_resume, cmd_module, scr_command
     H n_tree, cmd_module, scr_command
     H n_fork, cmd_module, scr_command
-    H n_permissions, cmd_module, scr_command
+    H n_permissions, cmd_module, pol_command
+    H n_hooks, cmd_module, pol_command
     H n_login, cmd_module, signin_command
     H n_logout, cmd_module, signin_command
     H n_provider, cmd_module, signin_command

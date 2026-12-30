@@ -5,7 +5,9 @@
 ; Specification: interactive.rs, interactive/transcript.rs, footer.rs, terminal.rs.
 %include "inc/typo.inc"
 %include "src/tui.inc"
-API ag_refuse
+%include "src/policy.inc"
+API pol_dialog_active, pol_dialog_render
+API ag_refuse, pol
 
 SHELL_TAIL equ 5
 DIFF_HEAD  equ 10
@@ -1376,52 +1378,24 @@ PRIV footer
 ; permission_label: what the footer says about the permission mode.
 ; out rax, rdx = text, or 0 when tools run freely
 PRIV permission_label
-    ENTER
-    cmp byte [ag_refuse], 0
-    je .mode
-    LSTR rax, rdx, "tools off"      ; the mode cannot be enforced: every tool is refused
-    LEAVE
-.mode:
-    mov rbx, [g_args + ARGS.permission_mode]
-    mov r12, [g_args + ARGS.permission_mode + STR.len]
-    test rbx, rbx
-    jnz .name
-    call cfg_settings
-    test rax, rax
-    jle .none
-    JSTR rax, "permissionMode"
-    mov rbx, rax
-    mov r12, rdx
-    test rax, rax
-    jz .none
-.name:
-    mov rdi, rbx
-    mov rsi, r12
-    call args_permission_mode
-    test rax, rax
-    jz .ask
-    mov rcx, rax
-    mov eax, [rcx]
-    cmp eax, "unre"
-    je .none
-    cmp eax, "read"
-    je .ro
-    cmp eax, "auto"
+    mov rax, [pol + POL.mode]
+    cmp rax, MODE_ASK
+    je .ask
+    cmp rax, MODE_AUTO
     je .auto
-    LSTR rax, rdx, "ask me first"
-    LEAVE
+    cmp rax, MODE_RO
+    je .ro
+    LSTR rax, rdx, "run freely"
+    ret
 .ask:
     LSTR rax, rdx, "ask me first"
-    LEAVE
-.ro:
-    LSTR rax, rdx, "read only"
-    LEAVE
+    ret
 .auto:
-    LSTR rax, rdx, "auto approve"
-    LEAVE
-.none:
-    LSTR rax, rdx, "run freely"
-    LEAVE
+    LSTR rax, rdx, "ask when risky"
+    ret
+.ro:
+    LSTR rax, rdx, "look only"
+    ret
 
 ; ---- the frame ----
 
@@ -1454,6 +1428,16 @@ PRIV compose_bottom
     mov esi, 10
     call buf_byte
 .editor:
+    call pol_dialog_active
+    test eax, eax
+    jz .box
+    mov rdi, rbx                    ; a question takes the message box's place
+    mov rsi, [tui_cols]
+    mov rdx, [tui_rows]
+    call pol_dialog_render
+    call footer
+    LEAVE
+.box:
     mov rax, [tui_rows]             ; three tenths of the screen, at least five rows
     imul rax, rax, 3
     xor edx, edx

@@ -3,6 +3,7 @@
 ; The turn loop is agent_loop.asm, the system prompt agent_prompt.asm, print and json mode
 ; agent_print.asm, RPC agent_rpc.asm and --describe agent_describe.asm.
 %include "src/agent.inc"
+API pol_problems, pol_session_start
 
 MAX_SETS equ 8
 MAX_SUBS equ 4
@@ -38,9 +39,10 @@ ag_all_follow:  resb 1
 ag_auto_compact: resb 1
 ag_auto_retry:  resb 1
 alignb 8
+perm_note:      resb BUF_size
 ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
-ag_refuse:      resb 1              ; a permission mode is asked for that cannot be enforced
-ag_policy:      resb 1              ; policy_check exists and is to be asked
+ag_refuse:      resb 1              ; every tool is refused (not set now that rules are enforced)
+ag_policy:      resb 1              ; tool calls go through policy_start
 
 section .rodata
 %macro NAME 1
@@ -984,93 +986,46 @@ PRIV rules_file
     movzx eax, al
     LEAVE
 
-; permission: can what the user asked for to limit the tools be enforced?  A mode other than
-; unrestricted, permissions.json and hooks need the policy module; without it no tool runs.
-; ag_rules_note = what to tell the user about it, or 0.
+; permission: load the permission mode, rules and hooks (module "policy").
+; ag_rules_note = what to tell the user about them, or 0.
 PRIV permission
     ENTER
     mov byte [ag_refuse], 0
-    mov byte [ag_policy], 0
-    mov r12, [ag_args]
-    mov r13, [r12 + ARGS.permission_mode + STR.ptr]
-    mov r14, [r12 + ARGS.permission_mode + STR.len]
-    test r13, r13
-    jnz .have
-    call cfg_mode_problem
-    test rax, rax
-    jnz .unknown
-    JSTR [ag_settings], "permissionMode"
+    mov byte [ag_policy], 1
+    mov rdi, [ag_args]
+    call policy_init
+    call pol_session_start
+    mov qword [perm_note + BUF.len], 0
+    lea rdi, [perm_note]
+    call pol_problems
+    mov rbx, [perm_note + BUF.len]
+    test rbx, rbx
+    jz .none
+    mov rdi, [perm_note + BUF.ptr]
+    mov rsi, rbx
+    mov rdx, [ag_rules_note + STR.ptr]
+    mov rcx, [ag_rules_note + STR.len]
     test rdx, rdx
-    jz .have                        ; "" is no choice
-    mov r13, rax
-    mov r14, rdx
-    mov rdi, rax
-    mov rsi, rdx
-    call args_permission_mode
-    test rax, rax
-    jnz .have
-    ERRF 'Warning: settings.json has an unknown "permissionMode" `%s`, so every tool is refused. Use unrestricted, ask, auto or read-only, then start Typo again.', r13, r14
-.unknown:
-    mov rdi, rax
-    call err_text
+    jz .new
+    call str_eq
+    test eax, eax
+    jnz .out                        ; said already
+.new:
     lea rdi, [arena_perm]
-    mov rsi, rax
+    mov rsi, [perm_note + BUF.ptr]
+    mov rdx, rbx
     call arena_dup
-    mov rbx, [ag_rules_note + STR.ptr]
     mov [ag_rules_note + STR.ptr], rax
     mov [ag_rules_note + STR.len], rdx
-    mov byte [ag_refuse], 1
-    test rbx, rbx
-    jnz .have                       ; said already
-    mov rdi, r12
+    mov rdi, [ag_args]
     call args_interactive
     test eax, eax
-    jnz .have                       ; the terminal shows it
+    jnz .out                        ; the terminal shows it
     ERRLN "%s", qword [ag_rules_note + STR.ptr], qword [ag_rules_note + STR.len]
-.have:
-    mov rdi, r12
-    call policy_init
-    mov r15, rax
-    cmp rax, -E_NOTIMPL
-    jne .exists
-    call env_agent_dir
-    test rax, rax
-    js .project
-    mov rdi, rax
-    mov rsi, rdx
-    LSTR rdx, rcx, "permissions.json"
-    call rules_file
-    test eax, eax
-    jnz .refuse
-.project:
-    mov rdi, [ag_cwd + STR.ptr]
-    mov rsi, [ag_cwd + STR.len]
-    LSTR rdx, rcx, ".pi/permissions.json"
-    call rules_file
-    test eax, eax
-    jnz .refuse
-    JGET [ag_settings], "hooks"
-    mov rdi, rax
-    call json_len
-    test rax, rax
-    jnz .refuse
-    test r13, r13
-    jz .out
-    mov rdi, r13
-    mov rsi, r14
-    call args_permission_mode
-    test rax, rax
-    jz .refuse
-    STREQ rax, rdx, "unrestricted"
-    jnz .out
-.refuse:
-    mov byte [ag_refuse], 1
-    jmp .out
-.exists:
-    mov byte [ag_policy], 1
-    test r15, r15
-    jns .out
-    mov byte [ag_refuse], 1
+    LEAVE
+.none:
+    mov qword [ag_rules_note + STR.ptr], 0
+    mov qword [ag_rules_note + STR.len], 0
 .out:
     LEAVE
 

@@ -1780,22 +1780,27 @@ FUNC smod_env_value
     jne .number
     mov rax, [rbx + JN.ptr]
     mov rdx, [rbx + JN.len]
-    jmp .out
+    jmp .done
 .number:
     lea rdi, [arena_env]
     mov rsi, rbx
     call sutil_dump
-    jmp .out
+    jmp .done
 .process:
     mov rdi, r12
     mov rsi, r13
     call env_get
     test rax, rax
-    jz .out
+    jz .vault
     test rdx, rdx
-    jnz .out
-    xor eax, eax
-.out:
+    jnz .done
+.vault:
+    ; `typo secret` is the fallback, so ${NAME} works without exporting it
+    lea rdi, [arena_env]
+    mov rsi, r12
+    mov rdx, r13
+    call pol_secret_lookup
+.done:
     LEAVE
 
 ; name_byte: may this byte be in a variable name?  in edi  out eax (2 = also first)

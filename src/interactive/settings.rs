@@ -619,23 +619,29 @@ fn value(agent: &Agent, setting: &Setting) -> String {
 
 /// The row shows this session's mode; say so when new sessions start in another.
 fn permission_mode_description(agent: &Agent) -> String {
-    let saved = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
-        .ok()
-        .and_then(|resources| resources.setting("permissionMode").as_str().and_then(crate::permissions::PermissionMode::parse))
-        .unwrap_or(crate::permissions::PermissionMode::Unrestricted);
     let description = SETTINGS.iter().find(|s| s.id == "permission-mode").map_or("", |s| s.description);
-    with_session_mode(description, agent.permissions.mode, saved)
+    let (cwd, trusted) = (&agent.settings.shell.cwd, agent.prompt_resources.trusted);
+    let (Ok(dir), Ok(resources)) = (crate::resources::agent_dir(), crate::resources::Resources::load(cwd, Some(trusted))) else {
+        return description.to_owned();
+    };
+    let mut start = crate::permissions::PermissionPolicy::at_start(&dir, cwd, trusted, &resources, None);
+    start.ask_if_settings_unreadable(&dir, cwd, trusted);
+    with_session_mode(description, agent.permissions.mode, &start)
 }
 
 // The text stays while the list is open, so it says how things stood when it opened.
-fn with_session_mode(description: &str, session: crate::permissions::PermissionMode, saved: crate::permissions::PermissionMode) -> String {
-    if session == saved {
+fn with_session_mode(description: &str, session: crate::permissions::PermissionMode, start: &crate::permissions::PermissionPolicy) -> String {
+    // With a mode Typo does not know, a new session refuses every tool and says why.
+    if session == start.mode || start.broken.is_some() {
         return description.to_owned();
     }
+    let held = start.mode != crate::permissions::PermissionMode::Unrestricted && start.project_mode == Some(start.mode);
     format!(
-        "{description} When opened, only this session was on {}; new sessions start on {}. Changing this row sets both.",
+        "{description} When opened, only this session was on {}; new sessions {} {}",
         session.as_str(),
-        saved.as_str()
+        // A looser choice in this row does not reach past the project's.
+        if held { "here start on" } else { "start on" },
+        if held { format!("{}, set by this project.", start.mode.as_str()) } else { format!("{}. Changing this row sets both.", start.mode.as_str()) },
     )
 }
 
@@ -1066,9 +1072,20 @@ mod tests {
 
     #[test]
     fn a_session_only_permission_mode_is_not_shown_as_the_saved_one() {
-        use crate::permissions::PermissionMode::{Ask, Unrestricted};
-        assert!(with_session_mode("x.", Ask, Unrestricted).contains("new sessions start on unrestricted"));
-        assert_eq!(with_session_mode("x.", Ask, Ask), "x.");
+        use crate::permissions::{PermissionMode::{Ask, ReadOnly, Unrestricted}, PermissionPolicy};
+        let root = std::env::temp_dir().join(format!("typo-settings-mode-{}", std::process::id()));
+        let (home, cwd) = (root.join("home"), root.join("work"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(cwd.join(".pi")).unwrap();
+        let text = |session| with_session_mode("x.", session, &PermissionPolicy::load(&home, &cwd, true, None, None, None));
+        assert!(text(Ask).contains("new sessions start on unrestricted. Changing this row sets both."));
+        // The rules files choose the mode of a new session too.
+        std::fs::write(home.join("permissions.json"), r#"{"mode":"ask"}"#).unwrap();
+        assert_eq!(text(Ask), "x.");
+        assert!(text(Unrestricted).contains("new sessions start on ask. Changing this row sets both."));
+        std::fs::write(cwd.join(".pi/permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        assert!(text(ReadOnly) == "x." && text(Ask).ends_with("new sessions here start on read-only, set by this project."));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -130,6 +130,14 @@ struct ExtensionNestedReply {
 }
 
 impl NestedReply {
+    /// A PreToolUse hook changed the call. A script gets the plain result as a value it may parse,
+    /// so its output tells the model instead. False when the result must say it.
+    fn changed(&mut self, input: &Value, note: String) -> bool {
+        let Self::CodeMode(reply) = self else { return false };
+        reply.changed = Some((input.clone(), note));
+        true
+    }
+
     fn finish(self, result: Result<Value, String>) {
         match self {
             Self::CodeMode(reply) => reply.finish(result),
@@ -238,6 +246,8 @@ pub struct Agent {
     search_tools_allowed: Vec<&'static str>,
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
+    /// What a PreToolUse hook made of the call just prepared, and that change in words.
+    hook_changed: Option<(Value, String)>,
     /// Set while a run works in the session.
     working: std::sync::Weak<session::Working>,
     definitions: Value,
@@ -1645,6 +1655,7 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
+            hook_changed: None,
             working: Default::default(),
             definitions,
             missing_extensions: Vec::new(),
@@ -5754,7 +5765,8 @@ impl Agent {
                         }
                         let index = next_nested_index;
                         next_nested_index += 1;
-                        let preparation = self.prepare_parallel_nested(
+                        self.hook_changed = None;
+                        let mut preparation = self.prepare_parallel_nested(
                             &name,
                             &parent_id,
                             &request,
@@ -5762,6 +5774,17 @@ impl Agent {
                             is_builtin,
                             sink,
                         );
+                        if let Some((mut input, note)) = self.hook_changed.take() {
+                            if let Ok(PreparedToolCall::Ready { input: ready, .. }) = &preparation {
+                                input.clone_from(ready);
+                            }
+                            self.nested.change(request.id.as_str().unwrap_or_default(), record, &input);
+                            if request.reply.changed(&input, note)
+                                && let Ok(PreparedToolCall::Ready { result_event: Some(event), .. }) = &mut preparation
+                            {
+                                event.remove("rewritten");
+                            }
+                        }
                         let (input, result_event) = match preparation {
                             Ok(PreparedToolCall::Ready {
                                 input,
@@ -8139,6 +8162,7 @@ impl Agent {
                 let offered = Self::hook_tool_input(&arguments);
                 if let Some(changed) = crate::hooks::changed_input(&offered, &updated, 300) {
                     Self::warn_user(sink, &format!("A PreToolUse hook changed this {} call. It now uses:\n{changed}", call.name));
+                    self.hook_changed = Some((updated.clone(), changed));
                 }
                 rewritten = crate::hooks::changed_input(&offered, &updated, 4000)
                     .map(|changed| format!("[PreToolUse hook changed the input to]\n{changed}"));

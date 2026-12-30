@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a call in a Code Mode script that a `PreToolUse` hook changed is shown as it ran.** The finished line used to show the script's own arguments, and the hook's note was mixed into the value the script got. The note now stands at the end of the script's output.
+
 ## 0.1.57
 
 - **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.

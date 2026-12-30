@@ -294,6 +294,8 @@ pub struct Bindings {
 pub(crate) struct ToolCompletion {
     events: Option<mpsc::Sender<WorkerEvent>>,
     reply: u64,
+    /// What a PreToolUse hook turned the call's input into, and that change in words.
+    pub(crate) changed: Option<(Value, String)>,
 }
 
 impl ToolCompletion {
@@ -302,6 +304,7 @@ impl ToolCompletion {
             let _ = events.send(WorkerEvent::Tool {
                 reply: self.reply,
                 result,
+                changed: self.changed.take(),
             });
         }
     }
@@ -313,6 +316,7 @@ impl Drop for ToolCompletion {
             let _ = events.send(WorkerEvent::Tool {
                 reply: self.reply,
                 result: Err("Nested tool dispatch closed".into()),
+                changed: None,
             });
         }
     }
@@ -324,6 +328,7 @@ enum WorkerEvent {
     Tool {
         reply: u64,
         result: Result<Value, String>,
+        changed: Option<(Value, String)>,
     },
     Model {
         reply: u64,
@@ -411,6 +416,7 @@ pub fn execute(
     let mut items = Vec::new();
     let mut calls: Vec<Value> = Vec::new();
     let mut writes = Value::Null;
+    let mut hook_changes: Vec<String> = Vec::new();
     let mut model_usage = Value::Null;
     let mut generated_images = 0;
     let mut model_calls = 0;
@@ -475,7 +481,7 @@ pub fn execute(
                     WorkerEvent::Closed => {
                         return Err("Code Mode worker ended before the script completed".into());
                     }
-                    WorkerEvent::Tool { reply, result } => {
+                    WorkerEvent::Tool { reply, result, changed } => {
                         let pending = running
                             .remove(&reply)
                             .ok_or("Unknown Code Mode tool reply")?;
@@ -483,6 +489,10 @@ pub fn execute(
                         let name = record["name"].as_str().unwrap_or("");
                         let (response, error) = call_outcome(name, result.map_err(Into::into));
                         record["id"] = pending.id;
+                        if let Some((input, note)) = changed {
+                            record["args"] = preview(&input.dump(), 200).into();
+                            hook_changes.push(format!("{}\n{note}", record["name"]));
+                        }
                         record["durationMs"] =
                             (pending.started.elapsed().as_secs_f64() * 1000.).into();
                         record["status"] = match &error {
@@ -547,11 +557,11 @@ pub fn execute(
                             calls.push(object! {id:format!("{id}/?"),name:name,args:preview(&args.dump(),200),status:"running"});
                             running.insert(reply, RunningCall { index, id:nested_id.clone(), started:Instant::now() });
                             if let Some(function) = available.iter().find(|tool| tool["name"] == name) {
-                                let complete = ToolCompletion { events: Some(events.clone()), reply };
+                                let complete = ToolCompletion { events: Some(events.clone()), reply, changed: None };
                                 call(function, &nested_id, args.clone(), nested, &calls, complete)?;
                             } else {
                                 update(&calls)?;
-                                events.send(WorkerEvent::Tool { reply, result:Err(format!("Tool {name} not found")) })?;
+                                events.send(WorkerEvent::Tool { reply, result:Err(format!("Tool {name} not found")), changed: None })?;
                             }
                         } else if matches!(name, "models.classify" | "models.generateImages") {
                             // Calls already in flight may still go past the limit.
@@ -665,6 +675,15 @@ pub fn execute(
         if !failed.is_empty() {
             items.push(object! {"type":"text",text:format!("Note: these calls failed and did not change their file: {failed}.")});
         }
+    }
+    if !hook_changes.is_empty() {
+        const SHOWN: usize = 10;
+        let more = match hook_changes.len().saturating_sub(SHOWN) {
+            0 => String::new(),
+            n => format!("\n\n({n} more calls were changed.)"),
+        };
+        hook_changes.truncate(SHOWN);
+        items.push(object! {"type":"text",text:format!("Note: a PreToolUse hook changed these calls. They ran, or were refused, with this input:\n\n{}{more}", hook_changes.join("\n\n"))});
     }
     let status = if result.is_ok() {
         "Script completed"
@@ -805,6 +824,27 @@ mod tests {
         assert!(said.contains("saved"), "{said}");
         assert!(said.contains("cancelled and may not have run: write (1)"), "{said}");
         assert!(said.contains("did not change their file: edit (1)"), "{said}");
+    }
+
+    #[test]
+    fn a_call_a_hook_changed_is_reported_and_its_value_stays_plain() {
+        let tool = object! {name:"read",jsName:"read",description:"read",parameters:{type:"object"}};
+        let result = execute(
+            object! {code:"return JSON.parse(await tools.read({path:'a.json'})).n"},
+            Bindings { tools: vec![tool], store: Value::new_object(), providers: Default::default(), spend_left: None },
+            "script", &Cancellation::default(), |_| Ok(()),
+            |_, _, _, _, _, mut complete| {
+                complete.changed = Some((object! {path:"b.json"}, "path: b.json".into()));
+                complete.finish(Ok(object! {content:[{type:"text",text:r#"{"n":7}"#}]}));
+                Ok(())
+            },
+        )
+        .unwrap()
+        .0;
+        assert_eq!(result["content"][1]["text"], "7", "{}", result.dump());
+        assert_eq!(result["details"]["calls"][0]["args"], r#"{"path":"b.json"}"#);
+        let note = result["content"][2]["text"].as_str().unwrap();
+        assert!(note.contains("hook changed") && note.contains("read\npath: b.json"), "{note}");
     }
 
     /// Runs itself in a process of its own, so that its peak memory is only the script's.

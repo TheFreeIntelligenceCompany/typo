@@ -4,8 +4,6 @@
 
 section .text
 
-STUB scr_markdown
-STUB scr_color
 STUB scr_command
 STUB scr_complete
 STUB scr_action

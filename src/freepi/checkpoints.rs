@@ -1319,8 +1319,11 @@ fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>,
     if has_symlink_parent(root, Path::new(relative)) {
         return Ok(false);
     }
-    let aside = target.with_file_name(temp_name(&blobs.token, TEMP_ID.fetch_add(1, Ordering::Relaxed)).replace(".tmp", ASIDE));
-    // Nobody else uses that name, so this one can be done in one step on every disk.
+    // Nobody can guess that name from another one, so nothing has it, and this can be done in one
+    // step on every disk.
+    let mut number = [0; 8];
+    getrandom::getrandom(&mut number).map_err(|error| error.to_string())?;
+    let aside = target.with_file_name(temp_name(&blobs.token, u64::from_le_bytes(number)).replace(".tmp", ASIDE));
     match fs::rename(&target, &aside) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         moved => moved?,

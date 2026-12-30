@@ -96,6 +96,9 @@ const EXIT_WAIT: Duration = Duration::from_secs(30);
 /// The same when the terminal was closed or the system ends Typo: it soon ends it for good.
 const SIGNAL_WAIT: Duration = Duration::from_secs(10);
 
+/// A commit is still staging everything, see `finish`.
+static STAGING_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Leaving ends every command. A commit still running gets a while to finish first, also when a
 /// signal ends Typo, and the person is told what became of it.
 pub(crate) fn finish_commit_before_exit() {
@@ -121,7 +124,14 @@ fn finish(workers: &[Git], limit: Duration) {
     };
     let (a, the) = if workers.iter().any(|git| git.state().working == Some(COMMITTING)) { ("A commit", "The commit") } else { ("Staging", "Staging") };
     say(&format!("{a} is still running. Waiting up to {} seconds for it; Ctrl+C stops it.", limit.as_secs()));
-    wait(limit, &|| stop.load(std::sync::atomic::Ordering::SeqCst));
+    let asked = || stop.load(std::sync::atomic::Ordering::SeqCst);
+    wait(limit, &asked);
+    // On Windows Git goes on without Typo, but only Typo makes the commit once all is staged.
+    if cfg!(windows) && STAGING_ALL.load(std::sync::atomic::Ordering::SeqCst) {
+        say("The files are still being staged. Waiting until the commit itself has begun.");
+        wait(COMMIT_TIMEOUT, &|| asked() || !STAGING_ALL.load(std::sync::atomic::Ordering::SeqCst));
+        wait(limit, &asked);
+    }
     let stopped = running();
     #[cfg(unix)]
     if stopped {
@@ -549,7 +559,10 @@ fn commit(cwd: &Path, message: &str, staged_only: bool) -> Result<String, Error>
         return Err("The staged files changed. Check the list and commit again".into());
     }
     if all {
-        change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
+        STAGING_ALL.store(true, std::sync::atomic::Ordering::SeqCst);
+        let added = change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT);
+        STAGING_ALL.store(false, std::sync::atomic::Ordering::SeqCst);
+        added?;
     }
     if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], &[], message, COMMIT_TIMEOUT) {
         if all {

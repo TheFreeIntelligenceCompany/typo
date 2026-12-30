@@ -1,3 +1,6 @@
+// Ctrl+C and a closed terminal reach this process too. Typo ends it, after it has saved what an
+// extension still answers, such as a renewed sign-in whose old token is used up.
+for (const signal of ["SIGINT", "SIGHUP"]) process.on(signal, () => {});
 // Trusted local Pi extensions share a module graph and tool state for the session.
 const { registerHooks, stripTypeScriptTypes, createRequire } = require("node:module");
 const { readFileSync, statSync } = require("node:fs");

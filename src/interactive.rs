@@ -7253,6 +7253,8 @@ pub fn run(
                 if let Some(h) = &herdr { h.unblocked(); }
                 if matches!(decision, Ok(None)) {
                     images.clear();
+                    hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
+                    flush_notices(&mut editor);
                     continue;
                 }
                 if !matches!(decision, Ok(Some(true))) {

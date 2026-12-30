@@ -1210,11 +1210,15 @@ fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
 /// MCP servers that go on closing after Esc ended the wait for them.
 static CLOSING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
 
+/// How long Typo waits at most for servers to close. One that ignores its closed input is killed
+/// well before that; only a connection stuck behind another Typo's lock takes longer.
+const CLOSING_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Close the servers of a session that is left. After Esc a slow one goes on closing by itself.
 fn close_until_stopped(cancel: &crate::provider::Cancellation, close: impl FnOnce() + Send + 'static) {
-    let already = cancel.aborted();
+    let (already, started) = (cancel.aborted(), std::time::Instant::now());
     let closing = std::thread::spawn(close);
-    while !closing.is_finished() && (already || !cancel.aborted()) {
+    while !closing.is_finished() && if already { started.elapsed() < CLOSING_LIMIT } else { !cancel.aborted() } {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     CLOSING.lock().unwrap().push(closing);
@@ -1224,8 +1228,9 @@ fn close_until_stopped(cancel: &crate::provider::Cancellation, close: impl FnOnc
 /// by the thread that closes it.
 pub(crate) fn finish_closing() {
     let closing = std::mem::take(&mut *CLOSING.lock().unwrap());
-    for thread in closing {
-        let _ = thread.join();
+    let started = std::time::Instant::now();
+    while closing.iter().any(|thread| !thread.is_finished()) && started.elapsed() < CLOSING_LIMIT {
+        std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
 
@@ -2767,7 +2772,8 @@ impl Agent {
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
             if event["reason"] == "quit" {
-                self.mcp.shutdown();
+                let mut old = std::mem::take(&mut self.mcp);
+                CLOSING.lock().unwrap().push(std::thread::spawn(move || old.shutdown()));
                 finish_closing();
             } else {
                 let mut old = std::mem::take(&mut self.mcp);
@@ -13570,6 +13576,12 @@ mod replacement_permission_tests {
         go.send(()).unwrap();
         finish_closing();
         assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
+        // One that never ends holds up neither a session change after Esc nor the exit.
+        let (_never, wait) = std::sync::mpsc::channel::<()>();
+        let started = std::time::Instant::now();
+        close_until_stopped(&cancel, move || drop(wait.recv()));
+        finish_closing();
+        assert!(started.elapsed() < 3 * CLOSING_LIMIT);
     }
 
     #[cfg(unix)]

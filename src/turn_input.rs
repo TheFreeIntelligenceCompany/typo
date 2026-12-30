@@ -1099,6 +1099,7 @@ pub(crate) fn run(
     let (result, (mut commands, stopped_note)) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
+        agent.prompt_blocked = false;
         let worker_agent = &mut *agent;
         let terminal = crate::terminal::ParentTerminal::capture();
         terminal.publish();
@@ -1157,7 +1158,8 @@ pub(crate) fn run(
         let current = format!("{}{}", draft.before, draft.after);
         let mut held = Vec::new();
         // A failed reply sends nothing more: what waited goes back to the box, unsent.
-        let failed = result.is_err() && !hooks.own_work && !hooks.cancel.aborted();
+        let blocked = result.is_ok() && agent.prompt_blocked;
+        let failed = (result.is_err() || blocked) && !hooks.own_work && !hooks.cancel.aborted();
         if hooks.cancel.aborted() {
             queued.extend(remaining);
         } else if failed {
@@ -1177,7 +1179,7 @@ pub(crate) fn run(
         queued.extend(back);
         not_run.iter().for_each(|line| editor.recall_next(line));
         if failed && let Some(note) = held_note(!queued.is_empty(), &not_run) {
-            editor.show_status(&note);
+            editor.show_status(&if blocked { note.replacen("The reply failed.", "A hook refused the message.", 1) } else { note });
         } else if !failed && !not_run.is_empty() {
             editor.show_status(&not_run_note(&not_run));
         }
@@ -1637,8 +1639,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     // to the next prompt, with a fresh cancellation token.
                     commands.push(text);
                     hooks.show_shell_lines(&commands);
-                } else if !commands.is_empty() {
+                } else if !commands.is_empty() && (!follow_up || is_message(editor, &text)) {
                     // Everything goes in the order it was entered: not before the command that waits.
+                    // Except a command's name sent as a message with Alt+Enter: there it would run.
                     commands.push(text);
                     hooks.show_shell_lines(&commands);
                 } else {

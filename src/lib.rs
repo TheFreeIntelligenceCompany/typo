@@ -1166,12 +1166,8 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // end with this process.
     background_shells::manager().stop_all_reporting();
     timp_proxy::stop();
-    // So do commands still being waited for, such as a `!command` key that `/provider` looked
-    // up in the background.
-    let _ending = finish_before_exit();
-    #[cfg(unix)]
-    proc::end_running();
-    match result {
+    // Said before anything is held: `eprintln!` ends the process itself when nobody reads it.
+    let code = match result {
         Ok(code) => code,
         // Ctrl+C at a first-start question: leave without a message.
         Err(_) if modal::quit_requested() => ExitCode::SUCCESS,
@@ -1184,7 +1180,13 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-    }
+    };
+    // Commands still being waited for end too, such as a `!command` key that `/provider` looked
+    // up in the background.
+    let _ending = finish_before_exit();
+    #[cfg(unix)]
+    proc::end_running();
+    code
 }
 
 /// Said when a reply used its whole output limit and holds no answer.

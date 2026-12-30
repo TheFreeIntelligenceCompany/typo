@@ -2165,12 +2165,13 @@ impl Registry {
         for entry in &self.pending {
             entry.cancel.abort();
         }
+        // First, as a worker can wait long for another Typo that renews the same sign-in.
+        self.connections.clear();
         for entry in self.pending.drain(..) {
             let _ = entry.worker.join();
         }
         self.connect_results.take();
         self.connect_sender.take();
-        self.connections.clear();
         self.awaiting_sign_in.clear();
     }
 

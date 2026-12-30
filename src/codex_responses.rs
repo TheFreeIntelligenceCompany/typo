@@ -154,7 +154,11 @@ pub(super) fn event_error(event: &Value) -> Error {
         .or(nested["code"].as_str())
         .map(str::to_owned)
         .unwrap_or_else(|| event.dump());
-    format!("Codex error: {message}").into()
+    // The status says whether trying again helps, which a message such as "busy" does not.
+    match event["status"].as_u16().filter(|status| *status >= 400) {
+        Some(status) => format!("Codex error ({status}): {message}").into(),
+        None => format!("Codex error: {message}").into(),
+    }
 }
 
 pub(super) fn http_error(status: u16, reason: &str, raw: &str) -> Error {

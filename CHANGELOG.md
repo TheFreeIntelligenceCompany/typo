@@ -15,6 +15,8 @@
 - **Fixed: messages from hooks and extensions stay on screen when an extension changes the session,** in the full screen and in the inline chat, and after `/reload`.
 - **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.
 - **Fixed: after a failed reply nothing that waited runs by itself.** Messages go back to the message box, waiting commands, `!` lines and further command-line prompts are named and `↑` finds them, and Typo says so. An unsent `!` line in the box is kept apart from returned messages, so it is never sent to the model.
+- **Fixed: a message that a hook refuses also holds what waited behind it.**
+- **Fixed: an error that cannot be printed because nobody reads the output no longer keeps Typo from ending.**
 - **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
 - **Fixed: in regular mode, text right under a long table shows while it is written,** not only when its line is finished.
 - **Fixed: in `/doc`, your edit is no longer set aside when the model changes a line next to it.** Changes to different lines are put together, also when the file changed on disk. Only the same line changed in two ways, or text added at the same place by both, still sets your edit aside.

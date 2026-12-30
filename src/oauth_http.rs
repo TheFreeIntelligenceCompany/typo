@@ -137,8 +137,11 @@ pub(crate) fn finish_renewals() -> MutexGuard<'static, Vec<PathBuf>> {
     if !waited.timed_out() {
         return running;
     }
-    // The terminal may be gone, where `eprintln!` would panic.
-    let _ = std::io::Write::write_all(&mut std::io::stderr(), b"Finishing the renewal of a sign-in, so that it is not lost.\n");
+    // The terminal may be gone, where `eprintln!` would panic, and a full pipe that nobody reads
+    // blocks: that must hold up neither the renewal nor the end.
+    std::thread::spawn(|| {
+        let _ = std::io::Write::write_all(&mut std::io::stderr(), b"Finishing the renewal of a sign-in, so that it is not lost.\n");
+    });
     RENEWALS.1.wait_timeout_while(running, LONGEST_RENEWAL, |running| !running.is_empty())
         .unwrap_or_else(|e| e.into_inner()).0
 }

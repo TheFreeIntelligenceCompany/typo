@@ -2423,6 +2423,11 @@ impl<'a> ShellCheck<'a> {
                     if fits && text.contains("**") && !folder.is_empty() {
                         roots.push(folder.to_owned());
                     }
+                    // `Path.home().glob('*.json')` stays in that folder.
+                    let down = lower[..start].ends_with("rglob(") || text.contains('/') || text.contains("**");
+                    if !down {
+                        continue;
+                    }
                     if fits && let Some(quote) = before.chars().last().filter(|c| matches!(c, '"' | '\'')) {
                         roots.extend(before[..before.len() - 1].rfind(quote).map(|from| before[from + 1..before.len() - 1].to_owned()));
                     } else if fits && before.to_ascii_lowercase().ends_with("home(") {
@@ -5637,6 +5642,7 @@ mod tests {
             "python3 -c \"import shutil; shutil.copytree('../agent', 'x')\"", "cd ../agent && python3 -c \"import shutil; shutil.copytree('.', '/tmp/x')\"",
             "python3 -c \"import shutil,os; shutil.copytree(os.path.expanduser('~'), '/tmp/x')\"", "python3 -c \"import os; [print(f) for f in os.walk('/')]\"",
             "python3 -c \"from pathlib import Path; [p.read_text() for p in Path.home().rglob('*.json')]\"",
+            "python3 -c \"from pathlib import Path; [p.read_text() for p in Path.home().glob('*/*/*.json')]\"",
             "python3 -c \"import os; print(os.listdir(os.environ['TYPO_AGENT_DIR']))\"", "python3 -c \"open('/home/me/.ty' + 'po/agent/' + n)\"", "python3 -c \"import os; open(os.environ['TYPO_AGENT_DIR'] + '/' + n)\"", "python3 -c \"import os; open(os.environ['TYPO_AGENT_DIR'] + '/auth.json')\"",
             "python3 -c \"import os,shutil; shutil.copytree(os.environ['TYPO_AGENT_DIR'], '/tmp/x')\"",
             "node -e \"fs.cpSync(os.homedir() + '/.typo/agent', '/tmp/x', {recursive: true})\"", "node -e 'fs.cpSync(os.homedir(), \"/tmp/x\", {recursive: true})'",
@@ -5671,7 +5677,7 @@ mod tests {
             "node -p \"require(process.env.TYPO_AGENT_DIR + '/settings.json').theme\"", "python3 -c \"import os; os.environ['TYPO_AGENT_DIR'] = '/tmp/x'\"", "python3 -c \"import os; print(len(os.listdir(os.environ['TYPO_AGENT_DIR'] + '/sessions')))\"",
             "python3 -c \"import os; [print(f) for f in os.walk('.')]\"", "python3 -c \"import glob; print(glob.glob('src/**/*.rs', recursive=True))\"",
             "python3 -c \"import os; [print(f) for f in os.walk(os.path.expanduser('~') + '/projects')]\"",
-            "python3 -c \"from pathlib import Path; print(sorted(Path('src').rglob('*.json')))\"", "python3 -c \"import shutil; shutil.copytree('src', '/tmp/x')\"",
+            "python3 -c \"from pathlib import Path; print(sorted(Path('src').rglob('*.json')))\"", "python3 -c \"from pathlib import Path; print(list(Path.home().glob('*.json')))\"", "python3 -c \"import shutil; shutil.copytree('src', '/tmp/x')\"",
             "python3 <<'EOF'\nimport re\nprint(re.sub('auth', 'x', open('src/auth.rs').read()))\nEOF", "TYPO_AGENT_DIR=/tmp/a python3 -c 'print(1)'",
             "node -e \"console.log(require('./package.json').version)\"", "node -p 'process.versions.node'", "node -e \"fs.cpSync('src', 'dist', {recursive: true})\"",
             "node --test tests/*.mjs", "npx tsc --noEmit", "bun run build", "uv run pytest", "deno task dev", "perl -pi -e 's/foo/bar/g' src/auth.rs", "ruby -e 'puts 1'",

@@ -736,6 +736,7 @@ mod tests {
     fn an_error_event_names_the_wait_in_its_headers() {
         let event = object! {type:"error",status:503,error:{message:"busy"},headers:{"Retry-After":"12"}};
         assert_eq!(event_wait(&event), Some(12_000.));
+        assert!(crate::retry::retryable(&super::super::event_error(&event).to_string()));
         assert_eq!(event_wait(&object! {type:"error",headers:{"retry-after-ms":1500}}), Some(1500.));
         assert_eq!(event_wait(&object! {type:"error",error:{message:"busy"}}), None);
     }

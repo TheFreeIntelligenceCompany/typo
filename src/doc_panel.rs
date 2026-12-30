@@ -302,7 +302,7 @@ impl DocPanelManager {
             && !old.loaded.as_ref().is_some_and(|l| has_edit(&content, &l.disk, &old.shared.content))
         {
             if let Some(base) = &old.base
-                && old.loaded.as_ref().is_none_or(|l| next_path.as_ref() == Some(&l.path))
+                && next_path == old.shared.path
                 && let Some(both) = merged(base, &old.shared.content, &content)
             {
                 st.base = Some(std::mem::replace(&mut content, both));
@@ -416,6 +416,10 @@ impl DocPanelManager {
     fn load(&self, title: String, content: String, path: PathBuf, cwd: &Path) {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
+        // The model's new text of this file, which nobody saved yet, when the file changed on disk.
+        let theirs = current(st).filter(|doc| !doc.edited && doc.is_file(&path))
+            .and_then(|doc| merged(&doc.loaded?.disk, &doc.shared.content, &content))
+            .filter(|both| st.loaded.as_ref().is_some_and(|l| l.disk != content) && file_text(both, &content) != content);
         let mut said = set_aside(st);
         let found = st
             .kept
@@ -436,6 +440,12 @@ impl DocPanelManager {
                 kept.blocks = diff_blocks(kept.blocks, &both, &mut st.next_id);
                 kept.shared.content = both;
                 Doc { loaded: Some(loaded), base: Some(content), ..kept }
+            }
+            other if let Some(both) = theirs.filter(|_| !other.as_ref().is_some_and(Doc::unsaved)) => {
+                said = Some(format!("{} changed on disk. The new text here was put into the new version.", loaded.name));
+                let blocks = diff_blocks(other.map(|k| k.blocks).unwrap_or_default(), &both, &mut st.next_id);
+                let shared = SharedDocument { title: title.trim().to_owned(), content: both, path: Some(path) };
+                Doc { shared, blocks, loaded: Some(loaded), edited: false, base: None }
             }
             other => {
                 if let Some((kept, before)) = other.as_ref().filter(|k| k.unsaved()).and_then(|k| Some((k, k.loaded.as_ref()?)))
@@ -2904,6 +2914,19 @@ mod tests {
         assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, "A\nB\nC2\nd");
         mgr.save().unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), "A\nB\nC2\nd\n");
+        // The model's own new text that nobody saved is not lost either.
+        let disk = std::fs::read_to_string(dir.join("p.md")).unwrap();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        mgr.update(None, disk.replace('d', "D"), None);
+        std::fs::write(dir.join("p.md"), disk.replace('A', "AA")).unwrap();
+        assert!(mgr.save().is_err());
+        assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, "AA\nB\nC2\nD");
+        mgr.save().unwrap();
+        // An edit never goes into the text of another file.
+        mgr.open("T".into(), base.into(), Some("a.md".into()));
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), Some("b.md".into()));
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nb\nC\nd");
         // Text without a file, too.
         mgr.open("T".into(), base.into(), None);
         comment_edit(&mgr, "a\nB\nc\nd");

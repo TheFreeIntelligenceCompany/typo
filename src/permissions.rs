@@ -2178,6 +2178,25 @@ enum Scan {
 }
 
 impl PermissionPolicy {
+    /// The policy a session in `cwd` starts with. `flag` is its `--permission-mode`.
+    pub(crate) fn at_start(agent_dir: &Path, cwd: &Path, project_trusted: bool, resources: &crate::resources::Resources, flag: Option<&str>) -> Self {
+        let mut policy = Self::load(
+            agent_dir,
+            cwd,
+            project_trusted,
+            flag.or(resources.setting("permissionMode").as_str()),
+            resources.setting("permissionClassifierModel").as_str(),
+            resources.setting("permissionClassifierThreshold").as_f64(),
+        );
+        // A flag outranks project settings in this session, but not in its agents.
+        if project_trusted
+            && let Some(mode) = resources.project_settings["permissionMode"].as_str().and_then(PermissionMode::parse)
+        {
+            policy.project_mode = Some(policy.project_mode.map_or(mode, |was| was.stricter(mode)));
+        }
+        policy
+    }
+
     /// Load effective permission policy from `settings.json`,
     /// `~/.typo/agent/permissions.json`, and (when `project_trusted`)
     /// `<cwd>/.pi/permissions.json`. Project config can ONLY tighten security.

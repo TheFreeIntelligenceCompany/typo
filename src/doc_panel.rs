@@ -1473,16 +1473,40 @@ fn unsaved_edit(edited: bool, doc: &SharedDocument, loaded: Option<&Loaded>) -> 
     edited && loaded.is_none_or(|l| file_text(&doc.content, &l.disk) != l.disk)
 }
 
-/// Whether `text` has the edit that made `after` out of `before`: the lines it added, and
-/// none of those it removed.
+/// Whether `text` surely has the edit that made `after` out of `before`: it changes the same
+/// lines of `before` in the same way. More may be added next to them and changed elsewhere;
+/// anything else counts as not having it, since the edit is then kept.
 fn has_edit(text: &str, before: &str, after: &str) -> bool {
-    fn lines(text: &str) -> HashSet<&str> {
-        text.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect()
+    let (text, after) = (file_text(text, before), file_text(after, before));
+    let (edit, new) = (changes(before, &after), changes(before, &text));
+    !edit.is_empty()
+        && edit.iter().all(|(at, lines)| {
+            new.iter().any(|(new_at, new_lines)| {
+                at == new_at
+                    && if lines.is_empty() { new_lines.is_empty() } else { new_lines.starts_with(lines) || new_lines.ends_with(lines) }
+            })
+        })
+}
+
+/// The runs of lines of `old` that are different in `new`, each with what stands there instead.
+fn changes<'a>(old: &str, new: &'a str) -> Vec<(std::ops::Range<usize>, Vec<&'a str>)> {
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let mut runs: Vec<(std::ops::Range<usize>, Vec<&str>)> = Vec::new();
+    for op in crate::edit::diff::line_operations(&old, &new) {
+        if op.tag() == similar::DiffTag::Equal {
+            continue;
+        }
+        let (at, lines) = (op.old_range(), &new[op.new_range()]);
+        match runs.last_mut() {
+            // Nothing equal lies between them.
+            Some((last, there)) if last.end == at.start => {
+                last.end = at.end;
+                there.extend(lines);
+            }
+            _ => runs.push((at, lines.to_vec())),
+        }
     }
-    let (text, before, after) = (lines(text), lines(before), lines(after));
-    before != after
-        && after.difference(&before).all(|l| text.contains(l))
-        && before.difference(&after).all(|l| !text.contains(l))
+    runs
 }
 
 fn has_comment(blocks: &[DocBlock], id: u64) -> bool {
@@ -2653,6 +2677,33 @@ mod tests {
         mgr.update(None, "Color: blue\n\nSize: small\n\nMore".into(), None);
         mgr.save().unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), "Color: blue\n\nSize: small\n\nMore\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_edit_is_only_given_up_for_text_that_surely_has_it() {
+        let before = "# One\nColor: red\n\n# Two\nColor: red\n";
+        let edit = "# One\nColor: blue\n\n# Two\nColor: red";
+        let has = |text| has_edit(text, before, edit);
+        assert!(has(edit));
+        assert!(has("# One\nColor: blue\nMore\n\n# Two\nColor: green\nEnd\n"));
+        assert!(!has("# One\nColor: red\n\n# Two\nColor: blue"), "the other of two equal lines");
+        assert!(!has("# One\n\n# Two\nColor: blue\nColor: red"), "moved");
+        assert!(!has(before));
+        // How often a line stands there counts too.
+        assert!(!has_edit("a\na\nb\n", "a\na\n", "a\n"));
+        assert!(!has_edit("a\nb\n", "a\n", "a\na\n"));
+        // Neither line endings nor a mark the file starts with make it another edit.
+        assert!(has_edit("x\nb\nc", "\u{feff}a\r\nb\r\n", "x\nb"));
+
+        let (dir, mgr) = plan("repeated");
+        std::fs::write(dir.join("p.md"), before).unwrap();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        comment_edit(&mgr, edit);
+        mgr.update(None, "# One\nColor: red\n\n# Two\nColor: blue".into(), None);
+        assert!(mgr.save().unwrap_err().to_string().contains("/doc p.md shows your edit"));
+        assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), before);
+        assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, edit);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

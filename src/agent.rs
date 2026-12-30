@@ -1698,22 +1698,8 @@ impl Agent {
                 // A native RPC child gets the session's live mode as a flag. It replaces
                 // the saved mode; rules and this folder's project can still tighten it.
                 let child = subagent_cfg.is_child();
-                let mut policy = crate::permissions::PermissionPolicy::load(
-                    &agent_dir,
-                    cwd,
-                    project_trusted,
-                    args.permission_mode.as_deref().filter(|_| !child)
-                        .or(resources.setting("permissionMode").as_str()),
-                    resources.setting("permissionClassifierModel").as_str(),
-                    resources.setting("permissionClassifierThreshold").as_f64(),
-                );
-                // A flag outranks project settings in this session, but not in its agents.
-                if project_trusted
-                    && let Some(mode) = resources.project_settings["permissionMode"].as_str()
-                        .and_then(crate::permissions::PermissionMode::parse)
-                {
-                    policy.project_mode = Some(policy.project_mode.map_or(mode, |was| was.stricter(mode)));
-                }
+                let flag = args.permission_mode.as_deref().filter(|_| !child);
+                let mut policy = crate::permissions::PermissionPolicy::at_start(&agent_dir, cwd, project_trusted, &resources, flag);
                 if child && let Some(mode) = args.permission_mode.as_deref()
                     .and_then(crate::permissions::PermissionMode::parse)
                 {

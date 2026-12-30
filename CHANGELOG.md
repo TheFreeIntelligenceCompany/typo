@@ -6,6 +6,7 @@
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.
 - **Fixed: the permission mode message fits 80 columns,** including `/permissions save`.
+- **Fixed: Enter on a provider's unchanged Name field keeps the name.**
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

@@ -188,7 +188,8 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         subtitle: "What to call it in Typo, such as Acme Server.",
         placeholder: current,
         action: "save",
-        allow_blank: false,
+        // Enter on the untouched field keeps the name.
+        allow_blank: true,
         secret: false,
         options: false,
     };
@@ -204,6 +205,9 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
         })
     };
     let free = |typed: &str| {
+        if typed.is_empty() {
+            return Ok(());
+        }
         // A name is shown on every screen and saved in plain text.
         if crate::provider_names::has_key_prefix(typed) {
             return Err("That looks like an API key. Type a name for the provider.".to_owned());
@@ -225,7 +229,7 @@ fn read_name(current: &str) -> Result<Option<String>, Error> {
     ) {
         return Ok(None);
     }
-    Ok(Some(value))
+    Ok(Some(value).filter(|name| !name.is_empty()))
 }
 
 /// The detected format is nearly always right, so say when to touch it.

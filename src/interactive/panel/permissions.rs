@@ -114,7 +114,7 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         lines
     };
     let more = match id {
-        "unrestricted" => "Fastest. Only your deny and ask rules and the block on credential files still apply.",
+        "unrestricted" => "Fastest. Only your deny rules and the block on credential files still apply.",
         "auto" if !ctx.src.classifier => "No classifier is connected, so Typo asks about every edit and command you have not allowed. Run typo classify --list to see the models you can connect.",
         "auto" => "A small model looks at each edit and command, and asks you when it may do harm.",
         "ask" => "You see each edit and command before it happens. Typo may answer routine questions from its own agents for you. You can allow one tool for the rest of the session.",

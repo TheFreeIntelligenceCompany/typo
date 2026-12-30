@@ -386,7 +386,7 @@ impl McpServerState {
         let mut shell = crate::shell::Settings::load(&resources);
         shell.cwd = cfg.cwd.clone();
         shell.deny = policy.deny.clone();
-        shell.ask = policy.ask.clone();
+        shell.ask = policy.ask_in_force();
         Ok(Self {
             cfg,
             resources,
@@ -1277,8 +1277,9 @@ fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Re
 
 /// A question no one can answer here, with how to allow the call.
 fn unanswerable(tool_name: &str, reason: &str, cause: AskCause) -> String {
-    let how = crate::permissions::how_to_allow(cause == AskCause::Rule, "start `typo mcp serve --permission-mode unrestricted`");
-    format!("Tool `{tool_name}` did not run: {}. Nobody can approve it here. To allow it, {how}.", reason.trim_end_matches('.'))
+    // An `ask` rule comes before an `allow` rule, so adding one would not help.
+    let rules = if cause == AskCause::Rule { "change the `ask` rule that matched in" } else { "add a rule to" };
+    format!("Tool `{tool_name}` did not run: {}. Nobody can approve it here. To allow it, start `typo mcp serve --permission-mode unrestricted` or {rules} permissions.json.", reason.trim_end_matches('.'))
 }
 
 fn jsonrpc_result(id: Value, result: Value) -> Value {
@@ -1323,8 +1324,7 @@ mod tests {
     fn a_refusal_nobody_can_lift_says_how_to_allow_the_call() {
         let by_mode = unanswerable("bash", "Typo asks before commands.", AskCause::Mode);
         assert_eq!(by_mode, "Tool `bash` did not run: Typo asks before commands. Nobody can approve it here. To allow it, start `typo mcp serve --permission-mode unrestricted` or add a rule to permissions.json.");
-        // The mode does not lift an `ask` rule.
-        assert!(!unanswerable("bash", "x", AskCause::Rule).contains("unrestricted"));
+        assert!(unanswerable("bash", "x", AskCause::Rule).contains("change the `ask` rule"));
     }
 
     #[test]

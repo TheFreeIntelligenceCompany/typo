@@ -90,15 +90,22 @@ API cfg_models                   ; in rdi = ARENA*, esi = 1 for usable ones only
                                     ; out rax = array node of model nodes
 API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = id or
                                     ; pattern. out rax = model node or 0
+API cfg_model_level              ; out rax, rdx = level written with the chosen model or 0, 0
+API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest
 API cfg_model_pick               ; in rdi = ARGS*: flags, session, default, then first
                                     ; usable. out rax = model node or -E_MSG
 API cfg_auth                     ; in rdi = model node, rsi = AUTH*, rdx = ARENA*.
                                     ; out rax = 0 / -E_MSG
-API sess_open                    ; in rdi = ARGS*. out rax = 0 / -E_MSG
+API sess_open                    ; in rdi = ARGS*. out rax = 0 / -E_MSG; 1 = declined, stop
+API sess_cwd                     ; out rax, rdx = folder of the session's project
+API sess_leaf                    ; out rax = id node of the current leaf, or 0
+API sess_damage                  ; out rax, rdx = note about unreadable lines, or 0, 0
+API sess_fork_messages           ; in rdi = ARENA*. out rax = array of {entryId, text}
 API sess_new                     ; start a fresh session; in rdi, rsi = parent file or 0.
                                     ; out rax = 0 / error
 API sess_switch                  ; in rdi, rsi = path. out rax = 0 / error
-API sess_fork                    ; in rdi, rsi = entry id. out rax = 0 / error
+API sess_fork                    ; in rdi, rsi = entry id. out rax = 0 / error; on success
+                                    ; rdx, rcx = text of the message forked from
 API sess_clone                   ; copy the current branch to a new file. out rax
 API sess_header                  ; out rax = header node
 API sess_id                      ; out rax, rdx = session id

@@ -1444,9 +1444,17 @@ fn model_picker_rows(
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
         // A match in the id, which every row shows, comes before one only in the name.
-        (!asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        (!names_exactly(query, item), !asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
+}
+
+/// The typed text is this model's whole id, or provider/id: it goes before look-alikes.
+fn names_exactly(query: &Query, item: &ModelPickerItem) -> bool {
+    let Query::Words(words) = query else { return false };
+    // `/` splits words, so join them back.
+    let typed = words.iter().map(|(_, word)| word.as_str()).collect::<Vec<_>>().join("/");
+    typed.eq_ignore_ascii_case(&item.model_id) || typed.eq_ignore_ascii_case(&format!("{}/{}", item.provider_key, item.model_id))
 }
 
 /// "claude" finds the models of the user's own subscription first, not below every paid one.
@@ -1669,11 +1677,15 @@ pub fn select_model(
             && !query.is_empty()
             && model_picker_rows(items, ALL_TAB_KEY, true, &filter).is_empty();
         let favourites_only = only_scoped && !widened;
-        let rows: Vec<(usize, i64)> = if is_add_tab {
+        let mut rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
             model_picker_rows(items, active_key, favourites_only, &filter)
         };
+        // Several providers can sell the same id: the one in use comes first.
+        if let Some(provider) = current.and_then(|i| items.get(i)).map(|item| &item.provider_key) {
+            rows.sort_by_key(|&(i, _)| !(names_exactly(&filter, &items[i]) && &items[i].provider_key == provider));
+        }
 
         if highlight_current {
             cursor = if query.is_empty() {
@@ -3327,6 +3339,12 @@ mod tests {
             &Query::parse_filter("anthropic"),
         );
         assert!(other.is_empty());
+    }
+
+    #[test]
+    fn a_whole_model_id_is_the_first_row() {
+        let items = [model("boundless", "Boundless", "boundless/flash-abliterated", "a"), model("boundless", "Boundless", "deepseek/flash", "b")];
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query("DeepSeek/Flash"))[0].0, 1);
     }
 
     #[test]

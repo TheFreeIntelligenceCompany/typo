@@ -10,6 +10,7 @@
 - **Fixed: clearing a name in `/resume` and pressing Enter removes it.**
 - **Fixed: `/resume` shows each conversation's folder in an 80-column terminal.** Press Tab to see all folders.
 - **Fixed: the trust question shows the whole warning about a broken `.pi/settings.json`.**
+- **Fixed: typing a model's exact ID in `/model` selects that model.**
 
 ## 0.1.56
 

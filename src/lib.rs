@@ -466,7 +466,6 @@ pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = St
     errors.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"))
 }
 
-/// How long a signalled server waits for a client that takes none of its output.
 /// Wait, within limits, for what must not be cut in half. Every way out of the process comes here.
 /// Hold the answer until the process ends.
 #[must_use]
@@ -482,6 +481,17 @@ pub(crate) fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// `exit` for a second signal: whatever still runs is killed, but only after what must not be cut
+/// in half, which may need one of those commands.
+#[cfg(unix)]
+pub(crate) fn exit_now(code: i32) -> ! {
+    let _ending = finish_before_exit();
+    proc::kill_running();
+    background_shells::manager().stop_all_reporting();
+    std::process::exit(code)
+}
+
+/// How long a signalled server waits for a client that takes none of its output.
 #[cfg(unix)]
 pub(crate) const CLIENT_STALL: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -500,9 +510,7 @@ pub(crate) fn stop_on_signals(
     std::thread::Builder::new().name(name.into()).spawn(move || {
         for signal in signals.forever() {
             if !first(signal) {
-                proc::kill_running();
-                background_shells::manager().stop_all_reporting();
-                exit(128 + signal);
+                exit_now(128 + signal);
             }
         }
     })?;

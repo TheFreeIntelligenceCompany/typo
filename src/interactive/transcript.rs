@@ -3271,8 +3271,8 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
-        if fullscreen && kind == "extension_ui_request" && event["method"] == "notify" {
-            super::keep_command_notice(event["message"].as_str().unwrap_or(""));
+        if kind == "extension_ui_request" && event["method"] == "notify" {
+            super::keep_notice_between_turns(fullscreen, event["message"].as_str().unwrap_or(""));
         }
         if kind == "compaction_end" {
             self.goes_on = event["willRetry"] == true;

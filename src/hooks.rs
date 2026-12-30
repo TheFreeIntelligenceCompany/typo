@@ -398,6 +398,31 @@ fn interpret(event: Event, command: &str, result: Result<crate::proc::Captured, 
     outcome
 }
 
+/// What a hook's `updatedInput` changed in the input it was given, one field per line, each value
+/// cut at `limit` characters. `None` when the call stays the same.
+pub(crate) fn changed_input(offered: &Value, updated: &Value, limit: usize) -> Option<String> {
+    let mut lines = Vec::new();
+    for (key, value) in updated.entries() {
+        // `file_path` is only another name for `path`, which wins.
+        if offered[key] == *value || key == "file_path" && updated.has_key("path") {
+            continue;
+        }
+        let text = value.as_str().map_or_else(|| value.dump(), str::to_owned);
+        lines.push(match text.char_indices().nth(limit) {
+            Some((end, _)) => format!("{key}: {}… ({} characters)", &text[..end], text.chars().count()),
+            None => format!("{key}: {text}"),
+        });
+    }
+    for (key, _) in offered.entries() {
+        // What a command is said to do is only for display.
+        let shown_only = key == "file_path" || offered.has_key("command") && matches!(key, "description" | "label");
+        if !updated.has_key(key) && !shown_only {
+            lines.push(format!("{key}: removed"));
+        }
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 fn rank(permission: Permission) -> u8 {
     match permission {
         Permission::Deny => 2,
@@ -525,6 +550,19 @@ mod tests {
         // Plain text is context for prompts and session start only.
         assert_eq!(interpret(Event::UserPromptSubmit, "c", done(0, "branch: main\n", "")).context, vec!["branch: main"]);
         assert!(interpret(Event::PostToolUse, "c", done(0, "chatter", "")).context.is_empty());
+    }
+
+    #[test]
+    fn a_changed_input_names_only_what_changed() {
+        let offered = object! { command: "echo original", timeout: 5, label: "Say it" };
+        let changed = |updated: Value| changed_input(&offered, &updated, 20);
+        assert_eq!(changed(offered.clone()), None);
+        assert_eq!(changed(object! { command: "echo new" }).unwrap(), "command: echo new\ntimeout: removed");
+        assert_eq!(changed(object! { command: "x".repeat(30), timeout: 9 }).unwrap(), format!("command: {}… (30 characters)\ntimeout: 9", "x".repeat(20)));
+        // The input a hook gets names the path twice; sending it back changes nothing.
+        let file = object! { path: "a", file_path: "a" };
+        assert_eq!(changed_input(&file, &object! { path: "a" }, 20), None);
+        assert_eq!(changed_input(&file, &object! { path: "b", file_path: "a" }, 20).unwrap(), "path: b");
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Fixed: warnings and messages from `SessionStart`, `SessionEnd` and `Notification` hooks are shown.** The screen used to be painted over them. In the inline chat, `/new` also shows "New session started." again.
+- **Fixed: when a `PreToolUse` hook changes a tool call, the chat shows what it now uses,** and the model is told, so it no longer guesses why the output is different.
+- **Fixed: while a `Stop` hook runs, the working line says so,** with Esc to stop it. The screen used to look finished.
 - **Fixed: in `typo mcp serve`, a `typo_prompt` call refused for its model or thinking level no longer leaves an empty conversation** in `typo_sessions`.
 - **Fixed: in an editor, "MCP server not connected" starts on its own line,** not at the end of the reply.
 - **Fixed: the RPC guide says how to answer a confirm dialog** (`confirmed`) and how to dismiss any dialog (`cancelled`).

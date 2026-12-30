@@ -124,6 +124,25 @@ for each one, so the program always links. A module replaces its own entries.
   version does (`buf_num`), which drops digits that do not fit. `str_to_f64` can be off by one
   bit, as its comment says.
 
+## Working rules (learned in wave 1)
+
+- Run both programs with a scrubbed environment (`env -i HOME=... PATH=...`), in tmux too.
+  The machine may hold AWS, GitHub or other credentials, and either program would use them.
+- Scratch files go outside the repository. Look at `git status` and add files by name, never
+  `git add -A`: two scratch folders were committed in wave 1.
+- Others push to `feat/typo-asm` while a wave runs. Fetch and merge before pushing.
+- Whole-turn tests need several minutes and all processors. While modules are built in
+  parallel, run only the tests of your module (`make test TESTS=...`) and the few turns you
+  need; the integrator runs the whole suite. A timeout on a busy machine is not a defect
+  until it also happens on an idle one, and is not a reason to weaken a test.
+- If `asm/build/test.env` exists in the main checkout, source it: it names the model server
+  and the pinned model on this machine. Keep it when you clean.
+- Module code is written dense from the start: look for a helper in the core and in the other
+  modules before writing one, and use tables for repeated cases. The size budget is missed.
+- A feature that restricts something (permission, limit, secret handling) fails closed.
+- Check the result of every call that can fail, also of internal functions: the worst
+  findings of wave 1 were results of `sess_*`, `json_write` and settings readers ignored.
+
 ## Parity ledger
 
 `PARITY.md` lists every flag, subcommand, slash command, tool, RPC command,

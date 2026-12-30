@@ -2902,8 +2902,12 @@ impl Live {
         let rows = |shown: &str| shown.matches('\n').count();
         // The blank row between the two blocks takes two line breaks.
         let up = rows(&above.displayed) + 2 + rows(&self.stream.displayed);
-        write!(out, "\r\x1b[{up}A\x1b[J")?;
         crate::unicode::push_joined(&mut above.source, delta);
+        // Rows that scrolled away can only be drawn again where the viewport keeps them.
+        if up >= super::terminal_dimensions().1 && !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        write!(out, "\r\x1b[{up}A\x1b[J")?;
         above.displayed.clear();
         above.painted_len = 0;
         above.paint(&self.markdown, out, false)?;

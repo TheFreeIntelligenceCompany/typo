@@ -472,6 +472,11 @@ FUNC ag_queue_event
 
 ; ---- state ----
 
+; agent_auto_compact: out eax = 1 when a full context is to be summarised
+FUNC agent_auto_compact
+    movzx eax, byte [ag_auto_compact]
+    ret
+
 ; ag_context: the messages the model sees, or an empty array.
 ; in  rdi = ARENA*      out rax = array node
 FUNC ag_context

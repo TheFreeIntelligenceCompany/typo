@@ -39,6 +39,7 @@ tok_out:        resq 1
 tok_read:       resq 1
 tok_write:      resq 1
 cost:           resq 1              ; double
+price:          resq 1              ; double
 context_used:   resq 1
 git_arena:      resb ARENA_size
 
@@ -1089,6 +1090,7 @@ PRIV footer
 %define WIDTH   L(24)
 %define THINK   L(32)
 %define THINKN  L(40)
+%define PAID    L(48)               ; the model has a price
     lea rbx, [bottom]
     mov rax, [tui_cols]
     sub rax, 2
@@ -1166,6 +1168,7 @@ PRIV footer
     mov [MODELN], rax
     mov qword [WINDOW], 0
     mov [THINK], rax
+    mov [PAID], rax
     call agent_model
     test rax, rax
     jle .stats
@@ -1180,6 +1183,19 @@ PRIV footer
     jz .think
     mov [WINDOW], rax
 .think:
+    JGET r12, "cost"
+    mov r13, rax
+    JGET r13, "input"
+    mov rdi, rax
+    call json_f64
+    movsd [price], xmm0
+    JGET r13, "output"
+    mov rdi, rax
+    call json_f64
+    addsd xmm0, [price]
+    xorpd xmm1, xmm1
+    ucomisd xmm0, xmm1
+    seta byte [PAID]
     JGET r12, "reasoning"
     mov rdi, rax
     xor esi, esi
@@ -1236,9 +1252,10 @@ PRIV footer
     mov r14, rdx
     mov rax, r13
     or rax, r14
-    or rax, [MODEL]                 ; nothing to say before there is a model
-    jz .s5
-    BFMT r12, "$%u.%03u", r13, r14
+    or eax, [PAID]
+    jz .context
+    BFMT r12, "$%u.%03u ", r13, r14
+.context:
     cmp qword [WINDOW], 0
     jle .s5
     mov rax, [context_used]
@@ -1248,12 +1265,14 @@ PRIV footer
     cmp rdx, r13
     jae .s5
     div r13
-    PUTL r12, " "
     mov rbx, r12
     call tenth
     PUTL r12, "%/"
     mov rsi, [WINDOW]
     call tokens
+    call agent_auto_compact
+    test eax, eax
+    jz .s5
     PUTL r12, " (auto-compact)"
 .s5:
     lea rbx, [bottom]
@@ -1265,7 +1284,13 @@ PRIV footer
     jz .nolabel
     mov r13, rax
     mov r14, rdx
+    STREQ r13, r14, "run freely"
+    jnz .free
     PUT rbx, c_warn
+    jmp .label
+.free:
+    PUT rbx, c_muted
+.label:
     mov rdi, rbx
     mov rsi, r13
     mov rdx, r14
@@ -1368,7 +1393,7 @@ PRIV permission_label
     mov rsi, r12
     call args_permission_mode
     test rax, rax
-    jz .none
+    jz .ask
     mov rcx, rax
     mov eax, [rcx]
     cmp eax, "unre"
@@ -1389,8 +1414,7 @@ PRIV permission_label
     LSTR rax, rdx, "auto approve"
     LEAVE
 .none:
-    xor eax, eax
-    xor edx, edx
+    LSTR rax, rdx, "run freely"
     LEAVE
 
 ; ---- the frame ----

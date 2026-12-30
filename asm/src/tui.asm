@@ -25,6 +25,8 @@ SIGWINCH_N equ 28
 WHEEL_ROWS equ 3
 
 section .bss
+first_prompts:  resq 1              ; BUF* of STR rows given on the command line
+first_images:   resq 1
 alignb 16
 saved:        resb TERMIOS
 raw:          resb TERMIOS
@@ -256,6 +258,9 @@ FUNC tui_key
     mov rax, M_ALT | K_ENTER
     cmp rbx, rax
     je .follow
+    mov rax, M_ALT | K_UP
+    cmp rbx, rax
+    je .unqueue
     mov rax, M_CTRL | 'o'
     cmp rbx, rax
     je .tools
@@ -341,6 +346,9 @@ FUNC tui_key
     jmp .after
 .follow:
     call tui_follow_up
+    jmp .after
+.unqueue:
+    call tui_unqueue
     jmp .after
 .tools:
     call tui_toggle_tools
@@ -653,8 +661,7 @@ FUNC tui_run
     call sys_isatty
     test eax, eax
     jz .no_tty
-    lea rdi, [run_arena]
-    call sys_cwd
+    call sess_cwd
     test rax, rax
     js .report
     mov [tui_cwd], rax
@@ -693,6 +700,12 @@ FUNC tui_run
     lea rdi, [tui_on_event]
     xor esi, esi
     call agent_subscribe
+    call agent_tell_cut_off
+    call agent_prompts
+    test rax, rax
+    js .bad_prompt
+    mov [first_prompts], rax
+    mov [first_images], rdx
 .no_agent:
     call welcome_block
     cmp r14, 0
@@ -766,10 +779,30 @@ FUNC tui_run
     ; prompts given on the command line
     xor r12d, r12d
 .messages:
-    cmp r12, [rbx + ARGS.messages + BUF.len]
+    mov rax, [first_prompts]
+    test rax, rax
+    jz .run
+    cmp r12, [rax + BUF.len]
     jae .run
-    mov r13, [rbx + ARGS.messages + BUF.ptr]
+    mov r13, [rax + BUF.ptr]
     add r13, r12
+    test r12, r12
+    jnz .typed
+    cmp qword [rbx + ARGS.file_args + BUF.len], 0
+    je .typed
+    mov rdi, [r13]                  ; the text of files is not typed, and pictures come with it
+    mov rsi, [r13 + STR.len]
+    mov rdx, [first_images]
+    call agent_prompt
+    test rax, rax
+    jns .sent
+    mov rdi, rax
+    call err_text
+    mov rdi, rax
+    mov rsi, rdx
+    call tui_notice
+    jmp .sent
+.typed:
     mov rdi, [r13]
     mov rsi, [r13 + STR.len]
     call tui_ed_set
@@ -819,6 +852,9 @@ FUNC tui_run
     call tui_out
 .code:
     mov rax, r15
+    LEAVE
+.bad_prompt:
+    mov eax, 1
     LEAVE
 .no_tty:
     ERRLN "Error: the terminal interface needs a terminal; use --print or --mode rpc"

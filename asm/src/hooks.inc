@@ -192,9 +192,14 @@ API agent_subscribe              ; in rdi = callback(rdi = context, rsi = event 
                                     ; rsi = context. Events are those of json mode
 API agent_prompt                 ; in rdi, rsi = text, rdx = array node of images or 0.
                                     ; Starts a run and returns. out rax = 0 / error
+API agent_prompts                ; command-line prompts for the terminal. out rax = BUF* of
+                                    ; STR rows, rdx = images of the first; -1 after an error
 API agent_steer                  ; in as agent_prompt: a message for the running turn
 API agent_follow_up              ; in as agent_prompt: a message for after the run
+API agent_take_queue             ; in rdi = BUF*: take the queued texts, blank lines between
+API agent_tell_cut_off           ; tell the model of a stopped or lost reply (terminal only)
 API agent_abort                  ; stop the run; agent_end still follows
+API agent_auto_compact           ; out eax = 1 when auto-compaction is on
 API agent_busy                   ; out eax = 1 while a run is active
 API agent_model                  ; out rax = current model node or 0
 API agent_set_model              ; in rdi = model node. out rax = 0 / error

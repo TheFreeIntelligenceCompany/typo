@@ -43,6 +43,8 @@ l_aborted:  resq 1
 l_compacting: resq 1
 l_req:      resb PROVREQ_size
 l_auth:     resb AUTH_size
+l_note:     resb BUF_size
+l_tells:    resb 1
 API ag_spent
 ag_spent:   resq 1                  ; the spending limit stopped a run
 
@@ -110,6 +112,48 @@ FUNC ag_queue_clear
     mov qword [ag_follow], 0
     lea rdi, [a_q]
     call arena_reset
+    add rsp, 8
+    ret
+
+; agent_take_queue: append the queued texts to a buffer, a blank line between them, and
+; forget them.  in rdi = BUF*
+FUNC agent_take_queue
+    ENTER
+    mov r12, rdi
+    call ag_queue_count
+    test rax, rax
+    jz .out
+    mov rdi, [ag_steer]
+    call .texts
+    mov rdi, [ag_follow]
+    call .texts
+    call ag_queue_clear
+    call ag_queue_event
+.out:
+    LEAVE
+.texts:
+    sub rsp, 8
+    call json_first                 ; 0 gives 0
+    mov rbx, rax
+.text:
+    test rbx, rbx
+    jz .listed
+    JSTR rbx, "text"
+    mov r13, rax
+    mov r14, rdx
+    cmp qword [r12 + BUF.len], 0
+    je .first
+    mov rdi, r12
+    LSTR rsi, rdx, {10, 10}
+    call buf_append
+.first:
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call buf_append
+    mov rbx, [rbx + JN.next]
+    jmp .text
+.listed:
     add rsp, 8
     ret
 
@@ -2012,6 +2056,120 @@ PRIV collect
 
 ; ---- entry points ----
 
+; agent_tell_cut_off: the terminal's runs tell the model of a stopped or lost reply.
+FUNC agent_tell_cut_off
+    mov byte [l_tells], 1
+    ret
+
+; cut_off_note: the hidden note that goes before a message when the last request was stopped,
+; or its reply was lost to an error: neither attempt is replayed to the model.  Only the
+; terminal says so; the transcripts of the other modes stay as Pi writes them.
+PRIV cut_off_note
+    ENTER
+    cmp byte [l_tells], 0
+    je .out
+    lea rdi, [a_run]
+    call sess_branch
+    test rax, rax
+    jle .out
+    ; the attempts since the last question: r12 = the newest, r13, r14 = the last text said
+    xor r12d, r12d
+    xor r13d, r13d
+    mov rdi, rax
+    call json_first
+    mov rbx, rax
+.entry:
+    test rbx, rbx
+    jz .judge
+    JGET rbx, "message"
+    mov r15, rax
+    test rax, rax
+    jz .next
+    JSTR r15, "role"
+    test rax, rax
+    jz .next
+    STREQ rax, rdx, "assistant"
+    jnz .attempt
+    JSTR r15, "role"
+    STREQ rax, rdx, "system"
+    jnz .next
+    xor r12d, r12d                  ; asked anew, or a tool answered
+    xor r13d, r13d
+    jmp .next
+.attempt:
+    mov r12, r15
+    JSTR r15, "stopReason"
+    STREQ rax, rdx, "aborted"
+    jnz .part
+    JSTR r15, "stopReason"
+    STREQ rax, rdx, "error"
+    jnz .part
+    xor r13d, r13d
+    jmp .next
+.part:
+    JGET r15, "content"
+    mov rdi, rax
+    call json_first
+    mov r15, rax
+.block:
+    test r15, r15
+    jz .next
+    JSTR r15, "text"
+    test rdx, rdx
+    jz .block_next
+    mov r13, rax
+    mov r14, rdx
+.block_next:
+    mov r15, [r15 + JN.next]
+    jmp .block
+.next:
+    mov rbx, [rbx + JN.next]
+    jmp .entry
+.judge:
+    test r12, r12
+    jz .out
+    mov qword [l_note + BUF.len], 0
+    lea rbx, [l_note]
+    JSTR r12, "stopReason"
+    mov r15, rax
+    mov r12, rdx
+    test rax, rax
+    jz .out
+    STREQ r15, r12, "aborted"
+    jz .lost
+    mov rdi, rbx
+    LSTR rsi, rdx, "Note from Typo: the user stopped the previous request before it finished. Do not continue it unless asked."
+    call buf_append
+    jmp .add
+.lost:
+    STREQ r15, r12, "error"
+    jz .out
+    test r13, r13
+    jz .out
+    BFMT rbx, "Note from Typo, not written by the user: an error cut off your previous reply. This is as much of your reply as the user saw:%c%c%s", 10, 10, r13, r14
+.add:
+    lea rdi, [a_run]
+    call json_new_obj
+    mov r12, rax
+    lea rdi, [a_run]
+    KSTR rdi, r12, "type", "custom_message"
+    lea rdi, [a_run]
+    KSTR rdi, r12, "customType", "cut-off-reply"
+    mov r13, [l_note + BUF.ptr]
+    mov r14, [l_note + BUF.len]
+    lea rdi, [a_run]
+    JSETS rdi, r12, "content", r13, r14
+    lea rdi, [a_run]
+    JSETB rdi, r12, "display", 0
+    mov rdi, r12
+    call sess_append
+    test rax, rax
+    jns .out
+    mov rdi, rax
+    call err_report
+.out:
+    LEAVE
+
 ; ag_start: the deferred beginning of a run, so that agent_prompt returns first.
 PRIV start
     ENTER
@@ -2023,6 +2181,7 @@ PRIV start
     call ag_emit
     call turn_start
     call system_update
+    call cut_off_note
     mov rdi, [l_input]
     call user_message
     mov edi, 1

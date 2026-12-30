@@ -332,6 +332,22 @@ PRIV gather
 .out:
     LEAVE
 
+; agent_prompts: the prompts of the command line, the @files in the first one, for the
+; terminal.  Call it after agent_init and before the terminal takes over stdin and signals.
+; out rax = BUF* of STR rows, rdx = images array; rax = -1 after printing why not
+FUNC agent_prompts
+    ENTER
+    call gather
+    mov r12, rax
+    call release_signals
+    mov rax, r12
+    test rax, rax
+    js .out
+    lea rax, [o_prompts]
+    mov rdx, [o_images]
+.out:
+    LEAVE
+
 ; last_message: the last message the model would see that is not a system message.
 ; out rax = node or 0
 PRIV last_message

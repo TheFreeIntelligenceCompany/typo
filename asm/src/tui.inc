@@ -70,7 +70,7 @@ API tui_footer_load, tui_cols, tui_rows, tui_full, tui_blocks, tui_expanded, tui
 API tui_trunc, tui_status, tui_scroll_off, tui_usage_add, tui_usage_reset, tui_cwd
 ; src/tui_cmds.asm
 API tui_submit, tui_complete_rows, tui_complete_key, tui_complete_update, tui_complete_close
-API tui_on_event, tui_busy, tui_escape, tui_load_session, tui_follow_up, tui_complete_open
+API tui_on_event, tui_busy, tui_unqueue, tui_escape, tui_load_session, tui_follow_up, tui_complete_open
 API tui_spin, tui_queue
 ; src/tui.asm
 API tui_dirty, tui_quit, tui_key, tui_paste, tui_mouse, tui_probe_reply, tui_term_enter

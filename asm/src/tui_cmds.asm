@@ -24,6 +24,7 @@ cur_think:       resq 1
 hide_thinking:   resq 1
 ev_arena:        resb ARENA_size
 work:            resb BUF_size      ; scratch for command answers
+scratch:         resb BUF_size
 work2:           resb BUF_size
 held:            resb BUF_size      ; a mistyped command that Enter would send
 shell_pid:       resq 1
@@ -154,7 +155,7 @@ handlers:                           ; name, length, handler, function of another
 handlers_end:
 
 hotkeys_text:
-    db "Enter send (steers a running turn)   Alt+Enter follow up   Shift+Enter or Ctrl+J new line", 10
+    db "Enter send (steers a running turn)   Alt+Enter follow up   Alt+Up edit queued   Shift+Enter or Ctrl+J new line", 10
     db "Up/Down history   Ctrl+A/E line start/end   Alt+B/F word left/right", 10
     db "Ctrl+W delete word   Ctrl+U/K delete to start/end   Ctrl+Y paste back   Alt+Y older", 10
     db "Ctrl+- undo   Ctrl+] jump to character   Ctrl+G external editor   Ctrl+X copy answer", 10
@@ -1101,28 +1102,6 @@ PRIV shell_finish
     mov edi, [shell_status]
     call proc_exit_code
     mov r12d, eax                   ; exit code
-    test eax, eax
-    jz .record
-    or qword [rbx + BLK.flags], BF_FAILED
-    mov qword [work + BUF.len], 0
-    lea r13, [work]
-    cmp qword [shell_killed], 0
-    je .code
-    BFMT r13, "%cCommand aborted", 10
-    jmp .note
-.code:
-    BFMT r13, "%cCommand exited with code %u", 10, r12
-.note:
-    lea rdi, [rbx + BLK.text]
-    mov rsi, [work + BUF.ptr]
-    mov rdx, [work + BUF.len]
-    cmp qword [rdi + BUF.len], 0
-    jne .add_note
-    inc rsi                         ; nothing to separate it from
-    dec rdx
-.add_note:
-    call buf_append
-.record:
     lea rdi, [ev_arena]
     call json_new_obj
     mov r13, rax
@@ -1144,11 +1123,14 @@ PRIV shell_finish
     xor r9d, r9d
 .has_out:
     call json_set_str
+    cmp qword [shell_killed], 0
+    jne .no_code
     lea rdi, [ev_arena]
     mov rsi, r13
     LSTR rdx, rcx, "exitCode"
     mov r8, r12
     call json_set_i64
+.no_code:
     lea rdi, [ev_arena]
     mov rsi, r13
     LSTR rdx, rcx, "cancelled"
@@ -1165,18 +1147,38 @@ PRIV shell_finish
     mov rsi, r13
     LSTR rdx, rcx, "timestamp"
     call json_set_i64
-    cmp qword [shell_private], 0
-    je .append
     lea rdi, [ev_arena]
     mov rsi, r13
     LSTR rdx, rcx, "excludeFromContext"
-    mov r8d, 1
+    mov r8, [shell_private]
     call json_set_bool
-.append:
     mov rdi, r13
-    call sess_append_message        ; a build without sessions just keeps it on screen
+    call sess_append_message
     lea rdi, [ev_arena]
     call arena_reset
+    ; the note on the screen is not output
+    test r12d, r12d
+    jz .shown
+    or qword [rbx + BLK.flags], BF_FAILED
+    mov qword [work + BUF.len], 0
+    lea r13, [work]
+    cmp qword [shell_killed], 0
+    je .code
+    BFMT r13, "%cCommand aborted", 10
+    jmp .note
+.code:
+    BFMT r13, "%cCommand exited with code %u", 10, r12
+.note:
+    lea rdi, [rbx + BLK.text]
+    mov rsi, [work + BUF.ptr]
+    mov rdx, [work + BUF.len]
+    cmp qword [rdi + BUF.len], 0
+    jne .add_note
+    inc rsi                         ; nothing to separate it from
+    dec rdx
+.add_note:
+    call buf_append
+.shown:
     mov rdi, rbx
     call tui_block_dirty
     call tui_dirty
@@ -1216,6 +1218,15 @@ PRIV shell_start
     LSTR rax, rdx, "/bin/bash"
     mov [SP + SPAWN.path], rax
     mov [L(0)], rax
+    mov qword [scratch + BUF.len], 0
+    lea rdi, [scratch]
+    mov rsi, [tui_cwd]
+    mov rdx, [tui_cwd + STR.len]
+    call buf_append
+    lea rdi, [scratch]
+    call buf_z
+    mov rax, [scratch + BUF.ptr]
+    mov [SP + SPAWN.cwd], rax
     ZSTR rax, "-c"
     mov [L(8)], rax
     mov rax, [shell_cmd + BUF.ptr]
@@ -1261,6 +1272,37 @@ PRIV shell_start
     call fail
     LEAVE
 
+; tui_unqueue: put the messages still waiting to be sent before the draft in the editor.
+FUNC tui_unqueue
+    ENTER
+    mov qword [work + BUF.len], 0
+    lea rdi, [work]
+    call agent_take_queue
+    cmp qword [work + BUF.len], 0
+    je .out
+    mov qword [scratch + BUF.len], 0
+    lea rdi, [scratch]
+    call tui_ed_expand
+    mov rdi, [scratch + BUF.ptr]
+    mov rsi, [scratch + BUF.len]
+    call str_trim
+    test rdx, rdx
+    jz .set
+    lea rdi, [work]
+    LSTR rsi, rdx, {10, 10}
+    call buf_append
+    lea rdi, [work]
+    mov rsi, [scratch + BUF.ptr]
+    mov rdx, [scratch + BUF.len]
+    call buf_append
+.set:
+    mov rdi, [work + BUF.ptr]
+    mov rsi, [work + BUF.len]
+    call tui_ed_set
+    call tui_dirty
+.out:
+    LEAVE
+
 ; tui_escape: stop what runs.  out eax = 1 when there was something to stop
 FUNC tui_escape
     ENTER
@@ -1275,6 +1317,7 @@ FUNC tui_escape
 .agent:
     cmp qword [tui_busy], 0
     je .idle
+    call tui_unqueue                ; before the run ends: it would send them
     call agent_abort
     mov eax, 1
     LEAVE
@@ -1548,6 +1591,10 @@ PRIV cmd_new
     test rax, rax
     js .failed
     call agent_session_changed
+    call sess_cwd
+    mov [tui_cwd], rax
+    mov [tui_cwd + STR.len], rdx
+    call tui_footer_load
     call shell_drop                 ; its entry goes away with the transcript
     call tui_blocks_clear
     call tui_usage_reset
@@ -1574,7 +1621,13 @@ PRIV cmd_name
     call sess_set_name
     test rax, rax
     js .failed
-    jmp .named
+    call sess_name
+    mov rbx, rax
+    mov r12, rdx
+    mov qword [work + BUF.len], 0
+    lea r13, [work]
+    BFMT r13, "Session name set: %s.", rbx, r12
+    jmp .say
 .show:
     call sess_name
     test rax, rax
@@ -1582,7 +1635,6 @@ PRIV cmd_name
     js .unset
     mov rbx, rax
     mov r12, rdx
-.named:
     mov qword [work + BUF.len], 0
     lea r13, [work]
     BFMT r13, "Session name: %s", rbx, r12

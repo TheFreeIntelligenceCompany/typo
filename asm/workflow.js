@@ -1,0 +1,125 @@
+export const meta = {
+  name: 'typo-asm-wave',
+  description: 'Build one wave of the assembly rebuild of typo: modules in parallel, integrate, review, fix',
+  phases: [
+    { title: 'Foundation', detail: 'shared core, wave 1 only' },
+    { title: 'Modules', detail: 'five modules in separate git worktrees' },
+    { title: 'Integrate', detail: 'merge, test against the Rust build, measure' },
+    { title: 'Review', detail: 'adversarial review of the merged result' },
+    { title: 'Fix', detail: 'repair confirmed findings' },
+  ],
+}
+
+const WAVES = {
+  1: [
+    ['provider', 'curl transport, SSE decoding, OpenAI chat completions, OpenAI Responses and Anthropic Messages adapters, streaming tool calls, cancellation. Spec: connection.rs, stream.rs, stream_json.rs, provider.rs, responses.rs, anthropic.rs, tool_history.rs'],
+    ['tools', 'read, write, edit, bash, grep, find, ls, with the same schemas, limits, truncation, diffs and error text. Spec: tools.rs, read_tool.rs, edit.rs, shell.rs, search.rs, file_mutation.rs. Images may stay open until wave 3'],
+    ['session', 'argument parsing, settings.json, models.json, auth.json, model catalog, project trust, and Pi v3 session files: create, append, resume, continue, fork, list, migrate. Spec: lib.rs, resources.rs, model_config.rs, catalog.rs, session.rs, session_message.rs, session_list.rs'],
+    ['agent', 'system prompt, context files, turn loop, parallel tool scheduling, steering and follow-up, events, and the print, json and rpc modes plus --describe. Spec: agent.rs, events.rs, context.rs, system_prompt.rs, rpc.rs'],
+    ['tui', 'terminal setup and restore, key decoding, editor, wrapping and widths, streamed transcript, tool rows, footer, slash command entry, regular and fullscreen modes, resize and signals. Spec: terminal.rs, stdin_buffer.rs, editor*.rs, wrap.rs, interactive.rs, footer.rs'],
+  ],
+  2: [
+    ['policy', 'permission modes and rules, shell command classification, hooks, spending limits, secrets. Spec: permissions.rs, hooks.rs, decision.rs, classifier.rs, agent/spend.rs'],
+    ['context', 'compaction, idle compaction, context budget, retry, prompt cache handling, todo, goal and loop. Spec: compaction.rs, context_budget.rs, retry.rs, cache_warmer.rs, tasks_loop.rs'],
+    ['mcp', 'MCP stdio and HTTP clients, registry, tool_search, typo mcp commands and typo mcp serve. Spec: mcp/'],
+    ['agents', 'subagents, groups, message bus with HMAC-SHA256, workflows, background shells, agent modes. Spec: subagent.rs, subagent/, bus.rs, workflows.rs, background_shells.rs, coordinator.rs'],
+    ['screens', 'Markdown and LaTeX rendering, themes, keybindings, model and session pickers, settings, panel, document panel, completion, transcript search. Spec: interactive/, session_picker.rs, doc_panel.rs, keybindings.rs, editor_completion.rs'],
+  ],
+  3: [
+    ['freepi', 'FreePi API, catalog, tools, Secret Shield, startup choice, balance. Spec: freepi/, startup_session.rs, balance.rs'],
+    ['signin', 'every supported OAuth and device flow, accounts, auth commands. Spec: *_oauth.rs, auth_command.rs, accounts.rs, account_records.rs'],
+    ['providers2', 'Google, Vertex, Bedrock with SigV4, Mistral, Azure, Cloudflare, Codex Responses, Pi Messages. Spec: the files with those names'],
+    ['acp', 'ACP server and external harnesses including Claude Code. Spec: acp_server.rs, harness/, claude_code.rs'],
+    ['media', 'BMP, PNG, JPEG, GIF and WebP decoding, resizing, terminal images, clipboard, preview of video, audio and meshes. Spec: image.rs, media/, media_file.rs, terminal_image.rs, mesh.rs, clipboard*'],
+  ],
+  4: [
+    ['extensions', 'JSONL host for Node extensions and Code Mode. The existing JavaScript in ../src/extensions and ../vendor is loaded, not rewritten. Spec: extensions.rs, codemode.rs'],
+    ['packages', 'package install, remove, update, tools manager, self-update, skills, hot reload. Spec: packages/, tools_manager.rs, skills.rs, hot_reload.rs'],
+    ['automation', 'cron, trigger, automation, classify, Telegram remote and hive. Spec: automation.rs, trigger.rs, classifier.rs'],
+    ['history', 'HTML export, journal, dream, import from other tools, undo checkpoints. Spec: export.rs, journal.rs, dream.rs'],
+  ],
+}
+
+const input = typeof args === 'string' ? JSON.parse(args) : args
+const wave = Number(input && input.wave)
+const modules = WAVES[wave]
+if (!modules) throw new Error('pass args {"wave": 1}, 2, 3 or 4')
+
+const RESULT = {
+  type: 'object',
+  properties: {
+    branch: { type: 'string' }, commit: { type: 'string' },
+    done: { type: 'array', items: { type: 'string' } },
+    notDone: { type: 'array', items: { type: 'string' } },
+    evidence: { type: 'string', description: 'exact commands run and their decisive output' },
+  },
+  required: ['branch', 'commit', 'done', 'notDone', 'evidence'],
+}
+const REVIEW = {
+  type: 'object',
+  properties: {
+    findings: { type: 'array', items: {
+      type: 'object',
+      properties: { file: { type: 'string' }, line: { type: 'integer' }, severity: { type: 'string', enum: ['blocking', 'minor'] }, problem: { type: 'string' }, reproduction: { type: 'string' } },
+      required: ['file', 'severity', 'problem', 'reproduction'],
+    } },
+  },
+  required: ['findings'],
+}
+
+const RULES = `Read asm/DESIGN.md and the repository AGENTS.md first; both are binding. The Rust sources in src/ are the specification: read the owning files before writing.
+Hand-write NASM x86-64. No C, no compiler output, no libc, no mocks or fake servers. Do not edit anything outside asm/. Document this build inside asm/ only; that overrides the AGENTS.md rule about updating README.md and docs/.
+All build output goes in asm/build/, which is git-ignored. Give every test its own temporary HOME, and use a private tmux server (tmux -L asm-<your label>). Stop only processes you started, by PID.
+The Rust reference executable is target/release/typo in the main checkout. Only the foundation and integration agents build it; others use it by absolute path.
+Never print or commit a credential. Never push to main, force-push, delete a branch you did not create, or open, merge or close a pull request.
+Report only what you ran and saw. List anything missing, failing or untested in notDone; a stub counts as not done.`
+
+let base = 'the current HEAD of feat/typo-asm'
+if (wave === 1) {
+  phase('Foundation')
+  const f = await agent(`${RULES}
+Task: on branch feat/typo-asm in the main checkout, build the shared core listed under "Core" in asm/DESIGN.md, the Makefile (build, test, size, bench), the entry points in src/hooks.inc, the Rust reference executable (cargo build --release --locked; install a new enough Rust if needed), --version and --help, the test runner, and PARITY.md filled from the Rust sources with honest states. Install nasm and binutils if absent. Test the JSON parser and writer on nested, Unicode, malformed, truncated and very large input. Five agents will build on these interfaces at once, so make them complete and document each global. Create one stub file per module, asm/src/<module>.asm, for the modules of all waves, and let the Makefile collect src/*.asm by wildcard so that no two modules edit the same file. Modules by wave: ${JSON.stringify(WAVES)}. Commit and push feat/typo-asm.`,
+    { label: 'foundation', phase: 'Foundation', schema: RESULT, model: 'opus' })
+  if (!f) throw new Error('foundation agent returned nothing')
+  base = f.commit
+  log(`Foundation at ${f.commit}; not done: ${f.notDone.length}`)
+}
+
+phase('Modules')
+const built = await parallel(modules.map(([name, scope]) => () =>
+  agent(`${RULES}
+Module "${name}" of wave ${wave}. Scope: ${scope}.
+Work in your own worktree: git worktree add ../asm-${name} -b asm/w${wave}-${name} ${base === 'the current HEAD of feat/typo-asm' ? 'feat/typo-asm' : base}. If that worktree or branch already exists from an earlier run, continue in it. Use absolute paths in your worktree and never edit the main checkout. Other agents are building the other modules (${modules.map(m => m[0]).filter(n => n !== name).join(', ')}) in their own worktrees; do not touch those.
+Own asm/src/${name}*.asm and asm/tests/${name}*. If a core file needs a change, keep it small and additive and name it in evidence. Do not edit PARITY.md; the integrator updates it from your result.
+Work through the whole scope, not a sample of it. Test against the real Rust executable where both accept the same input. Commit in working steps and push asm/w${wave}-${name}.`,
+    { label: `build:${name}`, phase: 'Modules', schema: RESULT, model: 'sonnet' })))
+const ok = built.filter(Boolean)
+const missing = modules.filter((_, i) => !built[i]).map(m => m[0])
+if (missing.length) log(`No result from: ${missing.join(', ')}`)
+
+phase('Integrate')
+const merged = await agent(`${RULES}
+Integrate wave ${wave} on feat/typo-asm. Module results, which are claims to check and not proof: ${JSON.stringify(ok)}. Modules without a result: ${missing.join(', ') || 'none'}; inspect their branches if they exist.
+Merge each asm/w${wave}-* branch, resolve conflicts, connect the modules, and make the complete program work: run it as a user would in print, json, rpc and terminal modes (tmux for the terminal). Build the Rust version with cargo build --release --locked and compare behavior and the budgets in DESIGN.md. Write the measured numbers to asm/BENCHMARKS.md and update every affected PARITY.md row. Run make test. Commit and push feat/typo-asm. Remove the module worktrees after their work is merged and pushed.`,
+  { label: 'integrate', phase: 'Integrate', schema: RESULT, model: 'opus' })
+if (!merged) throw new Error('integration agent returned nothing; module branches are pushed')
+
+let ledger = null
+if (wave === 4) {
+  ledger = await agent(`${RULES}
+On feat/typo-asm, with all modules merged, work through the open rows of asm/PARITY.md in any module and implement them. Mark a row blocked only for a reason DESIGN.md allows. Run make test, commit and push after each group of rows.`,
+    { label: 'ledger', phase: 'Integrate', schema: RESULT, model: 'opus' })
+}
+
+phase('Review')
+const review = await agent(`Review asm/ on feat/typo-asm at ${(ledger || merged).commit}. Do not change files. Read asm/DESIGN.md. Try to break it: memory errors on hostile or large input, unchecked syscalls, leaked file descriptors or children, credentials in argv or logs, session file damage on a crash or two writers, terminal left in raw mode, wrong results compared with the Rust version. Also check that code is hand-written assembly, that tests do not use mocks, and that rows marked done in PARITY.md really work: run a sample of at least 20. Give a reproduction you ran for each finding.`,
+  { label: 'review', phase: 'Review', schema: REVIEW, model: 'opus' })
+
+let fixed = null
+if (review && review.findings.length) {
+  phase('Fix')
+  fixed = await agent(`${RULES}
+On feat/typo-asm, reproduce each finding, fix the cause and add a test that fails without the fix. If a finding is wrong, say so with evidence. Correct PARITY.md rows that claimed too much. Run make test, commit and push. Findings: ${JSON.stringify(review.findings)}`,
+    { label: 'fix', phase: 'Fix', schema: RESULT, model: 'opus' })
+}
+return { wave, missing, merged, ledger, review: review || 'REVIEW DID NOT RUN', fixed }

@@ -609,7 +609,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     let signal = crate::terminal::process_signal();
     if signal != 0 {
         crate::background_shells::manager().stop_all_reporting();
-        std::process::exit(128 + signal);
+        crate::exit(128 + signal);
     }
     Ok(())
 }
@@ -1431,7 +1431,7 @@ pub(crate) fn exit_if_client_stalls(signal: i32) {
         if since.is_some_and(|since| since.max(signalled).elapsed() >= crate::CLIENT_STALL) {
             crate::proc::kill_running();
             crate::background_shells::manager().stop_all_reporting();
-            std::process::exit(128 + signal);
+            crate::exit(128 + signal);
         }
         thread::sleep(std::time::Duration::from_millis(100));
     });

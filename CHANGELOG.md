@@ -5,6 +5,7 @@
 - **Fixed: `/undo` never overwrites a file saved at the same moment,** also on Windows and on disks such as USB sticks and network drives.
 - **Fixed: a copy that `/undo` cannot remove because another program has it open** is named, and removed at a later start or `/undo`. This can happen on Windows.
 - **Fixed: `/undo back` checks every file when the record of a cut-off undo is damaged or from an older Typo,** before it calls that undo settled.
+- **Fixed: closing the terminal or stopping Typo no longer cuts a commit from `/panel` in half.** Typo waits up to 10 seconds for it (30 when you quit). A commit that takes longer is ended cleanly: no `index.lock` stays, and nothing stays staged that was not.
 
 ## 0.1.57
 

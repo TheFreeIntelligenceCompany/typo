@@ -467,6 +467,18 @@ pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = St
 }
 
 /// How long a signalled server waits for a client that takes none of its output.
+/// Wait, within limits, for what must not be cut in half. Every way out of the process comes here.
+pub(crate) fn finish_before_exit() {
+    #[cfg(any(unix, windows))]
+    interactive::panel::finish_commit_before_exit();
+}
+
+/// `std::process::exit`, after `finish_before_exit`.
+pub(crate) fn exit(code: i32) -> ! {
+    finish_before_exit();
+    std::process::exit(code)
+}
+
 #[cfg(unix)]
 pub(crate) const CLIENT_STALL: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -486,7 +498,7 @@ pub(crate) fn stop_on_signals(
             if !first(signal) {
                 proc::kill_running();
                 background_shells::manager().stop_all_reporting();
-                std::process::exit(128 + signal);
+                exit(128 + signal);
             }
         }
     })?;
@@ -522,7 +534,7 @@ fn unless_signalled<T: Send + 'static>(
         if terminal::process_signal() != 0 {
             agent.shutdown_mcp();
             background_shells::manager().stop_all_reporting();
-            std::process::exit(128 + terminal::process_signal());
+            exit(128 + terminal::process_signal());
         }
     }
 }
@@ -951,7 +963,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         if signal != 0 {
             background_shells::manager().stop_all_reporting();
             agent.close_claude();
-            std::process::exit(128 + signal);
+            exit(128 + signal);
         }
     }
     // `--mode json | head -1`: the run stopped because nobody reads it, and it was cleaned up.
@@ -990,11 +1002,11 @@ fn quiet_closed_pipes() {
             Some(cause) if std::thread::current().name() == Some("main") => {
                 background_shells::manager().stop_all();
                 if cause.contains("Broken pipe") {
-                    std::process::exit(0);
+                    exit(0);
                 }
                 // `eprintln!` would panic again where that is what cannot be written.
                 let _ = io::Write::write_fmt(&mut io::stderr(), format_args!("Error: could not write the output: {cause}\n"));
-                std::process::exit(1);
+                exit(1);
             }
             Some(cause) if cause.contains("Broken pipe") => {}
             _ => report(info),
@@ -1138,11 +1150,9 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     timp_proxy::stop();
     // So do commands still being waited for, such as a `!command` key that `/provider` looked
     // up in the background.
+    finish_before_exit();
     #[cfg(unix)]
-    {
-        interactive::panel::finish_commit_before_exit();
-        proc::end_running();
-    }
+    proc::end_running();
     match result {
         Ok(code) => code,
         // Ctrl+C at a first-start question: leave without a message.

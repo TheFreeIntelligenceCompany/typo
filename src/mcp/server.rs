@@ -237,7 +237,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     let signal = crate::terminal::process_signal();
     if signal != 0 {
         crate::background_shells::manager().stop_all_reporting();
-        std::process::exit(128 + signal);
+        crate::exit(128 + signal);
     }
     Ok(())
 }

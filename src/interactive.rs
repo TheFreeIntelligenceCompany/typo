@@ -6008,6 +6008,7 @@ pub fn run(
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
                     editor.set_subagents(agent.subagents.clone());
+                    editor.agent_turns = agent.connection.is_some() && !crate::resources::offline(args.offline);
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
     editor.set_aside_idle_context(agent.aside_runtime_context(None));
@@ -6911,6 +6912,18 @@ pub fn run(
                     flush_notices(&mut editor);
                 }
                 continue;
+            }
+            #[cfg(any(unix, windows))]
+            Ok(false) if line == crate::editor::ANSWER_AGENTS => {
+                ran_turn = true;
+                if let Some(h) = &herdr { h.busy(); }
+                agent.answer_agents = true;
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, String::new(), false, Vec::new(), None);
+                if let Some(h) = &herdr { h.settled(); }
+                turn.and_then(|turn| {
+                    pending_commands.extend(turn.commands);
+                    turn.result
+                })
             }
             Ok(false) if run_as_shell => {
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);

@@ -244,6 +244,8 @@ pub struct Agent {
     next_turn_custom: Vec<Value>,
     deferred_custom: Vec<Value>,
     triggered_messages: std::collections::VecDeque<crate::rpc::StartedInput>,
+    /// The next `prompt` carries no text of the user's: it answers agents that are waiting.
+    pub(crate) answer_agents: bool,
     hook_stash: Option<(String, Value)>,
     deferred_hooks: Vec<DeferredHook>,
     print_followups: Vec<DeferredHook>,
@@ -1575,6 +1577,7 @@ impl Agent {
             next_turn_custom: Vec::new(),
             deferred_custom: Vec::new(),
             triggered_messages: Default::default(),
+            answer_agents: false,
             hook_stash: None,
             deferred_hooks: Vec::new(),
             print_followups: Vec::new(),
@@ -9539,8 +9542,10 @@ impl Agent {
             let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
             sink.emit(agent_message_event(&rec, sink.cancel.aborted()))?;
             // Not `append_turn_input`: a report is not the user replying, so it must
-            // not lift a Deny's pause on goal follow-ups.
-            self.user(env.format_for_llm(), Vec::new(), sink, new_messages)?;
+            // not lift a Deny's pause on goal follow-ups. The model reads it; the screen
+            // has the event above, and nothing that looks typed by the user.
+            let message = object! {customType: "agent-message", display: false, content: env.format_for_llm()};
+            self.append_prompt_message(&message, sink, new_messages)?;
         }
         Ok(count)
     }
@@ -9552,7 +9557,15 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
-        let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+        let result = if std::mem::take(&mut self.answer_agents) {
+            // The messages themselves go in ahead of this, at the start of the turn.
+            self.prompt_custom(Self::custom_message(&object! {
+                customType: "agents-waiting", display: false,
+                content: "[From Typo, not the user: an agent sent the message above and is waiting for your reply. Answer it with send_message. If only the user can decide, ask them.]"
+            }), sink)
+        } else {
+            self.submit_prompt((prompt, images), "interactive", true, sink)
+        };
         self.finish_prompt(result, sink)
     }
 
@@ -11516,6 +11529,12 @@ impl Agent {
             };
             if let Some(update) = update {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            // What agents sent or did while nothing ran comes before the new prompt.
+            let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
+            if let Some(note) = self.subagents.take_ended_note() {
+                let message = object! {customType: "agents-ended", display: false, content: note};
+                self.append_prompt_message(&message, sink, &mut new_messages)?;
             }
             self.append_turn_input(input, sink, &mut new_messages)?;
             // A `/goal clear` since the last request: say so before the model carries on.

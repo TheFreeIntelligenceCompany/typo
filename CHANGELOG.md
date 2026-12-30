@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: a question from a background agent is shown at once.** Typo now answers it, or asks you, while the prompt is idle. If you are typing, it waits and tells you in one line; send your message and it is read first.
+- **Fixed: Typo knows when background agents have finished.** It no longer says an agent has not reported when it has.
 - **Fixed: an agent can report back without asking you.** A message from an agent to the main conversation no longer needs a yes. Messages to other agents still ask, and now say why. Your own deny and ask rules still apply.
 
 ## 0.1.56

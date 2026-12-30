@@ -6,7 +6,36 @@
 section .rodata
 align 4
 ; ASCII punctuation and symbols in root collation order
-punct_order: db "_-,;:!?.'", '"', "()[]{}@*/\&#%`^+<=>|~", 0
+; signs in the order the collation gives them, the currency signs apart: these come after
+; all other symbols and before the digits
+align 4
+sign_order:
+    dd 0x203e, 0x5f, 0x2017, 0x2d, 0x2010, 0x2012, 0x2013, 0x2014, 0x2015, 0x2c
+    dd 0x3b, 0x3a, 0x203c, 0x21, 0xa1, 0x3f, 0xbf, 0x203d, 0x2026, 0x2025
+    dd 0x2e, 0xb7, 0x27, 0x2039, 0x203a, 0x22, 0xab, 0xbb, 0x28, 0x29
+    dd 0x5b, 0x5d, 0x7b, 0x7d, 0x2016, 0xa7, 0xb6, 0x40, 0x2a, 0x5c
+    dd 0x26, 0x23, 0x25, 0x2030, 0x2031, 0x2020, 0x2021, 0x2022, 0x2023, 0x2027
+    dd 0x2043, 0x2034, 0x2033, 0x2032, 0x2037, 0x2036, 0x2035, 0x2038, 0x203b, 0x203f
+    dd 0x2040, 0x2041, 0x2042, 0x60, 0xb4, 0x5e, 0xaf, 0xa8, 0xb8, 0xb0
+    dd 0xa9, 0xae, 0x2b, 0xb1, 0xf7, 0xd7, 0x3c, 0x3d, 0x3e, 0xac
+    dd 0x7c, 0xa6, 0x7e, 0x2044
+SIGN_N equ ($ - sign_order) / 4
+money_order:
+    dd 0xa4, 0xa2, 0x24, 0xa3, 0xa5, 0x20ac
+MONEY_N equ ($ - money_order) / 4
+; signs that only differ from another one at a later level: sign, the sign it reads as
+variants:
+    dd 0x2011, 0x2010,  0x2024, 0x2E,    0x2018, 0x27,    0x2019, 0x27,    0x201A, 0x27
+    dd 0x201B, 0x27,    0x201C, 0x22,    0x201D, 0x22,    0x201E, 0x22,    0x201F, 0x22
+VARIANT_N equ ($ - variants) / 8
+; characters read as two or three others: character, then up to three (0 ends)
+expansions:
+    dd 0xDF, 's', 's', 0,      0xE6, 'a', 'e', 0,      0x153, 'o', 'e', 0
+    dd 0xBC, '1', 0x2044, '4', 0xBD, '1', 0x2044, '2', 0xBE, '3', 0x2044, '4'
+    dd 0xB9, '1', 0, 0,        0xB2, '2', 0, 0,        0xB3, '3', 0, 0
+    dd 0xAA, 'a', 0, 0,        0xBA, 'o', 0, 0,        0x17F, 's', 0, 0
+    dd 0x133, 'i', 'j', 0,    0x140, 'l', 0xB7, 0,    0x2116, 'n', 'o', 0,     0x2122, 't', 'm', 0
+EXPANSION_N equ ($ - expansions) / 16
 ; combining marks with a fixed rank among the secondary weights, lightest first
 align 4
 mark_order:  dd 0x301, 0x300, 0x306, 0x302, 0x30C, 0x30A, 0x30D, 0x308, 0x344, 0x30B
@@ -17,7 +46,7 @@ MARK_ORDER_N equ ($ - mark_order) / 4
 align 4
 odd_letters:
     dd 0xF0, 'd', 0,   0xF8, 'o', 1,   0xFE, 'z', 0,   0x111, 'd', 1
-    dd 0x127, 'h', 1,  0x131, 'i', 0,  0x142, 'l', 1,  0x14B, 'n', 0
+    dd 0x127, 'h', 1,  0x131, 'i', 0,  0x142, 'l', 1,  0x14B, 'n', 0,  0x167, 't', 1,  0x138, 'k', 0
 ODD_N equ ($ - odd_letters) / 12
 
 section .text
@@ -512,6 +541,42 @@ PRIV weight
     pop rax
     ret
 
+; position: index of edi in a table of dwords.  in rsi = table, edx = count
+; out eax = index, or -1 (flags set from it)
+PRIV position
+    xor eax, eax
+.next:
+    cmp [rsi + rax * 4], edi
+    je .out
+    inc eax
+    cmp eax, edx
+    jb .next
+    mov eax, -1
+.out:
+    test eax, eax
+    ret
+
+; sign_weight: the primary weight of a sign or ASCII control.  in edi = code point
+; out eax
+PRIV sign_weight
+    lea rsi, [money_order]
+    mov edx, MONEY_N
+    call position
+    js .sign
+    add eax, 0x1F0000
+    ret
+.sign:
+    lea rsi, [sign_order]
+    mov edx, SIGN_N
+    call position
+    js .unknown
+    shl eax, 4
+    add eax, 0x020000
+    ret
+.unknown:
+    lea eax, [rdi + 0x100000]
+    ret
+
 ; tool_coll_key: append a key whose byte order is the order of `ls`: the primary weights
 ; of every character, three zero bytes, then the secondary weights.
 ; in  rdi = BUF* out, rsi, rdx = name (lowercased UTF-8)
@@ -570,8 +635,6 @@ FUNC tool_coll_key
     cmp r14d, 127
     je .next
     ja .wide
-    cmp r14d, '$'
-    je .dollar
     mov eax, r14d
     lea ecx, [rax - '0']
     cmp ecx, 10
@@ -581,17 +644,8 @@ FUNC tool_coll_key
     sub ecx, 'a'
     cmp ecx, 26
     jb .latin
-    lea rdi, [punct_order]
-    xor ecx, ecx
-.punct:
-    cmp [rdi + rcx], r14b
-    je .punct_found
-    inc ecx
-    cmp byte [rdi + rcx], 0
-    jne .punct
-.punct_found:
-    shl ecx, 4
-    lea eax, [rcx + 0x020000]
+    mov edi, r14d
+    call sign_weight
     jmp .emit
 .space:
     lea eax, [r14 + 0x010000]
@@ -604,82 +658,66 @@ FUNC tool_coll_key
     shl ecx, 4
     lea eax, [rcx + 0x300000]
     jmp .emit
-    ; currency signs come after every other sign and before the digits
-.dollar:
-    mov eax, 0x1F0002
-    jmp .emit
 .wide:
-    mov eax, 0x1F0001               ; cent
-    cmp r14d, 0xA2
-    je .emit
-    mov eax, 0x1F0000               ; the general currency sign
-    cmp r14d, 0xA4
-    je .emit
-    mov eax, 0x1F0003               ; pound
-    cmp r14d, 0xA3
-    je .emit
-    mov eax, 0x1F0004               ; yen
-    cmp r14d, 0xA5
-    je .emit
-.quotes:
-    lea ecx, [r14 - 0x20A0]
-    cmp ecx, 0x20
-    ja .not_money
-    lea eax, [rcx + 0x1F0010]
-    jmp .emit
-.not_money:
-    ; curly quotes are variants of the straight ones
-    lea ecx, [r14 - 0x2018]
-    cmp ecx, 3
-    ja .double
-    mov eax, 0x27
-    jmp .variant
-.double:
-    lea ecx, [r14 - 0x201C]
-    cmp ecx, 3
-    ja .pairs
-    mov eax, '"'
-.variant:
-    mov r15d, ecx                   ; which variant
-    lea rdi, [punct_order]
+    cmp r14d, 0xA0
+    je .space
+    lea rax, [variants]
     xor ecx, ecx
-.same_quote:
-    cmp [rdi + rcx], al
-    je .quote_found
-    inc ecx
-    jmp .same_quote
-.quote_found:
-    shl ecx, 4
-    lea eax, [rcx + 0x020000]
+.variant:
+    cmp [rax + rcx * 8], r14d
+    jne .variant_next
+    mov r15d, ecx
+    mov edi, [rax + rcx * 8 + 4]
+    call sign_weight
     call weight
     lea rdi, [L(24)]
     lea esi, [r15 + 0x23]
     call buf_byte
     jmp .next
-    ; sharp s, ae and oe read as two letters
-.pairs:
-    mov r15d, 's' - 'a'
-    mov ecx, 's' - 'a'
-    cmp r14d, 0xDF
-    je .pair
-    mov r15d, 0
-    mov ecx, 'e' - 'a'
-    cmp r14d, 0xE6
-    je .pair
-    mov r15d, 'o' - 'a'
-    cmp r14d, 0x153
-    jne .odd
-.pair:
-    mov r14d, ecx                   ; second letter
-    shl r15d, 4
-    lea eax, [r15 + 0x300000]
+.variant_next:
+    inc ecx
+    cmp ecx, VARIANT_N
+    jb .variant
+    lea r15, [expansions]
+.expansion:
+    cmp [r15], r14d
+    je .expand
+    add r15, 16
+    lea rax, [expansions + EXPANSION_N * 16]
+    cmp r15, rax
+    jb .expansion
+    jmp .odd
+.expand:
+    mov r14d, 4                     ; offset of the next character
+.part:
+    mov eax, [r15 + r14]
+    test eax, eax
+    jz .next
+    lea ecx, [rax - '0']
+    cmp ecx, 10
+    jb .part_digit
+    lea ecx, [rax - 'a']
+    cmp ecx, 26
+    jb .part_latin
+    mov edi, eax
+    call sign_weight
+    jmp .part_put
+.part_digit:
+    shl ecx, 4
+    lea eax, [rcx + 0x200000]
+    jmp .part_put
+.part_latin:
+    shl ecx, 4
+    lea eax, [rcx + 0x300000]
+.part_put:
     call weight
     lea rdi, [L(24)]
     mov esi, 0x21
     call buf_byte
-    shl r14d, 4
-    lea eax, [r14 + 0x300000]
-    jmp .emit
+    add r14d, 4
+    cmp r14d, 16
+    jb .part
+    jmp .next
 .odd:
     lea rax, [odd_letters]
     xor ecx, ecx
@@ -690,6 +728,15 @@ FUNC tool_coll_key
     inc ecx
     cmp ecx, ODD_N
     jb .odd_next
+    mov edi, r14d
+    lea rsi, [money_order]
+    mov edx, MONEY_N
+    call position
+    jns .sign
+    lea rsi, [sign_order]
+    mov edx, SIGN_N
+    call position
+    jns .sign
     mov ecx, r14d
     lea rdi, [tbl_punct]
     mov esi, [tbl_punct_n]
@@ -697,6 +744,10 @@ FUNC tool_coll_key
     test eax, eax
     jz .other
     lea eax, [r14 + 0x100000]
+    jmp .emit
+.sign:
+    mov edi, r14d
+    call sign_weight
     jmp .emit
 .other:
     lea eax, [r14 + 0x400000]

@@ -477,7 +477,9 @@ NAMES = ["b", "A", "a", "B", "aa", "a1", "a10", "a2", "Z", "_x", "-x", ".hidden"
          "\u00e9t\u00e9", "ete", "etf", "Et\u00e9", "\u00e6", "af", "az", "\u00f8", "o", "p", "\u00df",
          "ss", "st", "\u4e2d", "\u3042", "\u0436", "\u03b1", "a b", "a-b", "a_b", "a.b", "ab",
          "a+b", "a~b", "a(1)", "a[1]", "{x}", "@x", "#x", "$x", "%x", "&x", "'x", '"x', "!x",
-         "\u2019q", "\u20acuro", "\U0001f600", "file.txt", "file.TXT", "File.txt", "new\nline"]
+         "\u2019q", "\u20acuro", "\U0001f600", "file.txt", "file.TXT", "File.txt", "new\nline",
+         "\u00a9", "\u00bd", "x\u00b2", "x2", "\u21165", "\u2122", "\u0142od\u017a", "lodz", "\u00d8", "o1", "stra\u00dfe",
+         "strasse", "\u00c6ON", "aeon", "c\u00f4te", "cot\u00e9", "cote"]
 
 
 def ls_files(case):
@@ -487,7 +489,6 @@ def ls_files(case):
     os.mkdir(case.path("names/Dir2"))
     os.symlink("dir", case.path("names/to-dir"))
     os.symlink("gone", case.path("names/broken"))
-    case.write("names/bad\udcff", "") if False else None
     os.mkdir(case.path("none"))
     for i in range(700):
         case.write(f"many/entry-{i:04}", "")
@@ -583,6 +584,21 @@ def test_search_cancel(case):
     finals, _ = asm(case, [{"name": "grep", "args": {"pattern": "x"}, "cancelAfterMs": 200}])
     same((finals[0]["isError"], text(finals[0])), (True, "Operation aborted"))
     assert time.monotonic() - started < 10
+
+
+def test_names_that_are_not_utf8(case):
+    need("rg")
+
+    def make(case):
+        for name in (b"bad\xff.txt", b"caf\xc3.txt", b"ok.txt"):
+            with open(os.fsencode(case.work) + b"/" + name, "wb") as file:
+                file.write(b"alpha \xfe line\n")
+
+    calls = [("ls", {}), ("grep", {"pattern": "alpha"}), ("grep", {"pattern": "alpha", "context": 1}),
+             ("find", {"pattern": "*.txt"}), ("bash", {"command": "ls"})]
+    if not (shutil.which("fd") or shutil.which("fdfind")):
+        calls.pop(3)
+    compare(case, make, calls, normalize=sorted_blocks)
 
 
 # -- bash ---------------------------------------------------------------------

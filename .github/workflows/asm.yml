@@ -1,0 +1,32 @@
+# Builds and tests the assembly rebuild (asm/) on a clean Linux x86-64 machine,
+# next to the Rust executable it is compared with.
+name: asm
+on:
+  push:
+    branches: [ci/typo-asm]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      REF: feat/typo-asm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+      - run: git log -1 --format='%H %s'
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq nasm binutils make tmux ripgrep fd-find
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: asm-rust-${{ hashFiles('Cargo.lock', 'src/**') }}
+      - run: cargo build --release --locked
+      - run: make -C asm build size
+      - run: file asm/build/typo && readelf -lW asm/build/typo
+      - run: make -C asm test
+      - if: ${{ !cancelled() }}
+        run: make -C asm bench

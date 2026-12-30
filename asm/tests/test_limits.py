@@ -76,26 +76,19 @@ def test_project_mode_that_cannot_be_read(case):
 
 
 def test_spending_limit_is_not_ignored(case):
-    """This build cannot count what a request costs, so it sends none under a limit."""
-    side = turns.sides(case, **turns.CLOSED)[0]
-    cases = [([], '{"sessionSpendLimit":5}', True), (["--spend-limit", "2.5"], "{}", True),
-             (["--spend-limit", "0.01"], '{"sessionSpendLimit":null}', True), ([], '{"sessionSpendLimit":"lots"}', True),
-             (["--spend-limit", "off"], '{"sessionSpendLimit":5}', False), ([], '{"sessionSpendLimit":null}', False),
-             ([], "{}", False)]
-    for flags, text, refused in cases:
-        settings(side, text)
-        for mode in ([], ["--mode", "json"]):
-            before = side.sessions()
-            done = side.run("-ns", *mode, *flags, "-p", "hello", input=b"")
-            same(b"cannot enforce a spending limit" in done.err, refused, f"{flags} {text} {done}")
-            same(done.code, 1, f"{flags} {text}")
-            if refused:
-                same(side.sessions(), before, "nothing is saved")
-        rpc = turns.Rpc(side, "-ns", *flags)
-        rpc.send(type="prompt", message="hello")
-        rpc.until(lambda event: event["type"] == "agent_settled" or event.get("success") is False)
-        same("spending limit" in json.dumps(rpc.lines), refused, f"rpc {flags} {text}")
-        rpc.end()
+    """A limit on a model that costs nothing per token is said not to apply; one that
+    cannot be read stops the run. Both programs do the same."""
+    sides = turns.sides(case, **turns.CLOSED)
+    cases = [([], '{"sessionSpendLimit":5}'), (["--spend-limit", "2.5"], "{}"),
+             (["--spend-limit", "0.01"], '{"sessionSpendLimit":null}'), ([], '{"sessionSpendLimit":"lots"}'),
+             (["--spend-limit", "off"], '{"sessionSpendLimit":5}'), ([], '{"sessionSpendLimit":null}'), ([], "{}")]
+    for flags, text in cases:
+        runs = []
+        for side in sides:
+            settings(side, text)
+            done = side.run("-ns", "--no-session", *flags, "-p", "hello", input=b"")
+            runs.append((done.code, done.out.decode(), turns.plain(done.err.decode(), side)))
+        same(runs[0], runs[1], f"{flags} {text}")
 
 
 def test_unreachable_server_in_words(case):
@@ -143,14 +136,10 @@ def test_nul_in_an_rpc_command(case):
     same(*seen)
 
 
-def test_terminal_says_that_tools_are_off(case):
+def test_terminal_says_that_it_asks(case):
     """The terminal names the broken file, and its footer does not claim that tools run."""
     side = turns.sides(case, **turns.CLOSED)[0]
-    for text, words, footer in (('{"permissionMode":5}', "refuses every tool until it is", "tools off"),
-                                ('{"sessionSpendLimit":5}', "cannot enforce a spending limit", "run freely")):
-        settings(side, text)
-        pane = case.terminal(f"cd {side.work} && HOME={side.home} {side.program} -ns")
-        case.wait_screen(pane, footer)
-        case.tmux("send-keys", "-t", pane, "hello", "Enter")
-        case.wait_screen(pane, words)
-        case.wait_screen(pane, footer)
+    settings(side, '{"permissionMode":5}')
+    pane = case.terminal(f"cd {side.work} && HOME={side.home} {side.program} -ns")
+    case.wait_screen(pane, "asks before every change")
+    case.wait_screen(pane, "ask me first")

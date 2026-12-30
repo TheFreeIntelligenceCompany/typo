@@ -123,7 +123,7 @@ def rust_and_asm(case, columns, send):
     screens = []
     for program in (RUST, TYPO):
         pane = case.terminal(f"{program} --offline --tui-mode regular", columns, 40)
-        case.wait_screen(pane, "ask me first" if program == RUST else "tools off", 20)
+        case.wait_screen(pane, "ask me first", 20)
         time.sleep(0.5)
         send(pane)
         time.sleep(0.8)

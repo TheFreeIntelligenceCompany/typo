@@ -963,7 +963,7 @@ PRIV request
     call failed_reply
     LEAVE
 .over:
-    mov qword [ag_spent], 1
+    mov [ag_spent], rdx             ; exit code 3 for the limit itself
     mov qword [l_started], 0
     call time_now_ms
     mov [l_t0], rax
@@ -975,6 +975,8 @@ PRIV request
     call args_interactive
     test eax, eax
     jnz .told
+    cmp qword [ag_spent], 0         ; else print mode says it
+    je .told
     ERRLN "%s", rbx, r12
 .told:
     mov rdi, rbx

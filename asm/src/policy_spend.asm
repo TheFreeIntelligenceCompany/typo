@@ -53,6 +53,8 @@ PRIV limit
     mov rdi, [rbx + JN.ptr]
     mov rsi, [rbx + JN.len]
     call args_spend_limit
+    test rax, rax
+    js .bad
     LEAVE
 .none:
     xor eax, eax
@@ -60,9 +62,17 @@ PRIV limit
 .bad:
     mov qword [text + BUF.len], 0
     lea rdi, [text]
+    cmp byte [rbx + JN.type], JT_STR
+    jne .written
+    mov rsi, [rbx + JN.ptr]
+    mov rdx, [rbx + JN.len]
+    call buf_append
+    jmp .told
+.written:
     mov rsi, rbx
     call json_write
-    ERRF '"%s" is not a spending limit. Use a number of dollars such as 5 or 0.50, or off.', qword [text + BUF.ptr], qword [text + BUF.len]
+.told:
+    ERRF 'settings.json sessionSpendLimit: "%s" is not a spending limit. Use a number of dollars such as 5 or 0.50, or off.', qword [text + BUF.ptr], qword [text + BUF.len]
     LEAVE
 
 ; cost_of: usage.cost.total.  in rdi = usage node or 0     out xmm0
@@ -330,8 +340,9 @@ FUNC pol_spend_reset
 FUNC pol_spend_check
     ENTER 32
     call limit
+    xor edx, edx
     test rax, rax
-    js .out
+    js .done
     jz .go
     movsd [L(0)], xmm0
     call applies
@@ -374,7 +385,8 @@ FUNC pol_spend_check
     BFMT rbx, ". Change it with --spend-limit or sessionSpendLimit in settings.json."
 .say:
     ERRF "%s", qword [text + BUF.ptr], qword [text + BUF.len]
-    jmp .out
+    mov edx, 1                      ; the limit, not a value that cannot be read
+    jmp .done
 .gap:
     ; said once: the limit cannot apply to this model
     cmp qword [told_for], 0
@@ -390,7 +402,8 @@ FUNC pol_spend_check
     call pol_notify
 .go:
     xor eax, eax
-.out:
+    xor edx, edx
+.done:
     LEAVE
 
 ; policy_spend: after a reply. The limit is checked before the next request instead.

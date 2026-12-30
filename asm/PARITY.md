@@ -6,17 +6,17 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-147 done, 32 untested, 896 open, 7 blocked.
+126 done, 53 untested, 896 open, 7 blocked.
 
 ## Modes
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | interactive terminal | open | chats, runs tools, stops, queues and continues sessions (`chat:*`, `tui:*`); missing: Markdown, pickers, panels, themes, title line, answer times, retry, approval questions |
-| print (`-p`) | done | `turns:flags_in_a_turn`, `turns:print_mode_answers`; answers, exit codes and session files equal the Rust version with a real local server. A failed request is not retried yet: row `retry` |
-| `--mode text` | done | `turns:flags_in_a_turn`, `turns:print_mode_answers`; answers, exit codes and session files equal the Rust version with a real local server. A failed request is not retried yet: row `retry` |
-| `--mode json` | done | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own |
-| `--mode rpc` | open | `turns:rpc_answers`, `turns:rpc_conversation`; still missing: the commands open below, skills, `contextUsage` |
+| print (`-p`) | untested | `turns:flags_without_a_server`, `turns:print_mode_answers`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `--mode text` | untested | `turns:flags_without_a_server`, `turns:print_mode_answers`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `--mode json` | untested | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `--mode rpc` | open | `turns:rpc_answers_without_a_server`, `turns:rpc_conversation`; still missing: the commands open below, skills, `contextUsage` |
 | `--mode acp` | open |  |
 | TUI mode `regular` | open | works (`chat:*`, `tui:*`); what the interactive terminal lacks is missing here too |
 | TUI mode `fullscreen` | open | scrolls and resizes (`tui:fullscreen_scroll_and_resize`); no search, selection or panels |
@@ -30,17 +30,17 @@ Tests are named as `make test` prints them.
 | `--version` | done | `cli:version` |
 | `-v` | done | `cli:version` |
 | `--describe` | done | `agent:describe`, the same bytes as the Rust version |
-| `--continue` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `-c` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `--new` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--continue` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `-c` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `--new` | done | `turns:session_flags_without_a_server`, `session_store:*` |
 | `--import` | open | parsed as in the Rust version, without effect yet |
 | `--resume` | open | only the refusal without a terminal (`session_store:resume_needs_terminal`); no picker |
 | `-r` | open | only the refusal without a terminal (`session_store:resume_needs_terminal`); no picker |
-| `--no-session` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `--no-tools` | done | `turns:flags_in_a_turn` |
-| `-nt` | done | `turns:flags_in_a_turn` |
-| `--no-builtin-tools` | done | `turns:flags_in_a_turn` |
-| `-nbt` | done | `turns:flags_in_a_turn` |
+| `--no-session` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `--no-tools` | done | `turns:flags_without_a_server` |
+| `-nt` | done | `turns:flags_without_a_server` |
+| `--no-builtin-tools` | done | `turns:flags_without_a_server` |
+| `-nbt` | done | `turns:flags_without_a_server` |
 | `--no-extensions` | open | parsed as in the Rust version, without effect yet |
 | `-ne` | open | parsed as in the Rust version, without effect yet |
 | `--no-skills` | open | accepted; this build finds no skills yet |
@@ -48,8 +48,8 @@ Tests are named as `make test` prints them.
 | `--no-prompt-templates` | open | parsed as in the Rust version, without effect yet |
 | `-np` | open | parsed as in the Rust version, without effect yet |
 | `--no-themes` | open | parsed as in the Rust version, without effect yet |
-| `--no-context-files` | done | `turns:flags_in_a_turn` |
-| `-nc` | done | `turns:flags_in_a_turn` |
+| `--no-context-files` | done | `turns:flags_without_a_server` |
+| `-nc` | done | `turns:flags_without_a_server` |
 | `--subagents` | open | parsed as in the Rust version, without effect yet |
 | `--no-subagents` | open | parsed as in the Rust version, without effect yet |
 | `--peer-bus` | open | parsed as in the Rust version, without effect yet |
@@ -69,40 +69,40 @@ Tests are named as `make test` prints them.
 | `--verbose` | open | parsed as in the Rust version, without effect yet |
 | `--offline` | open | accepted; nothing in this build goes online on its own yet |
 | `--timp` | open | parsed as in the Rust version, without effect yet |
-| `--provider` | done | `turns:flags_in_a_turn` |
-| `--model` | done | `turns:flags_in_a_turn` |
-| `--api-key` | done | `turns:flags_in_a_turn` |
-| `--system-prompt` | done | `turns:flags_in_a_turn` |
-| `--session` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `--session-id` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `--fork` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
-| `--session-dir` | done | `turns:session_flags_in_a_turn`, `session_store:*` |
+| `--provider` | done | `turns:flags_without_a_server` |
+| `--model` | done | `turns:flags_without_a_server` |
+| `--api-key` | done | `turns:flags_without_a_server` |
+| `--system-prompt` | done | `turns:flags_without_a_server` |
+| `--session` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `--session-id` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `--fork` | done | `turns:session_flags_without_a_server`, `session_store:*` |
+| `--session-dir` | done | `turns:session_flags_without_a_server`, `session_store:*` |
 | `--export` | open | parsed as in the Rust version, without effect yet |
-| `--append-system-prompt` | done | `turns:flags_in_a_turn` |
+| `--append-system-prompt` | done | `turns:flags_without_a_server` |
 | `--extension` | open | parsed as in the Rust version, without effect yet |
 | `-e` | open | parsed as in the Rust version, without effect yet |
 | `--skill` | open | parsed as in the Rust version, without effect yet |
 | `--prompt-template` | open | parsed as in the Rust version, without effect yet |
 | `--theme` | open | parsed as in the Rust version, without effect yet |
-| `--models` | done | `turns:flags_in_a_turn` |
-| `--tools` | done | `turns:flags_in_a_turn` |
-| `-t` | done | `turns:flags_in_a_turn` |
-| `--exclude-tools` | done | `turns:flags_in_a_turn` |
-| `-xt` | done | `turns:flags_in_a_turn` |
-| `--approve` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
-| `-a` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
-| `--no-approve` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
-| `-na` | done | `session_models:project_settings_need_trust`, `turns:flags_in_a_turn` |
-| `--name` | done | `turns:flags_in_a_turn` |
-| `-n` | done | `turns:flags_in_a_turn` |
-| `--print` | done | `turns:flags_in_a_turn` |
-| `-p` | done | `turns:flags_in_a_turn` |
+| `--models` | done | `turns:flags_without_a_server` |
+| `--tools` | done | `turns:flags_without_a_server` |
+| `-t` | done | `turns:flags_without_a_server` |
+| `--exclude-tools` | done | `turns:flags_without_a_server` |
+| `-xt` | done | `turns:flags_without_a_server` |
+| `--approve` | done | `session_models:project_settings_need_trust`, `turns:flags_without_a_server` |
+| `-a` | done | `session_models:project_settings_need_trust`, `turns:flags_without_a_server` |
+| `--no-approve` | done | `session_models:project_settings_need_trust`, `turns:flags_without_a_server` |
+| `-na` | done | `session_models:project_settings_need_trust`, `turns:flags_without_a_server` |
+| `--name` | done | `turns:flags_without_a_server` |
+| `-n` | done | `turns:flags_without_a_server` |
+| `--print` | done | `turns:flags_without_a_server` |
+| `-p` | done | `turns:flags_without_a_server` |
 | `--list-models` | done | `session_models:list_every_key`, `session_models:list_queries` |
 | `--device-login` | open | parsed as in the Rust version, without effect yet |
 | `--redeem` | open | parsed as in the Rust version, without effect yet |
 | `--ref` | open | parsed as in the Rust version, without effect yet |
 | `--src` | open | parsed as in the Rust version, without effect yet |
-| `--thinking` | done | `turns:flags_in_a_turn` |
+| `--thinking` | done | `turns:flags_without_a_server` |
 | `--mode` | open | text, json and rpc work; acp does not |
 | `--tui-mode` | done | `tui:fullscreen_scroll_and_resize`, `chat:chat_and_tools` |
 | `--use-theme` | open | parsed as in the Rust version, without effect yet |
@@ -112,13 +112,13 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | argument errors: every message, stream and exit code | done | `cli:argument_errors` compares 73 command lines with the Rust version |
-| `@file` arguments | done | text, empty, missing and folder: `turns:flags_in_a_turn`, `chat:prompt_and_file_from_the_command_line`; pictures are attached without resizing: row images |
-| arguments behind `--` | done | `turns:flags_in_a_turn` |
-| piped stdin as part of the prompt | done | `turns:flags_in_a_turn` |
+| `@file` arguments | done | text, empty, missing and folder: `turns:flags_without_a_server`, `chat:prompt_and_file_from_the_command_line`; pictures are attached without resizing: row images |
+| arguments behind `--` | done | `turns:flags_without_a_server` |
+| piped stdin as part of the prompt | done | `turns:flags_without_a_server` |
 | a misplaced subcommand is reported | done | `cli:argument_errors` |
 | arguments that are not UTF-8 are refused | done | `cli:invalid_utf8_argument` |
 | session flags that conflict are refused | done | `cli:argument_errors` |
-| unknown `--flags` go to extensions, or are refused | open | refused as in the Rust version (`turns:flags_in_a_turn`); no extension can register one yet |
+| unknown `--flags` go to extensions, or are refused | open | refused as in the Rust version (`turns:flags_without_a_server`); no extension can register one yet |
 | `--help` laid out for terminals under 80 columns | done | `cli:help_on_terminals`, 20 to 100 columns |
 | `--help` lists flags of extensions | open |  |
 
@@ -380,40 +380,40 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `prompt` | done | `turns:rpc_conversation`, `turns:rpc_answers` |
-| `steer` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
-| `follow_up` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
-| `abort` | done | `turns:rpc_abort_stops_the_command` |
+| `prompt` | untested | `turns:rpc_conversation`, `turns:rpc_answers_without_a_server`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `steer` | untested | `turns:rpc_queues_during_a_run`: only seen with the trained model of `tests/model_train.py`; needs a published one; queueing while idle is `agent:rpc_queues` |
+| `follow_up` | untested | `turns:rpc_queues_during_a_run`: only seen with the trained model of `tests/model_train.py`; needs a published one; queueing while idle is `agent:rpc_queues` |
+| `abort` | untested | `turns:rpc_abort_stops_the_command`: only seen with the trained model of `tests/model_train.py`; needs a published one |
 | `abort_subagent` | open |  |
 | `list_subagents` | open |  |
 | `list_peers` | open |  |
 | `send_bus_message` | open |  |
 | `poll_bus_inbox` | open |  |
-| `get_state` | done | `turns:rpc_answers` |
-| `get_messages` | done | `turns:rpc_answers` |
-| `get_last_assistant_text` | done | `turns:rpc_answers` |
+| `get_state` | done | `turns:rpc_answers_without_a_server` |
+| `get_messages` | done | `turns:rpc_answers_without_a_server` |
+| `get_last_assistant_text` | untested | `turns:rpc_answers_without_a_server`: only seen with the trained model of `tests/model_train.py`; needs a published one |
 | `get_session_stats` | open | lacks `contextUsage` |
 | `get_available_models` | open | lacks the Claude Code models |
-| `set_model` | done | `turns:rpc_answers` |
-| `set_thinking_level` | done | `turns:rpc_answers` |
+| `set_model` | done | `turns:rpc_answers_without_a_server` |
+| `set_thinking_level` | done | `turns:rpc_answers_without_a_server` |
 | `compact` | open |  |
-| `new_session` | done | `turns:rpc_answers`, `turns:rpc_session_change_ends_the_run` |
-| `switch_session` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
-| `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
-| `clone` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers` |
+| `new_session` | done | `turns:rpc_answers_without_a_server`, `turns:rpc_session_change_ends_the_run` |
+| `switch_session` | done | `session_store:new_and_switch`, `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
+| `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
+| `clone` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `export_html` | open |  |
 | `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
 | `abort_bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
-| `get_entries` | done | `turns:rpc_answers` |
-| `get_tree` | done | `turns:rpc_answers` |
+| `get_entries` | done | `turns:rpc_answers_without_a_server` |
+| `get_tree` | done | `turns:rpc_answers_without_a_server` |
 | `get_commands` | open | answers an empty list |
-| `get_fork_messages` | done | `turns:rpc_answers` |
-| `get_available_thinking_levels` | done | `turns:rpc_answers` |
-| `cycle_thinking_level` | done | `turns:rpc_answers` |
-| `cycle_model` | done | `turns:rpc_answers` |
-| `set_session_name` | done | `turns:rpc_answers` |
-| `set_steering_mode` | done | `turns:rpc_answers` |
-| `set_follow_up_mode` | done | `turns:rpc_answers` |
+| `get_fork_messages` | done | `turns:rpc_answers_without_a_server` |
+| `get_available_thinking_levels` | done | `turns:rpc_answers_without_a_server` |
+| `cycle_thinking_level` | done | `turns:rpc_answers_without_a_server` |
+| `cycle_model` | done | `turns:rpc_answers_without_a_server` |
+| `set_session_name` | done | `turns:rpc_answers_without_a_server` |
+| `set_steering_mode` | done | `turns:rpc_answers_without_a_server` |
+| `set_follow_up_mode` | done | `turns:rpc_answers_without_a_server` |
 | `clear_queue` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
 | `set_auto_compaction` | open | answers as the Rust version; there is nothing to switch yet |
 | `set_auto_retry` | open | answers as the Rust version; there is nothing to switch yet |
@@ -424,20 +424,20 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `response` | done | `turns:rpc_answers` |
-| `agent_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `turn_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `message_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `message_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `message_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `tool_execution_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `tool_execution_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `tool_execution_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `response` | done | `turns:rpc_answers_without_a_server` |
+| `agent_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `turn_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `message_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `message_update` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `message_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `tool_execution_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `tool_execution_update` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `tool_execution_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
 | `subagent_update` | open |  |
 | `agent_message` | open |  |
-| `turn_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `agent_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
-| `agent_settled` | done | `turns:rpc_conversation` |
+| `turn_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `agent_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `agent_settled` | untested | `turns:rpc_conversation`: only seen with the trained model of `tests/model_train.py`; needs a published one |
 | `compaction_start` | open |  |
 | `compaction_end` | open |  |
 
@@ -445,9 +445,9 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `openai-completions` | done | `provider:chat_requests_match_rust`, `turns:openai_completions_turns` against a real llama.cpp server; hosted services have rows of their own |
-| `openai-responses` | done | `provider:responses_requests_match_rust`, `turns:openai_responses_turns` against a real llama.cpp server; hosted services have rows of their own |
-| `anthropic-messages` | done | `provider:anthropic_requests_match_rust`, `turns:anthropic_messages_turns` against a real llama.cpp server; hosted services have rows of their own |
+| `openai-completions` | done | `provider:chat_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
+| `openai-responses` | done | `provider:responses_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
+| `anthropic-messages` | done | `provider:anthropic_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
 | `google-generative-ai` | open |  |
 | `google-vertex` | open |  |
 | `bedrock-converse-stream` | open |  |
@@ -462,16 +462,16 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | `amazon-bedrock` | open |  |
-| `ant-ling` | untested | needs a key; its API works against a local server |
-| `anthropic` | untested | needs a key; its API works against a local server |
+| `ant-ling` | untested | needs a key; its API is done above |
+| `anthropic` | untested | needs a key; its API is done above |
 | `azure-openai-responses` | open |  |
-| `baseten` | untested | needs a key; its API works against a local server |
+| `baseten` | untested | needs a key; its API is done above |
 | `boundless` | open |  |
-| `cerebras` | untested | needs a key; its API works against a local server |
-| `cloudflare-ai-gateway` | untested | needs a key; its API works against a local server |
-| `cloudflare-workers-ai` | untested | needs a key; its API works against a local server |
-| `deepseek` | untested | needs a key; its API works against a local server |
-| `fireworks` | untested | needs a key; its API works against a local server |
+| `cerebras` | untested | needs a key; its API is done above |
+| `cloudflare-ai-gateway` | untested | needs a key; its API is done above |
+| `cloudflare-workers-ai` | untested | needs a key; its API is done above |
+| `deepseek` | untested | needs a key; its API is done above |
+| `fireworks` | untested | needs a key; its API is done above |
 | `free-pi` | open |  |
 | `free-pi-defense` | open |  |
 | `google` | open |  |
@@ -479,33 +479,33 @@ Tests are named as `make test` prints them.
 | `github-copilot` | open |  |
 | `radius` | open |  |
 | `typesafe` | open |  |
-| `groq` | untested | needs a key; its API works against a local server |
-| `huggingface` | untested | needs a key; its API works against a local server |
-| `kimi-coding` | untested | needs a key; its API works against a local server |
-| `meta` | untested | needs a key; its API works against a local server |
-| `minimax` | untested | needs a key; its API works against a local server |
-| `minimax-cn` | untested | needs a key; its API works against a local server |
+| `groq` | untested | needs a key; its API is done above |
+| `huggingface` | untested | needs a key; its API is done above |
+| `kimi-coding` | untested | needs a key; its API is done above |
+| `meta` | untested | needs a key; its API is done above |
+| `minimax` | untested | needs a key; its API is done above |
+| `minimax-cn` | untested | needs a key; its API is done above |
 | `mistral` | open |  |
-| `moonshotai` | untested | needs a key; its API works against a local server |
-| `moonshotai-cn` | untested | needs a key; its API works against a local server |
-| `nvidia` | untested | needs a key; its API works against a local server |
-| `openai` | untested | needs a key; its API works against a local server |
+| `moonshotai` | untested | needs a key; its API is done above |
+| `moonshotai-cn` | untested | needs a key; its API is done above |
+| `nvidia` | untested | needs a key; its API is done above |
+| `openai` | untested | needs a key; its API is done above |
 | `opencode` | open |  |
-| `opencode-go` | untested | needs a key; its API works against a local server |
-| `openrouter` | untested | needs a key; its API works against a local server |
-| `qwen-token-plan` | untested | needs a key; its API works against a local server |
-| `qwen-token-plan-cn` | untested | needs a key; its API works against a local server |
-| `qwen-token-plan-individual` | untested | needs a key; its API works against a local server |
-| `together` | untested | needs a key; its API works against a local server |
+| `opencode-go` | untested | needs a key; its API is done above |
+| `openrouter` | untested | needs a key; its API is done above |
+| `qwen-token-plan` | untested | needs a key; its API is done above |
+| `qwen-token-plan-cn` | untested | needs a key; its API is done above |
+| `qwen-token-plan-individual` | untested | needs a key; its API is done above |
+| `together` | untested | needs a key; its API is done above |
 | `timp` | open |  |
-| `vercel-ai-gateway` | untested | needs a key; its API works against a local server |
-| `xai` | untested | needs a key; its API works against a local server |
-| `xiaomi` | untested | needs a key; its API works against a local server |
-| `xiaomi-token-plan-ams` | untested | needs a key; its API works against a local server |
-| `xiaomi-token-plan-cn` | untested | needs a key; its API works against a local server |
-| `xiaomi-token-plan-sgp` | untested | needs a key; its API works against a local server |
-| `zai` | untested | needs a key; its API works against a local server |
-| `zai-coding-cn` | untested | needs a key; its API works against a local server |
+| `vercel-ai-gateway` | untested | needs a key; its API is done above |
+| `xai` | untested | needs a key; its API is done above |
+| `xiaomi` | untested | needs a key; its API is done above |
+| `xiaomi-token-plan-ams` | untested | needs a key; its API is done above |
+| `xiaomi-token-plan-cn` | untested | needs a key; its API is done above |
+| `xiaomi-token-plan-sgp` | untested | needs a key; its API is done above |
+| `zai` | untested | needs a key; its API is done above |
+| `zai-coding-cn` | untested | needs a key; its API is done above |
 
 ## Known provider addresses
 
@@ -1001,9 +1001,9 @@ Tests are named as `make test` prints them.
 | `app.session.new` | open |  |
 | `app.session.fork` | open |  |
 | `app.session.resume` | open |  |
-| `app.interrupt` | done | `chat:stop_returns_the_queue`, the default key |
+| `app.interrupt` | done | `tui:shell_commands_history_and_abort`, the default key |
 | `app.clear` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
-| `app.exit` | done | `chat:chat_and_tools`, the default key |
+| `app.exit` | done | `tui:terminal_is_restored`, the default key |
 | `app.editor.external` | open |  |
 | `tui.editor.undo` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.deleteToLineEnd` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
@@ -1019,7 +1019,7 @@ Tests are named as `make test` prints them.
 | `tui.editor.cursorWordLeft` | open |  |
 | `tui.editor.cursorWordRight` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.input.newLine` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
-| `tui.input.submit` | done | `chat:chat_and_tools`, the default key |
+| `tui.input.submit` | done | `tui:commands`, the default key |
 | `tui.input.tab` | open |  |
 | `tui.editor.cursorUp` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
 | `tui.editor.cursorDown` | done | `tui:editing_keys`, the default key; rebinding is the row `keybindings.json` |
@@ -1048,8 +1048,8 @@ Tests are named as `make test` prints them.
 | `app.session.togglePath` | open |  |
 | `app.session.toggleSort` | open |  |
 | `app.suspend` | open |  |
-| `app.message.followUp` | done | `chat:alt_up_takes_the_queue`, the default key |
-| `app.message.dequeue` | done | `chat:alt_up_takes_the_queue`, the default key |
+| `app.message.followUp` | untested | `chat:alt_up_takes_the_queue`, the default key: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `app.message.dequeue` | untested | `chat:alt_up_takes_the_queue`, the default key: only seen with the trained model of `tests/model_train.py`; needs a published one |
 | `tui.input.copy` | open |  |
 | `tui.altScreen.pageUp` | done | `tui:fullscreen_scroll_and_resize`, the default key |
 | `tui.altScreen.pageDown` | done | `tui:fullscreen_scroll_and_resize`, the default key |
@@ -1163,7 +1163,7 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | 0: Success | done | `cli:version` |
-| 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_in_a_turn` |
+| 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_without_a_server` |
 | 3: Spending limit reached (-p and --mode json) | open |  |
 | 129: Terminated by SIGHUP | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 | 130: Terminated by SIGINT | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |

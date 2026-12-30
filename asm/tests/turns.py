@@ -164,7 +164,7 @@ def plain(value, side, ids=None):
             return [walk(item) for item in node]
         if isinstance(node, str):
             node = node.replace(f"{side.case.root}/{side.name}/", "/ROOT/").replace(f"-{side.name}-", "-SIDE-")
-            return re.sub(r"/\d{4}-\d\d-\d\dT[-0-9]*Z_[-0-9a-f]*\.jsonl", "/SESSION.jsonl", node)
+            return re.sub(r"/\d{4}-\d\d-\d\dT[-0-9]*Z_[-0-9a-f]*\.jsonl", "/SESSION.jsonl", re.sub(r"after \d+ ms", "after N ms", node))
         return node
 
     return walk(value)

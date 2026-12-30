@@ -108,7 +108,7 @@ class Case:
         self.sessions += 1
         name = f"t{self.sessions}"
         # the shell stays, so that the screen can be read after the command
-        self.tmux("new-session", "-d", "-s", name, "-x", str(columns), "-y", str(rows), "sh")
+        self.tmux("new-session", "-d", "-s", name, "-x", str(columns), "-y", str(rows), "exec sh")
         self.tmux("send-keys", "-t", name, "-l", f"PS1=; clear; {command}")
         self.tmux("send-keys", "-t", name, "Enter")
         return name

@@ -30,7 +30,7 @@ size budget will be missed by more unless the code is made denser.
   `/bin/true`, which is dynamically linked, took 0.971 ms the same way.
 - Memory: `VmRSS` of one process, 0.5 s after it answered `get_state`. HOME was empty.
   A configured provider adds the parsed models of that provider.
-- The turn: `typo -p -ns --no-session hello`, medians of 40 runs each after one that was not
+- The turn (the model is the trained one that DESIGN.md wants replaced): `typo -p -ns --no-session hello`, medians of 40 runs each after one that was not
   counted, taking turns, against `llama-server` (llama.cpp) on 127.0.0.1 with the model
   of `tests/model_train.py`; commit 8001e08f. The time includes the server's. Memory is
   `ru_maxrss` from `wait4`, the largest process of the tree, which here is `curl` or `typo`.

@@ -1159,7 +1159,7 @@ fn summary(cwd: &Path, skills: bool) -> Vec<(bool, String)> {
     // Read exactly as the loader does. A file it rejects is skipped at load time (see
     // `read_runtime_settings`), so say so instead of calling it harmless.
     let plain_settings = config(&project, "settings.json").unwrap_or_else(|_| {
-        out.push((true, ".pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it".to_owned()));
+        out.push((true, ".pi/settings.json is not valid JSON; it is not loaded".to_owned()));
         Value::new_object()
     });
     {

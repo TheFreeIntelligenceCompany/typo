@@ -2939,7 +2939,7 @@ fn approval(
     }
     // The line that says how to take that back. An agent's grant ends with the agent.
     if agent.is_none() {
-        message.push_str("\n\"Allow all\" can be taken back in /panel > 7 Permissions.");
+        message.push_str(&take_back_line(&opt_session));
     }
     let opt_deny = "Deny".to_owned();
     let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
@@ -2950,6 +2950,11 @@ fn approval(
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
     }
+}
+
+/// Names the choice as the dialog shows it.
+fn take_back_line(choice: &str) -> String {
+    format!("\n\"{choice}\" can be taken back in /panel > 7 Permissions.")
 }
 
 /// The tools that one "Allow all" answer covers.
@@ -2988,6 +2993,12 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_take_back_line_names_the_choice_on_screen() {
+        let choice = super::session_choice(false, "subagent");
+        assert!(super::take_back_line(&choice).contains("\"Allow starting any agent until you exit\""));
+    }
+
     #[test]
     fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
         assert!(is_read_only_tool("submit_plan"));

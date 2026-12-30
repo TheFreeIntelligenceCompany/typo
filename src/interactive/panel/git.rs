@@ -217,7 +217,7 @@ fn read_status(cwd: &Path) -> Result<Status, Error> {
     let text = git.run(&["status", "--porcelain=v1", "--branch", "-z", "--untracked-files=normal", SHALLOW], 4 << 20)?;
     let mut status = parse_status(&text);
     // Before the first commit there is no HEAD to compare with or list.
-    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", SHALLOW], 1 << 20) {
+    if let Ok(counts) = git.run(&["diff", "HEAD", "--numstat", "-z", "-M", "--no-ext-diff", "--no-textconv", SHALLOW], 1 << 20) {
         add_counts(&mut status.files, &counts);
     }
     if let Ok(log) = git.run(&["log", "--max-count=8", "--format=%h%x1f%s%x1f%cr", "--no-show-signature"], 64 * 1024) {
@@ -273,14 +273,19 @@ fn branch_text(raw: &str) -> String {
 }
 
 fn add_counts(files: &mut [File], counts: &str) {
-    let counts: std::collections::HashMap<&str, (u32, u32)> = counts
-        .split_terminator('\0')
-        .filter_map(|row| {
-            let mut parts = row.splitn(3, '\t');
-            let (add, del) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-            Some((parts.next()?, (add, del)))
-        })
-        .collect();
+    let mut fields = counts.split_terminator('\0');
+    let mut counts = std::collections::HashMap::new();
+    while let Some(row) = fields.next() {
+        let mut parts = row.splitn(3, '\t');
+        let (add, del, Some(mut path)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        // A rename ends the row early; the old and new names follow it.
+        if path.is_empty() {
+            path = fields.nth(1).unwrap_or("");
+        }
+        if let (Some(Ok(add)), Some(Ok(del))) = (add.map(str::parse), del.map(str::parse)) {
+            counts.insert(path, (add, del));
+        }
+    }
     for file in files {
         file.lines = counts.get(file.path.as_str()).copied();
     }
@@ -288,6 +293,7 @@ fn add_counts(files: &mut [File], counts: &str) {
 
 fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
     let (git, root) = ReadOnly::at_root(cwd)?;
+    let mut renamed = None;
     let text = if let Some(commit) = id.strip_prefix("commit:") {
         let commit = git.commit(commit)?;
         git.run(
@@ -306,7 +312,11 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
             return new_file(&root.join(path));
         }
         let against = if head { "HEAD" } else { "--cached" };
-        git.run(&["diff", against, "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", SHALLOW, "--", path], MAX_DIFF + 1)?
+        // Git pairs a rename only when both names are asked for.
+        renamed = read_status(cwd)?.files.into_iter().find(|f| f.path == path).and_then(|f| f.old);
+        let mut args = vec!["diff", against, "-M", "--no-ext-diff", "--no-textconv", "--no-color", SHALLOW, "--", path];
+        args.extend(renamed.as_deref());
+        git.run(&args, MAX_DIFF + 1)?
     };
     let cut = text.len() > MAX_DIFF;
     let mut lines = diff_lines(&text, id.starts_with("commit:"));
@@ -315,6 +325,9 @@ fn read_detail(cwd: &Path, id: &str) -> Result<Vec<Line>, Error> {
     }
     if lines.is_empty() {
         lines.push(dim("No difference in content."));
+    }
+    if let Some(old) = renamed {
+        lines.insert(0, dim(&format!("Renamed from {old}")));
     }
     Ok(lines)
 }
@@ -333,6 +346,10 @@ fn diff_lines(text: &str, names: bool) -> Vec<Line> {
         }
         header &= !line.starts_with("@@");
         if header && ["index ", "--- ", "+++ ", "new file mode", "deleted file mode"].iter().any(|p| line.starts_with(p)) {
+            continue;
+        }
+        // One file's view says "Renamed from" itself; a commit keeps git's lines.
+        if header && !names && ["similarity index ", "rename from ", "rename to "].iter().any(|p| line.starts_with(p)) {
             continue;
         }
         let tone = match line.as_bytes().first() {
@@ -446,6 +463,22 @@ mod tests {
         assert_eq!(parse_status("## No commits yet on main\0").branch, "main · no commits yet");
         assert_eq!(parse_status("## HEAD (no branch)\0").branch, "not on a branch");
         assert_eq!(parse_status("## solo\0").branch, "solo");
+    }
+
+    #[test]
+    fn a_renamed_file_shows_only_what_changed() {
+        let dir = scratch("rename");
+        git_in(&dir, &["init", "-q"]);
+        git_in(&dir, &["config", "user.name", "A"]);
+        git_in(&dir, &["config", "user.email", "a@example.com"]);
+        std::fs::write(dir.join("old.txt"), "one\ntwo\n").unwrap();
+        git_in(&dir, &["add", "."]);
+        git_in(&dir, &["commit", "-qm", "first"]);
+        git_in(&dir, &["mv", "old.txt", "new.txt"]);
+        assert_eq!(read_status(&dir).unwrap().files[0].lines, Some((0, 0)));
+        let text: Vec<_> = read_detail(&dir, "file:new.txt").unwrap().into_iter().map(|l| l.1).collect();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(text, ["Renamed from old.txt", "No difference in content."]);
     }
 
     #[test]

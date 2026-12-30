@@ -269,6 +269,8 @@ pub struct Catalog {
     cwd: std::path::PathBuf,
     registry: Option<crate::catalog::ProviderRegistrations>,
     scoped: Vec<Value>,
+    /// The provider in use: its model comes first when several share an id.
+    provider: String,
     thinking: Vec<&'static str>,
     agents: Vec<(String, String)>,
     coordinators: Vec<(String, String)>,
@@ -390,6 +392,7 @@ impl Catalog {
                 .map(|p| (p.name.clone(), p.description.clone()))
                 .collect(),
             scoped: agent.scope.iter().map(|m| m.model.clone()).collect(),
+            provider: agent.connection.as_ref().map(|c| c.provider.clone()).unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -610,13 +613,18 @@ impl Catalog {
                         |m| object! {value:format!("{}/{}",m["provider"],m["id"]),label:m["id"].clone(),description:m["provider"].clone()},
                     );
                     let mut items = pick(models);
+                    let typed = prefix.trim();
+                    // The whole id, or provider/id, as typed. `/model` takes the first row.
+                    let exact = |item: &Value| ["label", "value"].iter().any(|key| item[*key].as_str().is_some_and(|name| name.eq_ignore_ascii_case(typed)));
                     // Like the picker: nothing among the favourites means look everywhere.
-                    if !self.scoped.is_empty() && items.iter().all(|item| item["look_alike"] == true) {
+                    if !self.scoped.is_empty() && !items.iter().any(exact) {
+                        let weak = items.iter().all(|item| item["look_alike"] == true);
                         let wider = pick(all());
-                        if items.is_empty() || wider.iter().any(|item| item["look_alike"] != true) {
+                        if wider.iter().any(exact) || weak && (items.is_empty() || wider.iter().any(|item| item["look_alike"] != true)) {
                             items = wider;
                         }
                     }
+                    items.sort_by_key(|item| (!exact(item), !(exact(item) && item["description"] == self.provider.as_str())));
                     let trimmed = prefix.trim();
                     if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
                         let add_item = object! {
@@ -1448,6 +1456,24 @@ mod tests {
         // A built-in comes before a skill that also matches.
         menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
         assert_eq!(menu.result["items"][0]["value"], "theme");
+    }
+
+    #[test]
+    fn a_whole_model_id_comes_before_its_look_alikes() {
+        let model = |provider: &str, id: &str| object! {provider: provider, id: id};
+        let catalog = Catalog {
+            limit: 5,
+            provider: "boundless".into(),
+            models: std::cell::OnceCell::from(vec![
+                model("boundless", "deepseek/flash-abliterated"),
+                model("openrouter", "deepseek/flash"),
+                model("boundless", "deepseek/flash"),
+            ]),
+            ..Catalog::default()
+        };
+        let rows = catalog.slash("/model deepseek/flash");
+        assert_eq!(rows["items"][0]["value"], "boundless/deepseek/flash", "{rows}");
+        assert_eq!(rows["items"][1]["value"], "openrouter/deepseek/flash", "{rows}");
     }
 
     #[test]

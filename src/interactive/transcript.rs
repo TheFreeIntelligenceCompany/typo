@@ -2852,6 +2852,9 @@ pub(crate) struct Live {
     pub(crate) show_cache_miss_notices: bool,
     pub(crate) show_response_stats: bool,
     stream: StreamText,
+    /// The reasoning on screen just above the reply being streamed, and its content
+    /// index: some providers send the rest of it after the reply has started.
+    above: Option<(usize, StreamText)>,
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
     partial: Option<(String, usize, bool)>,
@@ -2890,6 +2893,30 @@ impl Live {
         }
         Ok(())
     }
+    /// Append to the reasoning above the streaming reply and draw both again.
+    fn add_above(&mut self, index: usize, delta: &str, out: &mut impl Write) -> io::Result<()> {
+        let Some((at, above)) = &mut self.above else { return Ok(()) };
+        if *at != index {
+            return Ok(());
+        }
+        let rows = |shown: &str| shown.matches('\n').count();
+        // The blank row between the two blocks takes two line breaks.
+        let up = rows(&above.displayed) + 2 + rows(&self.stream.displayed);
+        crate::unicode::push_joined(&mut above.source, delta);
+        // Rows that scrolled away can only be drawn again where the viewport keeps them.
+        if up >= super::terminal_dimensions().1 && !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(());
+        }
+        write!(out, "\r\x1b[{up}A\x1b[J")?;
+        above.displayed.clear();
+        above.painted_len = 0;
+        above.paint(&self.markdown, out, false)?;
+        write!(out, "\n\n")?;
+        self.stream.displayed.clear();
+        self.stream.painted_len = 0;
+        self.stream.paint(&self.markdown, out, true)
+    }
+
     fn gap(&mut self, next: Block, out: &mut impl std::io::Write) -> std::io::Result<()> {
         if self.block.is_some_and(|last| last != next) {
             writeln!(out)?;
@@ -3049,6 +3076,7 @@ impl Live {
             writeln!(out)?;
             self.stream = StreamText::default();
             self.last = None;
+            self.above = None;
         }
         Ok(())
     }
@@ -3226,6 +3254,7 @@ impl Live {
             }
             "message_start" if event["message"]["role"] == "assistant" => {
                 self.stream = StreamText::default();
+                self.above = None;
                 self.seen.clear();
                 self.last = None;
                 self.shown_error = None;
@@ -3237,12 +3266,21 @@ impl Live {
                     && let Some(delta) = update["delta"].as_str().filter(|s| !s.is_empty())
                 {
                     let index = update["contentIndex"].as_usize().unwrap_or(0);
+                    // Late reasoning must not cut the reply in two: it goes into the block
+                    // above, or is left for `message_end`.
+                    if thinking && self.last.is_some_and(|(i, was_thinking)| !was_thinking && index < i) {
+                        self.add_above(index, delta, &mut out)?;
+                        return Ok(());
+                    }
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
                     let block = if thinking { Block::Thinking } else { Block::Text };
                     if previous.is_some_and(|(i, _)| i != index) {
                         self.stream.paint(&self.markdown, &mut out, false)?;
-                        self.stream = StreamText::default();
+                        let done = std::mem::take(&mut self.stream);
+                        self.above = previous
+                            .filter(|&(_, was_thinking)| was_thinking && !thinking && !done.source.is_empty())
+                            .map(|(i, _)| (i, done));
                     }
                     let continuation = thinking
                         && previous.is_some_and(|(i, was_thinking)| {
@@ -3297,6 +3335,7 @@ impl Live {
                 let message = &event["message"];
                 self.stream.paint(&self.markdown, &mut out, false)?;
                 self.stream = StreamText::default();
+                self.above = None;
                 if self.last.take().is_some() {
                     writeln!(out)?;
                 }
@@ -4076,6 +4115,23 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(40));
         live.flush_held(&mut output).unwrap();
         assert!(String::from_utf8(output).unwrap().contains("second"));
+    }
+
+    #[test]
+    fn late_reasoning_does_not_cut_the_reply_in_two() {
+        let mut live = Live::default();
+        let mut output = Vec::new();
+        for (kind, index, delta) in [("thinking", 0, "Simple. Just reply"), ("text", 1, "water"), ("thinking", 0, " with the word."), ("text", 1, "melon")] {
+            let event = object! {"type":"message_update",assistantMessageEvent:{"type":format!("{kind}_delta"),contentIndex:index,delta:delta}};
+            live.render(&event, true, false, &Display::default(), &mut output).unwrap();
+        }
+        let message = object! {role:"assistant",content:[{"type":"thinking",thinking:"Simple. Just reply with the word."},{"type":"text",text:"watermelon"}]};
+        live.render(&object! {"type":"message_end",message:message}, true, false, &Display::default(), &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        // Everything after the last erase is what stays on screen.
+        let kept = crate::interactive::strip_ansi_and_controls(output.rsplit_once("\x1b[J").unwrap().1, true);
+        assert!(kept.contains("Just reply with the word.") && kept.contains("watermelon"), "{kept:?}");
+        assert_eq!(kept.matches("Thinking").count(), 1, "{kept:?}");
     }
 
     #[test]

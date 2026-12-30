@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Fixed: a reply is no longer cut in two by a second Thinking block.**
+- **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters.
+- **Fixed: a question now names the "Allow ..." choice it says you can take back.**
+- **Fixed: a renamed file in `/panel changes` says its old name and shows only the edited lines.**
+- **Fixed: before replacing a very large file you can see what will be written.** Press PgDn to reach the end.
+- **Fixed: clearing a name in `/resume` and pressing Enter removes it.**
+- **Fixed: `/resume` shows each conversation's folder in an 80-column terminal.** Press Tab to see all folders.
+- **Fixed: the trust question shows the whole warning about a broken `.pi/settings.json`.**
+- **Fixed: typing a model's exact ID in `/model` selects that model.**
+
 ## 0.1.56
 
 - **The line above the message box says what you are working on.** It shows the conversation's name (`/name`), or else your first message. The name no longer repeats beside the folder at the bottom.

@@ -441,9 +441,10 @@ pub type Error = Box<dyn std::error::Error>;
 /// What stops part of Typo from working, said once at start: rules that refuse every tool,
 /// hooks that are not installed as written, and `mcp.json` files that could not be used.
 pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
-    let mcp = agent.mcp_view().1.into_iter();
-    // The others come from extensions, which have already been reported.
-    let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
+    #[cfg(any(unix, windows))]
+    let settings = interactive::settings::file_problems(&agent.settings.shell.cwd, agent.prompt_resources.project_files_trusted);
+    #[cfg(not(any(unix, windows)))]
+    let settings: Vec<String> = Vec::new();
     // The project's file was only read if it is trusted.
     let harnesses = resources::agent_dir().map(|dir| {
         let trusted = agent.prompt_resources.project_files_trusted;
@@ -451,9 +452,17 @@ pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
     });
     agent.permissions.broken.iter().chain(&agent.permissions.warnings).cloned()
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| format!("hooks: {warning}")))
-        .chain(mcp)
+        .chain(mcp_config_errors(agent))
+        .chain(settings)
         .chain(harnesses.unwrap_or_default())
         .collect()
+}
+
+/// The `mcp.json` entries that could not be used. The other MCP errors come from extensions,
+/// which have already been reported.
+pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = String> + use<> {
+    let errors = agent.mcp_view().1.into_iter();
+    errors.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"))
 }
 
 /// How long a signalled server waits for a client that takes none of its output.

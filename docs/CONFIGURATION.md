@@ -69,6 +69,8 @@ At startup a legacy `commands/` directory is renamed to `prompts/`. For the proj
 
 ## `settings.json`
 
+At start and after `/reload`, Typo names each known key whose value it cannot use and what the key accepts. It ignores keys it does not know.
+
 Common settings:
 
 ```json
@@ -469,7 +471,7 @@ Tested with `@honcho-ai/pi-honcho` 1.0.1 against a self-hosted Honcho server 3.8
 
 - **Context files:** Loaded automatically from `~/.typo/agent/` and ancestor project directories (`AGENTS.md`, `CLAUDE.md`, etc.). A file may be up to 64 MiB. In a project you have not trusted, a link must lead to a Markdown file or stay in its folder. Disable discovery with `--no-context-files` (`-nc`). This also skips these files for native subagents.
 - **System prompt:** The default prompt encourages one-process bulk work, small trials before full-scale changes, and verification of each explicit requirement with the available toolchain. For multiple required execution paths it asks the agent to exercise each on the same small example, using a temporary standalone runtime where practical, and to report any path it could not run. When a shell is available, it also reminds the agent to check and recover partial state after a timeout. After Pi 1.0.0's rules it adds three of typo's own: fix the same bug in related and sibling code, make user-facing messages actionable (what went wrong, what to do next, an example), and claim only what was verified. A `SYSTEM.md` or `--system-prompt` replaces all of these. Override with `--system-prompt` or extend with `--append-system-prompt` (accepts inline text or a file path), or place `SYSTEM.md` / `APPEND_SYSTEM.md` in trusted project resources.
-- **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands.
+- **Prompt templates:** Markdown files under `prompts/` become `/template-name` slash commands. A template that is empty or has a space in its file name is not loaded, and in the terminal a built-in command wins over a template of the same name; all three are listed at start.
 - **Skills:** Skill directories under `skills/` can be invoked with `/skill:name`.
 - **Agent modes (`agents/*.md`):** Claude-style agent personas with YAML frontmatter (`name`, `description`, `harness`, `provider`, `model`, `thinking`, `mode: read_only|coding`, `tools`) loaded from `~/.typo/agent/agents/` and trusted `.pi/agents/`. Activate in the main session with `/agent <name>` (alias `/mode`), or delegate via `subagent(agent: "<name>", task: "...")`. In the main session a `tools` list limits every tool call, including calls made in a batch and calls made from Code Mode scripts or extension tools. A file that cannot be loaded is named at start, with the reason.
 - **Coordinator profiles (`coordinators.json`):** Multi-model delegation profiles stored in `~/.typo/agent/coordinators.json` (and optional trusted `.pi/coordinators.json` overrides). Configure a top-level Coordinator and specialist sub-agents (starter: `planner`, `implementor`, `reviewer`, plus custom roles) with per-agent provider/model, `whenToUse` triggers, Advanced per-tool allowlists, default-model AI description polishing & conflict auditing (`/coordinator check`), and opt-in nested sub-coordinator delegation. Activate via `/coordinator <profile>` or `--coordinator <profile>`, and exit with `/coordinator off`.

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Fixed: a settings.json that cannot be read now says why and where.** Correct that spot and type `/reload`.
+- **Fixed: `/reload` names broken `mcp.json` entries.**
+- **Fixed: `/reload` says when `permissionMode` in settings.json differs from the mode in use.** Type `/permissions <mode>` to change it.
+- **Fixed: a setting with a value Typo cannot use is now named, with what it accepts.**
 - **Fixed: `"defaultTools": "read"` no longer takes every tool away.** Typo keeps the usual tools and asks you to write it as a list.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.

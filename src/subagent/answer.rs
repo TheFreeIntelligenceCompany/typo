@@ -214,6 +214,16 @@ pub(crate) fn replace_problem(tool: &str, args: &Value, cwd: &Path, known: &Know
     }
 }
 
+/// The lines under a question the user gets: why it was asked, then why Typo did not answer it.
+/// The second says so, or it reads like a refusal beside "Allow once".
+pub(crate) fn shown_reason(reason: &str, why: &str) -> String {
+    match (reason.trim(), why.trim()) {
+        (reason, "") => reason.to_owned(),
+        ("", why) => format!("Left to you: {why}"),
+        (reason, why) => format!("{reason}\nLeft to you: {why}"),
+    }
+}
+
 /// Every fixed rule for one question: [`must_ask_user`], [`replace_problem`] and the batch
 /// rule. Run before the model is asked and again right before its "allow" is given.
 pub(crate) fn hard_rules(tool: &str, args: &Value, cwd: &Path, mode_only: bool, batch_changes: bool, known: &Known) -> Result<bool, String> {
@@ -504,6 +514,13 @@ mod tests {
     use super::*;
     use json::object;
     use std::path::PathBuf;
+
+    #[test]
+    fn the_question_says_that_typo_left_the_call_to_the_user() {
+        assert_eq!(shown_reason("Ask mode is on.", "It uses shell features."), "Ask mode is on.\nLeft to you: It uses shell features.");
+        assert_eq!(shown_reason("", "It uses shell features."), "Left to you: It uses shell features.");
+        assert_eq!(shown_reason("Ask mode is on.", " "), "Ask mode is on.");
+    }
 
     fn commit(dir: &Path, message: &str) {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message]);

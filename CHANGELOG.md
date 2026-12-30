@@ -8,6 +8,13 @@
 - **Fixed: a server error or error page is one sentence in the chat,** not a page of HTML.
 - **Fixed: a web page in place of a reply says so.** Check the address in `/provider`.
 - **Fixed: a reply that breaks off and is tried again says so,** so the copies do not read as the model repeating itself.
+- **Fixed: answering a plan with "Build as planned." or "build" ends planning,** so Typo no longer asks "You asked for a plan first" afterwards.
+- **Fixed: a `deny` or `ask` rule works however you write the tool's name.** `Bash` or `Write` in `permissions.json` used to do nothing, without a word.
+- **Fixed: a question from one of your `ask` rules no longer offers "Allow all … until you exit",** because the rule asks again next time. Choose `Allow once` or `Deny`.
+- **Fixed: Ask when risky says when no classifier is connected** and that it asks each time, in `/permissions` and `/panel permissions`. Run `typo classify --list` to see the models you can connect.
+- **Fixed: saving a permission mode says when this project's files hold a stricter one,** and `/panel permissions` marks that mode.
+- **Fixed: `/permissions status` starts with what is wrong in a broken `permissions.json`.**
+- **Fixed: an agent's question says "Left to you: …"** before the reason Typo did not answer it itself.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

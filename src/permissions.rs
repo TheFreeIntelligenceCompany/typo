@@ -137,9 +137,10 @@ impl PermissionMode {
     }
 
     /// What it means, beside the name wherever a person chooses one.
-    pub(crate) fn about(self) -> &'static str {
+    pub(crate) fn about(self, classifier_connected: bool) -> &'static str {
         match self {
             Self::Unrestricted => "never asks",
+            Self::Auto if !classifier_connected => "asks: no classifier",
             Self::Auto => "asks if in doubt",
             Self::Ask => "asks before changes",
             Self::ReadOnly => "changes nothing",
@@ -254,11 +255,12 @@ impl PermissionRule {
             }
             all
         };
-        // A `deny` or `ask` rule for the shell also covers starting a background command.
+        // A `deny` or `ask` rule for the shell also covers starting a background command, and
+        // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
         let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
         if !alternatives(&self.tool)
             .iter()
-            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name)))
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
         {
             return false;
         }
@@ -476,6 +478,10 @@ fn glob_matches_fs(pattern: &str, text: &str) -> bool {
     if !CASE_INSENSITIVE_FS {
         return glob_matches(pattern, text);
     }
+    glob_matches_any_case(pattern, text)
+}
+
+fn glob_matches_any_case(pattern: &str, text: &str) -> bool {
     let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
     match glob::Pattern::new(pattern) {
         Ok(pat) => pattern == "*" || pat.matches_with(text, options),
@@ -2324,18 +2330,30 @@ impl PermissionPolicy {
         loaded.session_allowed_tools = std::mem::take(&mut self.session_allowed_tools);
         let still = if loaded.mode == mode { "still" } else { "now" };
         *self = loaded;
-        let broken: String = self.broken.iter().chain(&self.warnings).map(|why| format!("\n{why}")).collect();
+        let broken: String = self.problems().map(|why| format!("\n{why}")).collect();
         format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.named(), self.approvals_text())
     }
 
-    pub fn format_summary(&self) -> String {
+    /// What is wrong with the rules files, one sentence each.
+    fn problems(&self) -> impl Iterator<Item = &String> {
+        self.broken.iter().chain(&self.warnings)
+    }
+
+    /// `classifier_connected` comes from [`classifier_connected`].
+    pub fn format_summary(&self, classifier_connected: bool) -> String {
+        let classifier = match (&self.classifier_model, classifier_connected) {
+            (model, true) => format!(
+                "{} (threshold {:.0}%)",
+                model.as_deref().unwrap_or("auto (first available classifier)"),
+                self.classifier_threshold * 100.0
+            ),
+            (Some(model), false) => format!("{model} is not connected. {NO_CLASSIFIER}"),
+            (None, false) => format!("none connected. {NO_CLASSIFIER}"),
+        };
         format!(
-            "Permission mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
+            "{}Permission mode: {}\nClassifier model: {classifier}\nRules: {} deny, {} allow, {} ask{}\n{}",
+            self.problems().map(|why| format!("{why}\n")).collect::<String>(),
             self.mode.named(),
-            self.classifier_model
-                .as_deref()
-                .unwrap_or("auto (first available classifier)"),
-            self.classifier_threshold * 100.0,
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
@@ -2346,6 +2364,23 @@ impl PermissionPolicy {
             self.approvals_text()
         )
     }
+}
+
+/// What Ask when risky does while no classifier can answer.
+pub(crate) const NO_CLASSIFIER: &str =
+    "Ask when risky (auto) asks about every edit and command you have not allowed. `typo classify --list` shows the models you can connect.";
+
+/// Whether `auto` mode has a classifier to ask: one is found and has credentials.
+pub(crate) fn classifier_connected(
+    policy: &PermissionPolicy,
+    default_classifier: Option<&str>,
+    providers: &ProviderRegistrations,
+) -> bool {
+    decision::resolve_classifier_model(policy.classifier_model.as_deref(), default_classifier, providers).is_ok_and(|model| {
+        // A model named in settings is found without credentials.
+        decision::list_classifiers(true, providers)
+            .is_ok_and(|ready| ready.iter().any(|m| m["provider"] == model["provider"] && m["id"] == model["id"]))
+    })
 }
 
 /// Build the System-1 classifier questions used to evaluate a tool call in `auto` mode.
@@ -2810,10 +2845,11 @@ pub(crate) fn prompt_user_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     cancel: &crate::provider::Cancellation,
     reply: &crate::provider::Cancellation,
 ) -> Result<PromptChoice, Error> {
-    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(reply))
+    approval(None, cwd, tool_name, arguments, reason, once_only, &|| cancel.aborted(), Some(reply))
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
@@ -2824,9 +2860,10 @@ pub(crate) fn prompt_child_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), cwd, tool_name, arguments, reason, stopped, None)
+    approval(Some(agent), cwd, tool_name, arguments, reason, once_only, stopped, None)
 }
 
 /// Questions waiting for the panel to let them through, in the order they were asked.
@@ -2880,6 +2917,8 @@ fn approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    // The question comes back for the next call whatever is chosen, so no "Allow all".
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
     // Ctrl+C stops this reply, for a user who has changed their mind about all of it.
     reply: Option<&crate::provider::Cancellation>,
@@ -2937,24 +2976,29 @@ fn approval(
         }
         message.push_str(&note);
     }
-    let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
     if in_background(tool_name, arguments) {
         message.push_str("\nIt keeps running after Esc. /shells stops it.");
     }
     // The line that says how to take that back. An agent's grant ends with the agent.
-    if agent.is_none() {
+    if agent.is_none() && !once_only {
         message.push_str(&take_back_line(&opt_session));
     }
-    let opt_deny = "Deny".to_owned();
-    let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
+    let refs = answers(&opt_session, once_only);
     crate::sound::play_attention(crate::sound::Cue::Success);
     let _asking = crate::working_indicator::Asking::start();
-    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped, reply)? {
-        Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
+    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, refs.len() - 1, stopped, reply)? {
+        Some(chosen) if chosen == ALLOW_ONCE => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
     }
+}
+
+const ALLOW_ONCE: &str = "Allow once";
+
+/// The choices of an approval question. Deny is always the last.
+fn answers(session: &str, once_only: bool) -> Vec<&str> {
+    if once_only { vec![ALLOW_ONCE, "Deny"] } else { vec![ALLOW_ONCE, session, "Deny"] }
 }
 
 /// Names the choice as the dialog shows it.
@@ -2990,6 +3034,7 @@ fn approval(
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,
+    _once_only: bool,
     _stopped: &dyn Fn() -> bool,
     _reply: Option<&crate::provider::Cancellation>,
 ) -> Result<PromptChoice, Error> {
@@ -2998,6 +3043,39 @@ fn approval(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_deny_or_ask_rule_names_its_tool_in_any_case_and_an_allow_rule_does_not() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let policy = |mode| PermissionPolicy { mode, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        let call = json::object! {command: "touch made.txt", path: "a.txt", action: "start"};
+        for (name, tool) in [("Bash", "bash"), ("Write", "write"), ("{Edit,WRITE}", "write"), ("BASH", "background_shell"), ("[!B]ash", "bash")] {
+            for written in [json::JsonValue::from(name), json::object! {tool: name}] {
+                let deny = PermissionPolicy { deny: vec![rule(written.clone())], ..policy(PermissionMode::Unrestricted) };
+                assert!(matches!(deny.evaluate_static(tool, &call), PolicyVerdict::Deny { .. }), "{written}");
+                let ask = PermissionPolicy { ask: vec![rule(written.clone())], ..policy(PermissionMode::Ask) };
+                assert!(matches!(ask.evaluate_static(tool, &call), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{written}");
+            }
+        }
+        let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };
+        assert!(matches!(allow.evaluate_static("bash", &call), PolicyVerdict::Ask { .. }));
+    }
+
+    #[test]
+    fn a_question_that_comes_back_offers_no_allow_all_and_ends_with_deny() {
+        assert_eq!(super::answers("Allow all", true), ["Allow once", "Deny"]);
+        assert_eq!(super::answers("Allow all", false), ["Allow once", "Allow all", "Deny"]);
+    }
+
+    #[test]
+    fn the_status_says_when_no_classifier_is_connected() {
+        let mut policy = super::PermissionPolicy::default();
+        assert!(policy.format_summary(true).contains("Classifier model: auto (first available classifier) (threshold 85%)"));
+        assert!(policy.format_summary(false).contains("Classifier model: none connected. Ask when risky (auto) asks about every"));
+        policy.classifier_model = Some("typesafe/jev".into());
+        assert!(policy.format_summary(false).contains("Classifier model: typesafe/jev is not connected."));
+    }
+
     #[test]
     fn the_take_back_line_names_the_choice_on_screen() {
         let choice = super::session_choice(false, "subagent");
@@ -3156,7 +3234,7 @@ mod tests {
             "Rules reloaded. Mode is still Ask me first (ask).\nAllowed until you exit: edit. Take one back with /permissions forget edit."
         );
         assert_eq!(policy.mode, PermissionMode::Ask);
-        assert!(policy.format_summary().contains("Allowed until you exit: edit."));
+        assert!(policy.format_summary(true).contains("Allowed until you exit: edit."));
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
         assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now Look only (read-only)."));
         assert_eq!(super::session_choice(false, "edit"), "Allow all file changes until you exit");
@@ -3254,6 +3332,7 @@ mod tests {
                 matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissions.json")),
                 "{broken}: {verdict:?}"
             );
+            assert!(policy.format_summary(true).starts_with(policy.broken.as_deref().unwrap()), "status says it first");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3273,7 +3352,7 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
-            assert!(policy.format_summary().contains("1 allow rule skipped"));
+            assert!(policy.format_summary(true).contains("1 allow rule skipped"));
         }
         std::fs::write(dir.join("permissions.json"), r#"{"mode":"ask","allow":[{"tool":"bash","command":"git *","description":"git"}]}"#).unwrap();
         let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);

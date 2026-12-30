@@ -1903,6 +1903,8 @@ impl SubagentManager {
         args: &Value,
         reason: &str,
         mode_only: bool,
+        // True: an "Allow all" would count for this call only, so it is not offered.
+        once_only: bool,
         // True: other calls that can change files were sent with this one.
         batch_changes: bool,
         // Files this agent read or wrote earlier in the run, by resolved path.
@@ -2014,11 +2016,7 @@ impl SubagentManager {
             return (PromptChoice::Deny, None);
         }
         self.update_record_and_emit(&spec.id, None, |r| r.active_tool = Some(format!("waiting for your approval: {tool}")), on_update);
-        let shown = match (reason.trim(), why.trim()) {
-            (r, "") => r.to_owned(),
-            ("", w) => w.to_owned(),
-            (r, w) => format!("{r}\n{w}"),
-        };
+        let shown = answer::shown_reason(reason, &why);
         asking.store(true, Ordering::Relaxed);
         let choice = crate::permissions::prompt_child_approval(
             &crate::interactive::strip_ansi_and_controls(&spec.shown_name(), false),
@@ -2026,6 +2024,7 @@ impl SubagentManager {
             tool,
             args,
             &shown,
+            once_only,
             stopped,
         )
         .unwrap_or(PromptChoice::Deny);
@@ -4663,7 +4662,7 @@ impl SubagentManager {
             }
             // An outside harness says only that it wants approval, not why: never a
             // routine mode question, so the hard rules send it to the user.
-            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, &Default::default(), &|| cancel.aborted(), &asking, on_update);
+            let (choice, _) = self.answer_child(spec, tool, args, "", false, false, false, &Default::default(), &|| cancel.aborted(), &asking, on_update);
             if choice == crate::permissions::PromptChoice::AllowSession {
                 always.lock().unwrap().extend(crate::permissions::one_grant(tool));
             }
@@ -5168,6 +5167,7 @@ impl SubagentManager {
                         &event["args"],
                         event["reason"].as_str().unwrap_or(""),
                         event["modeOnly"] == true,
+                        event["onceOnly"] == true,
                         event["batchChanges"] == true,
                         &known_files,
                         &|| cancel.aborted() || timed_out.load(Ordering::Relaxed),

@@ -3158,11 +3158,12 @@ fn command(
             if trimmed.is_empty() {
                 // `status` keeps the rules and the manual as text.
                 let modes = panel::permissions::MODES;
+                let classifier = agent.classifier_connected();
                 let labels: Vec<_> = modes
                     .iter()
                     .map(|mode| {
                         let mark = if *mode == agent.permissions.mode { "✓" } else { " " };
-                        format!("{mark} {:<26} {}", mode.named(), mode.about())
+                        format!("{mark} {:<26} {}", mode.named(), mode.about(classifier))
                     })
                     .collect();
                 let current = modes.iter().position(|mode| *mode == agent.permissions.mode);
@@ -3182,7 +3183,7 @@ fn command(
                     fullscreen,
                     format!(
                         "{}\n\n{}",
-                        agent.permissions.format_summary(),
+                        agent.permissions.format_summary(agent.classifier_connected()),
                         crate::permissions::mode_manual()
                     ),
                 );
@@ -3224,7 +3225,13 @@ fn command(
                     &agent.settings.shell.cwd,
                     Some(agent.prompt_resources.trusted),
                 )?;
-                if let Some(project) = res.setting("permissionMode").as_str().filter(|m| *m != mode) {
+                if let Some(held) = agent.permissions.project_mode.filter(|held| held.stricter(agent.permissions.mode) != agent.permissions.mode) {
+                    // The panel shows one clipped line, so this comes first.
+                    msg = format!(
+                        "Saved `{mode}`, but this project's files hold the mode at {}.\nNew typo runs in this folder start in that; in other folders they start in `{mode}`.",
+                        held.named()
+                    );
+                } else if let Some(project) = res.setting("permissionMode").as_str().filter(|m| *m != mode) {
                     msg.push_str(&format!("\nThis project's settings set permissionMode to `{project}`, which wins here."));
                 }
                 if let Some(flag) = agent.args.permission_mode.as_deref().filter(|m| *m != mode) {

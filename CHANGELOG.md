@@ -4,7 +4,7 @@
 
 - **Fixed: `typo trigger add --model` checks the model,** as `typo cron add` does. An unknown provider is refused, and a model that is not in Typo's list gives a warning.
 - **Fixed: `/compact`, Bedrock and Codex over a WebSocket wait as long as the provider asks** before they try again, up to `retry.maxAgentDelayMs`. The working line shows the retry, and Esc ends the wait.
-- **Fixed: one `Esc` ends the wait when sessions change** (`/new`, `/resume`), for the `SessionEnd` hooks, the `SessionStart` hooks after them, your extensions and MCP servers. The new session opens, and Typo says what did not run.
+- **Fixed: one `Esc` ends the wait when sessions change** (`/new`, `/resume`), for the `SessionEnd` hooks, the `SessionStart` hooks after them, your extensions and MCP servers. The new session opens, and Typo says what did not run. A server that is still closing is closed before Typo ends.
 - **Fixed: `Esc` stops `/reload` while it waits.** Before everything is loaded nothing changes; after that Typo goes on without waiting for your extensions, and says so.
 - **Fixed: messages from hooks and extensions stay on screen when an extension changes the session,** in the full screen and in the inline chat, and after `/reload`.
 - **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.

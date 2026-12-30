@@ -1194,6 +1194,28 @@ fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
         || provider == crate::freepi::PROVIDER_ID && crate::freepi::catalog::alias_target(id).is_some_and(has))
 }
 
+/// MCP servers that go on closing after Esc ended the wait for them.
+static CLOSING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// Close the servers of a session that is left. After Esc a slow one goes on closing by itself.
+fn close_until_stopped(cancel: &crate::provider::Cancellation, close: impl FnOnce() + Send + 'static) {
+    let already = cancel.aborted();
+    let closing = std::thread::spawn(close);
+    while !closing.is_finished() && (already || !cancel.aborted()) {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    CLOSING.lock().unwrap().push(closing);
+}
+
+/// Before the process ends or is replaced: a server that ignores its closed input is only killed
+/// by the thread that closes it.
+pub(crate) fn finish_closing() {
+    let closing = std::mem::take(&mut *CLOSING.lock().unwrap());
+    for thread in closing {
+        let _ = thread.join();
+    }
+}
+
 const RELOAD_STOPPED: &str = "Stopped. Nothing was reloaded: the settings, extensions, skills and MCP servers from before are still in use. /reload tries again.";
 impl Agent {
     fn model_scope(
@@ -2730,8 +2752,10 @@ impl Agent {
             self.cache_warmer.cancel("inactive");
             if event["reason"] == "quit" {
                 self.mcp.shutdown();
+                finish_closing();
             } else {
-                self.leave_mcp(&sink.cancel);
+                let mut old = std::mem::take(&mut self.mcp);
+                close_until_stopped(&sink.cancel, move || old.shutdown());
             }
             if event["reason"] != "reload"
                 && let Some(id) = self
@@ -2805,17 +2829,6 @@ impl Agent {
             }
         }
         Ok(())
-    }
-
-    /// Close the servers of a session that is left. One that is slow to close goes on closing by
-    /// itself after Esc.
-    fn leave_mcp(&mut self, cancel: &crate::provider::Cancellation) {
-        let mut old = std::mem::take(&mut self.mcp);
-        let already = cancel.aborted();
-        let closing = std::thread::spawn(move || old.shutdown());
-        while !closing.is_finished() && (already || !cancel.aborted()) {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
     }
 
     /// Ask extensions for temporary resource paths and apply them to the live
@@ -13467,6 +13480,29 @@ mod replacement_permission_tests {
             work(&sink);
         });
         started.elapsed()
+    }
+
+    #[test]
+    fn a_server_still_closing_after_esc_is_closed_before_typo_ends() {
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = closed.clone();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let cancel = crate::provider::Cancellation::default();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                cancel.abort();
+            });
+            close_until_stopped(&cancel, move || {
+                let _ = wait.recv();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        });
+        assert!(!closed.load(std::sync::atomic::Ordering::SeqCst));
+        go.send(()).unwrap();
+        finish_closing();
+        assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
     }
 
     #[cfg(unix)]

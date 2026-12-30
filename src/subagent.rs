@@ -897,6 +897,7 @@ impl ParentPolicy {
 
 pub(crate) const STOPPED_ENTRY: &str = "typo.agents-stopped";
 pub(crate) const STOPPED_AT_CLOSE: &str = "Stopped when Typo closed. It did not finish.";
+pub(crate) const STOPPED_AT_SWITCH: &str = "Stopped when you switched sessions. It did not finish.";
 
 fn record_json(r: &SubagentRecord) -> Value {
     let mut tools_arr = Value::new_array();
@@ -2450,12 +2451,12 @@ impl SubagentManager {
             .collect()
     }
 
-    /// What to save when Typo closes with agents still working, so a resumed session says
-    /// they did not finish.
+    /// What to save when Typo closes or leaves the session with agents still working, so a
+    /// resumed session says they did not finish, and `why`.
     ///
     /// `closed_at` is when the terminal was closed. That stops a reply's own agents before this
     /// runs, and their group's result is lost with it: those that had finished are saved too.
-    pub(crate) fn stopped_at_close(&self, closed_at: Option<Instant>) -> Option<Value> {
+    pub(crate) fn stopped_at_close(&self, closed_at: Option<Instant>, why: &str) -> Option<Value> {
         let records = self.records.lock().unwrap();
         let cut = |r: &SubagentRecord| {
             !r.status.is_terminal()
@@ -2479,9 +2480,9 @@ impl SubagentManager {
             let mut item = record_json(record);
             if cut(record) {
                 item["status"] = "aborted".into();
-                item["error"] = STOPPED_AT_CLOSE.into();
+                item["error"] = why.into();
                 // The panel's row and output show this.
-                item["finalOutput"] = STOPPED_AT_CLOSE.into();
+                item["finalOutput"] = why.into();
             }
             item["elapsedMs"] = record.elapsed_ms().into();
             for key in ["pid", "resultFile", "activeTool", "transcript"] {
@@ -5979,7 +5980,7 @@ mod tests {
         }
         // The conversation has the first one's answer; nobody has heard of the failed one.
         before.execute_wait_subagent(&object! {subagent_id: "sa-1", action: "status"}, &Cancellation::default()).unwrap();
-        let entry = before.stopped_at_close(None).expect("one agent was running");
+        let entry = before.stopped_at_close(None, STOPPED_AT_CLOSE).expect("one agent was running");
         before.records.lock().unwrap().clear();
         let after = open();
         after.restore_stopped([&entry].into_iter());
@@ -5990,8 +5991,8 @@ mod tests {
         assert_eq!(records[0].error.as_deref(), Some(STOPPED_AT_CLOSE));
         assert_eq!(after.next_id.load(Ordering::Relaxed), 4);
         drop(records);
-        assert!(after.stopped_at_close(None).is_none(), "saved a second time");
-        assert!(before.stopped_at_close(None).is_none());
+        assert!(after.stopped_at_close(None, STOPPED_AT_CLOSE).is_none(), "saved a second time");
+        assert!(before.stopped_at_close(None, STOPPED_AT_CLOSE).is_none());
     }
 
     /// `wait_subagent` without a name gives each background result once, and none of a group's.
@@ -6042,8 +6043,8 @@ mod tests {
             (record.started_at, record.finished_at) = (at(from), Some(at(to)));
             manager.records.lock().unwrap().push(record);
         }
-        assert!(manager.stopped_at_close(None).is_none());
-        let entry = manager.stopped_at_close(Some(at(50))).unwrap();
+        assert!(manager.stopped_at_close(None, STOPPED_AT_CLOSE).is_none());
+        let entry = manager.stopped_at_close(Some(at(50)), STOPPED_AT_CLOSE).unwrap();
         let saved: Vec<_> = entry["data"]["records"].members()
             .map(|r| (r["id"].as_str().unwrap(), r["status"].as_str().unwrap(), r["finalOutput"].as_str().unwrap())).collect();
         assert_eq!(saved, [("sa-2", "completed", "answer"), ("sa-3", "aborted", STOPPED_AT_CLOSE)]);

@@ -14,6 +14,13 @@
 - **Fixed: a failed background command no longer squeezes the other rows in `/panel`;** open it to read why.
 - **Fixed: `!!` output no longer counts in the context percentage,** as it is never sent to the model.
 - **Fixed: a paused loop no longer counts down in `/loop list`.** `/loop pause`, `resume` and `delete` accept `1` for `cron-1`, and say what to type when no loop is named.
+- **Fixed: in full screen, live reasoning appears once,** in the chat, not again above the message box.
+- **Fixed: `/resume`, `/fork`, `/clone` and `/import` say when they stopped running agents,** and the stopped agent's record says you switched sessions.
+- **Fixed: the agent card of a worker fixing a review shows the problem** instead of "… [truncated]".
+- **Fixed: the footer keeps `agent:NAME` and `coord:NAME` in view,** shortening token counts and the model name first.
+- **Fixed: the automatic compaction line names Esc once.**
+- **Fixed: the import and missing-folder questions show their title once.**
+- **Fixed: Esc on a tool while a background command runs shows the tool once,** then the note about `/shells`.
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

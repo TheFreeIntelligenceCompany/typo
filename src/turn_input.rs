@@ -171,8 +171,11 @@ impl Hooks {
         crate::working_indicator::agents_running(
             self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
         );
-        for row in crate::working_indicator::live_thinking_rows(width) {
-            rows.push(crate::editor_layout::status_line(&row, width));
+        // Full screen already streams the whole reasoning into the transcript.
+        if include_tail {
+            for row in crate::working_indicator::live_thinking_rows(width) {
+                rows.push(crate::editor_layout::status_line(&row, width));
+            }
         }
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(crate::editor_layout::status_line(&line, width));
@@ -1042,7 +1045,7 @@ pub(crate) fn run(
     sink.take_resend_offer();
     aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
-    let (result, mut commands) = std::thread::scope(|scope| {
+    let (result, (mut commands, stopped_note)) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
@@ -1085,6 +1088,10 @@ pub(crate) fn run(
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
     let output = editor.finish_turn_output(&hooks);
+    // Said only now: a line printed while the tool row still runs would draw that row twice.
+    if let Some(note) = stopped_note {
+        editor.show_status(&note);
+    }
     let progress = sink.frame_terminal_progress(false);
     let result = result.and_then(|reply| {
         output?;
@@ -1151,11 +1158,12 @@ fn open_panel(
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
-fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
+fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> (Vec<String>, Option<String>) {
     // Lines still waiting from before this turn wait in it, so Esc stops them too.
     let mut commands = std::mem::take(&mut editor.waiting_lines);
     hooks.show_shell_lines(&commands);
     let mut asked_to_leave = false;
+    let mut stopped_note = None;
     let mut held: Option<String> = None;
     // It was open when this turn started, for example because a scheduled prompt was due.
     let mut changes = if crate::interactive::panel::kept() {
@@ -1207,7 +1215,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     let shells = crate::background_shells::manager().running_count();
                     if shells > 0 {
                         let what = if shells == 1 { "1 background command still running".to_owned() } else { format!("{shells} background commands still running") };
-                        editor.show_status(&format!("{what}. /shells stops it."));
+                        stopped_note = Some(format!("{what}. /shells stops it."));
                     }
                     restored.map(|(change, _)| change).or(back.map(put_back)).into_iter().collect()
                 }
@@ -1579,7 +1587,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             }
         }
     }
-    commands
+    (commands, stopped_note)
 }
 
 #[cfg(test)]
@@ -1597,6 +1605,14 @@ mod shell_line_tests {
         for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "Your own command"] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
+
+        // Only the screen with no transcript of its own repeats the reasoning above the box.
+        crate::working_indicator::test_thinking(Some("Weighing the branches"));
+        let full_screen = hooks.rows_for(80, 20, false).join("\n");
+        let inline = hooks.rows_for(80, 20, true).join("\n");
+        crate::working_indicator::test_thinking(None);
+        assert!(!full_screen.contains("Weighing the branches"), "{full_screen}");
+        assert!(inline.contains("Weighing the branches"), "{inline}");
     }
 
     /// A line entered during a reply comes back alone, never joined with a message, and Esc

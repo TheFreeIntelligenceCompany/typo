@@ -112,6 +112,7 @@ r_compact_arena: resb ARENA_size
 r_bash:     resb BASH_size * BASH_SLOTS
 r_chunk:    resb 65536
 r_exit:     resq 1
+r_held:     resb BUF_size           ; session changes that wait for the run to end, as lines
 
 section .text
 
@@ -171,6 +172,44 @@ PRIV respond_to
     lea rdi, [a_evt]
     JSETN rdi, rbx, "data", rax
 .send:
+    mov rdi, rbx
+    call ag_line
+    lea rdi, [a_evt]
+    call arena_reset
+    LEAVE
+
+; history: success with data, for the commands whose answer names the command before the id.
+; in  rdi = data node
+PRIV history
+    ENTER
+    mov r12, rdi
+    lea rdi, [a_evt]
+    call json_new_obj
+    mov rbx, rax
+    lea rdi, [a_evt]
+    KSTR rdi, rbx, "type", "response"
+    lea rdi, [a_evt]
+    JSETB rdi, rbx, "success", 1
+%macro ECHO 1                       ; a member of the command, when it is there
+    JGET [r_cmd], %1
+    test rax, rax
+    jz %%none
+    mov rdi, rax
+    call ag_clone
+    lea rdi, [a_evt]
+    JSETN rdi, rbx, %1, rax
+%%none:
+%endmacro
+    JGET [r_cmd], "type"
+    mov rdi, rax
+    call ag_clone
+    lea rdi, [a_evt]
+    JSETN rdi, rbx, "command", rax
+    ECHO "id"
+    mov rdi, r12
+    call ag_clone
+    lea rdi, [a_evt]
+    JSETN rdi, rbx, "data", rax
     mov rdi, rbx
     call ag_line
     lea rdi, [a_evt]
@@ -967,7 +1006,7 @@ PRIV cmd_get_messages
     lea rdi, [r_arena]
     JSETN rdi, r13, "messages", r12
     mov rdi, r13
-    call ok
+    call history
     LEAVE
 
 ; leaf_node: the id of the last entry of the current branch, or null.  out rax = node
@@ -1043,7 +1082,7 @@ PRIV cmd_get_entries
     lea rdi, [r_arena]
     JSETN rdi, r15, "entries", r13
     mov rdi, r15
-    call ok
+    call history
     LEAVE
 .missing:
     mov qword [r_line + BUF.len], 0
@@ -1136,7 +1175,7 @@ PRIV cmd_get_tree
     lea rdi, [r_arena]
     JSETN rdi, r14, "tree", r12
     mov rdi, r14
-    call ok
+    call history
     LEAVE
 
 ; commands of prompt templates and skills
@@ -1331,10 +1370,24 @@ PRIV cmd_auto_retry
 
 ; ---- session changes ----
 
+; after_run: a session change during a run stops the run and is carried out once the
+; results are recorded.
+PRIV after_run
+    sub rsp, 8
+    lea rdi, [r_held]
+    mov rsi, [r_cmd]
+    call json_write
+    lea rdi, [r_held]
+    mov esi, 10
+    call buf_byte
+    call agent_abort
+    add rsp, 8
+    ret
+
 %macro IDLE_ONLY 0
     cmp qword [ag_busyq], 0
     je %%idle
-    FAIL "A run is in progress: send abort first, then try again"
+    call after_run
     LEAVE
 %%idle:
 %endmacro
@@ -1388,12 +1441,23 @@ PRIV cmd_switch_session
 PRIV cmd_fork
     ENTER 32
     mov r12, rdi
-    IDLE_ONLY
     JSTR r12, "entryId"
     test rax, rax
     jz .bad
     mov r13, rax
     mov r14, rdx
+    JGET r12, "position"
+    mov rdi, rax
+    call json_str
+    test rax, rax
+    jz .before
+    mov rbx, rax
+    mov [L(0)], rdx
+    STREQ rbx, [L(0)], "at"
+    jnz .at
+    STREQ rbx, [L(0)], "before"
+    jz .position
+.before:
     ; the text of the forked message goes back to the client
     call sess_entries
     test rax, rax
@@ -1417,6 +1481,7 @@ PRIV cmd_fork
     JSTR r15, "role"
     STREQ rax, rdx, "user"
     jz .bad
+    IDLE_ONLY
     mov rdi, r15
     call user_text
     lea rdi, [r_arena]
@@ -1433,15 +1498,51 @@ PRIV cmd_fork
     call new_obj
     mov r12, rax
     lea rdi, [r_arena]
-    JSETS rdi, r12, "text", r15, rbx
-    lea rdi, [r_arena]
     JSETB rdi, r12, "cancelled", 0
+    lea rdi, [r_arena]
+    JSETS rdi, r12, "text", r15, rbx
     mov rdi, r12
     call ok
     LEAVE
 .error:
     mov rdi, rax
     call fail_code
+    LEAVE
+.at:                                ; a copy that ends with the entry
+    IDLE_ONLY
+    call sess_leaf
+    lea rdi, [r_arena]
+    mov rsi, rax
+    call json_clone                 ; null when there is none
+    mov r15, rax
+    mov rdi, r13
+    mov rsi, r14
+    call sess_navigate
+    test rax, rax
+    js .no_entry
+    call sess_clone
+    mov rbx, rax
+    test rax, rax
+    jns .copied
+    mov rdi, r15                    ; the session stays as it was
+    call json_str
+    mov rdi, rax
+    mov rsi, rdx
+    call sess_navigate
+.copied:
+    mov rax, rbx
+    call switched
+    LEAVE
+.no_entry:
+    mov qword [r_line + BUF.len], 0
+    lea rbx, [r_line]
+    BFMT rbx, "Entry %s not found", r13, r14
+    mov rdi, [r_line + BUF.ptr]
+    mov rsi, [r_line + BUF.len]
+    call fail
+    LEAVE
+.position:
+    FAIL 'fork position must be "before" or "at"'
     LEAVE
 .bad:
     FAIL "Invalid entry ID for forking"
@@ -2083,6 +2184,30 @@ PRIV on_signal                      ; rdi = context, esi = signal
     lea edi, [rsi + 128]
     call sys_exit
 
+; held_command: carry out the first session change that waited.  out eax = 1 when there was one
+PRIV held_command
+    push rbx
+    mov rdi, [r_held + BUF.ptr]
+    mov rsi, [r_held + BUF.len]
+    test rsi, rsi
+    jz .none
+    mov edx, 10
+    call str_find_byte
+    mov rbx, rax
+    mov rdi, [r_held + BUF.ptr]
+    mov rsi, rbx
+    call command                    ; copies the line first; the run is over, so none is added
+    lea rdi, [r_held]
+    lea rsi, [rbx + 1]
+    call buf_consume
+    mov eax, 1
+    pop rbx
+    ret
+.none:
+    xor eax, eax
+    pop rbx
+    ret
+
 ; agent_run_rpc: serve until stdin ends and nothing is running.
 ; in  rdi = ARGS*       out eax = exit code
 FUNC agent_run_rpc
@@ -2115,6 +2240,11 @@ FUNC agent_run_rpc
 .serve:
     cmp qword [r_exit], 0
     jne .served
+    cmp qword [ag_idle], 0
+    je .wait
+    call held_command
+    test eax, eax
+    jnz .serve
     cmp qword [r_eof], 0
     je .wait
     cmp qword [ag_idle], 0

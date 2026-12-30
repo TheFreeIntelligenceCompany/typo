@@ -1506,9 +1506,21 @@ PRIV on_done
     mov rsi, r13
     call json_clone
     mov [r12 + CALL.res], rax
+    ; an error always has details, if only empty ones
+    test r14d, r14d
+    jz .detailed
+    mov rbx, rax
+    JGET rbx, "details"
+    test rax, rax
+    jnz .detailed
+    lea rdi, [a_run]
+    call json_new_obj
+    lea rdi, [a_run]
+    JSETN rdi, rbx, "details", rax
+.detailed:
     LSTR rdi, rsi, "tool_execution_end"
     mov rdx, r12
-    xor ecx, ecx
+    mov ecx, 1
     call tool_event
     mov r15, rax
     mov rdi, [r12 + CALL.res]
@@ -1726,6 +1738,36 @@ PRIV start_tools
     call schedule
     LEAVE
 
+; shell_start: a shell command is announced with an empty update before its output, as in Pi.
+; in  r12 = CALL* of a built-in tool
+PRIV shell_start
+    push rbx
+    STREQ [r12 + CALL.tc + TOOLCALL.name + STR.ptr], [r12 + CALL.tc + TOOLCALL.name + STR.len], "bash"
+    jz .out
+    mov rbx, [r12 + CALL.tc + TOOLCALL.args]
+    JSTR rbx, "command"
+    test rax, rax
+    jz .out
+    JGET rbx, "background"
+    mov rdi, rax
+    xor esi, esi
+    call json_bool
+    test eax, eax
+    jnz .out
+    lea rdi, [a_run]
+    call json_new_obj
+    mov rbx, rax
+    lea rdi, [a_run]
+    call json_new_arr
+    lea rdi, [a_run]
+    JSETN rdi, rbx, "content", rax
+    mov rdi, r12
+    mov rsi, rbx
+    call on_update
+.out:
+    pop rbx
+    ret
+
 ; launch: run one call.  in rdi = CALL*
 PRIV launch
     ENTER 64
@@ -1761,6 +1803,8 @@ PRIV launch
     call [rax + TOOLSET.start]
     jmp .started
 .builtin:
+    call shell_start
+    lea rdi, [r12 + CALL.tc]
     call tool_start
 .started:
     test rax, rax

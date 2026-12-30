@@ -14,6 +14,9 @@ o_files:    resb BUF_size
 o_images:   resq 1
 o_prompts:  resb BUF_size           ; STR rows
 o_signal:   resq 1
+o_piped:    resb BUF_size           ; stdin as it comes
+o_ended:    resq 1                  ; stdin is read, or a signal stopped that
+o_failed:   resq 1                  ; the error that ended it
 o_asked:    resq 1
 
 section .text
@@ -44,32 +47,103 @@ PRIV on_signal                      ; rdi = context, esi = signal
     cmp qword [o_signal], 0
     jne .abort
     mov [o_signal], rax
+    mov qword [o_ended], 1
 .abort:
     call agent_abort
     add rsp, 8
     ret
 
-; read_stdin: what was piped in, trimmed as JavaScript trims.  out rax, rdx
+; watch_signals: stop the run on SIGHUP, SIGINT and SIGTERM.
+PRIV watch_signals
+    push rbx
+    lea rbx, [stop_signals]
+.next:
+    movzx edi, byte [rbx]
+    test edi, edi
+    jz .out
+    lea rsi, [on_signal]
+    xor edx, edx
+    call loop_signal_add
+    inc rbx
+    jmp .next
+.out:
+    pop rbx
+    ret
+
+; release_signals: let them end the process, for reads that may block outside the loop.
+PRIV release_signals
+    push rbx
+    lea rbx, [stop_signals]
+.next:
+    movzx edi, byte [rbx]
+    test edi, edi
+    jz .out
+    call loop_signal_del
+    inc rbx
+    jmp .next
+.out:
+    pop rbx
+    ret
+
+section .rodata
+stop_signals: db 1, 2, 15, 0        ; SIGHUP, SIGINT, SIGTERM
+section .text
+
+; stdin_ready: one read of stdin
+PRIV stdin_ready
+    ENTER
+    lea rdi, [o_piped]
+    mov esi, 65536
+    call buf_reserve
+    mov rsi, [o_piped + BUF.ptr]
+    add rsi, [o_piped + BUF.len]
+    xor edi, edi
+    mov edx, 65536
+    call sys_read
+    cmp rax, -EAGAIN
+    je .out
+    test rax, rax
+    js .failed
+    jz .ended
+    add [o_piped + BUF.len], rax
+    cmp qword [o_piped + BUF.len], LIMIT
+    jbe .out
+    mov rax, -E_TOOBIG
+.failed:
+    mov [o_failed], rax
+.ended:
+    mov qword [o_ended], 1
+.out:
+    LEAVE
+
+; read_stdin: what was piped in, trimmed as JavaScript trims. Read on the loop, so that a
+; signal ends the wait for a writer that never closes the pipe.  out rax, rdx
 PRIV read_stdin
-    ENTER 48
+    ENTER
     xor edi, edi
     call sys_isatty
     test eax, eax
     jnz .none
-    xor eax, eax
-    mov [L(0)], rax
-    mov [L(8)], rax
-    mov [L(16)], rax
     xor edi, edi
-    lea rsi, [L(0)]
-    mov edx, LIMIT
-    call fd_read_all
+    mov esi, 1                      ; EPOLLIN
+    lea rdx, [stdin_ready]
+    xor ecx, ecx
+    call loop_fd_add
     mov r12, rax
+    test rax, rax
+    js .bad
+    lea rdi, [o_ended]
+    call loop_run_until
+    xor edi, edi
+    call loop_fd_del
+    cmp qword [o_signal], 0
+    jne .none
+    mov r12, [o_failed]
     lea rdi, [o_stdin]
-    mov rsi, [L(0)]
-    mov rdx, [L(8)]
+    mov rsi, [o_piped + BUF.ptr]
+    mov rdx, [o_piped + BUF.len]
     call utf8_lossy
-    lea rdi, [L(0)]
+    lea rdi, [o_piped]
     call buf_free
     test r12, r12
     js .bad
@@ -197,9 +271,14 @@ PRIV gather
     mov r14, rax
     mov r15, rdx
     xor ebx, ebx
+    cmp qword [o_signal], 0
+    jne .ok
+    cmp qword [r12 + ARGS.file_args + BUF.len], 0
+    je .files_done
+    call release_signals
 .file:
     cmp rbx, [r12 + ARGS.file_args + BUF.len]
-    jae .files_done
+    jae .files_read
     mov rax, [r12 + ARGS.file_args + BUF.ptr]
     mov rdi, [rax + rbx + STR.ptr]
     mov rsi, [rax + rbx + STR.len]
@@ -208,6 +287,8 @@ PRIV gather
     test rax, rax
     js .out
     jmp .file
+.files_read:
+    call watch_signals
 .files_done:
     test r15, r15
     jz .add_files
@@ -449,21 +530,12 @@ FUNC agent_run_print
     jz .signals
     mov r13d, 1
 .signals:
-    mov edi, 1                      ; SIGHUP
-    lea rsi, [on_signal]
-    xor edx, edx
-    call loop_signal_add
-    mov edi, 2                      ; SIGINT
-    lea rsi, [on_signal]
-    xor edx, edx
-    call loop_signal_add
-    mov edi, 15                     ; SIGTERM
-    lea rsi, [on_signal]
-    xor edx, edx
-    call loop_signal_add
+    call watch_signals
     call gather
     test rax, rax
     js .fail
+    cmp qword [o_signal], 0
+    jne .done
     test r13d, r13d
     jz .prompts
     call sess_header

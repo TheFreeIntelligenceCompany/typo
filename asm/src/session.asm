@@ -955,6 +955,13 @@ PRIV branch_to
     sub rsp, 8
     mov rsi, rdi
     mov rdi, [g_sess]
+    test rsi, rsi
+    jz .saved
+    cmp qword [rdi + SESS.path + STR.len], 0
+    je .saved
+    cmp qword [rdi + SESS.size], 0
+    je .unsaved
+.saved:
     lea rdx, [g_cwd]
     call sstore_branch_from
     test rax, rax
@@ -965,6 +972,9 @@ PRIV branch_to
 .out:
     add rsp, 8
     ret
+.unsaved:
+    ERRF "This session has not been saved yet. Send a message before cloning or forking it."
+    jmp .out
 
 ; sess_fork: a new session that ends before one of the user's messages.
 ; in  rdi, rsi = entry id

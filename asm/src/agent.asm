@@ -513,13 +513,6 @@ FUNC agent_state
     mov rsi, [ag_model]
     call json_clone
     JSETN r12, r13, "model", rax
-    call sess_name
-    test rax, rax
-    jle .no_name
-    mov r14, rax
-    mov r15, rdx
-    JSETS r12, r13, "sessionName", r14, r15
-.no_name:
     call sess_file
     test rax, rax
     jle .no_file
@@ -527,6 +520,13 @@ FUNC agent_state
     mov r15, rdx
     JSETS r12, r13, "sessionFile", r14, r15
 .no_file:
+    call sess_name
+    test rax, rax
+    jle .no_name
+    mov r14, rax
+    mov r15, rdx
+    JSETS r12, r13, "sessionName", r14, r15
+.no_name:
     call ag_queue_count
     mov r14, rax
     JSETI r12, r13, "pendingMessageCount", r14
@@ -544,11 +544,7 @@ FUNC agent_state
 .message:
     test rbx, rbx
     jz .counted
-    JSTR rbx, "role"
-    STREQ rax, rdx, "system"
-    jnz .skip
     inc r14
-.skip:
     mov rbx, [rbx + JN.next]
     jmp .message
 .counted:
@@ -572,19 +568,32 @@ FUNC agent_state
     mov rax, r13
     LEAVE
 
-; agent_session_changed: the session was replaced: take its model and level
+; agent_session_changed: the session was replaced: take its folder, settings, model and level.
 FUNC agent_session_changed
     ENTER
     call ag_queue_clear
-    call saved_thinking
+    call sess_cwd
     test rax, rax
-    jz .out
-    mov rdi, [ag_model]
-    mov rsi, rax
-    call ag_clamp
-    mov [ag_think + STR.ptr], rax
-    mov [ag_think + STR.len], rdx
-.out:
+    jle .same_folder
+    mov r12, rax
+    mov r13, rdx
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, [ag_cwd + STR.ptr]
+    mov rcx, [ag_cwd + STR.len]
+    call str_eq
+    test eax, eax
+    jnz .same_folder
+    mov rdi, [ag_args]
+    mov rsi, r12
+    mov rdx, r13
+    call cfg_load
+    test rax, rax
+    jns .same_folder
+    mov rdi, rax
+    call err_report
+.same_folder:
+    call load_session
     LEAVE
 
 ; saved_thinking: the last thinking_level_change of the session.
@@ -973,17 +982,10 @@ PRIV permission
 .out:
     LEAVE
 
-; agent_init: after sess_open: settings, model, level, tools and optional parts. The
-; session and the modes both call it: a second call does nothing.
-; in  rdi = ARGS*       out rax = 0 / -E_MSG
-FUNC agent_init
-    ENTER 32
-    xor eax, eax
-    cmp byte [ag_ready], 0
-    jne .out
-    mov byte [ag_ready], 1
-    mov [ag_args], rdi
-    mov qword [ag_idle], 1
+; load_session: folder, settings, model and level of the open session.
+; out rax = 0 / error
+PRIV load_session
+    ENTER
     ; the folder of the session, or ours
     call sess_header
     test rax, rax
@@ -1010,31 +1012,6 @@ FUNC agent_init
     call json_new_obj
 .settings:
     mov [ag_settings], rax
-    LSTR rdi, rsi, "steeringMode"
-    call setting_mode
-    mov [ag_all_steer], al
-    LSTR rdi, rsi, "followUpMode"
-    call setting_mode
-    mov [ag_all_follow], al
-    LSTR rdi, rsi, "compaction"
-    call setting_enabled
-    mov [ag_auto_compact], al
-    LSTR rdi, rsi, "retry"
-    call setting_enabled
-    mov [ag_auto_retry], al
-    mov qword [ag_max_retries], 3
-    JGET [ag_settings], "retry"
-    mov rdi, rax
-    LSTR rsi, rdx, "maxRetries"
-    call json_get
-    mov rdi, rax
-    call json_i64
-    test edx, edx
-    jz .model
-    test rax, rax
-    js .model
-    mov [ag_max_retries], rax
-.model:
     mov rdi, [ag_args]
     call cfg_model_pick
     test rax, rax
@@ -1044,10 +1021,12 @@ FUNC agent_init
     mov rsi, rax
     lea rdi, [arena_perm]
     call arena_dup
+    mov qword [ag_model], 0
     mov [ag_model_error + STR.ptr], rax
     mov [ag_model_error + STR.len], rdx
     jmp .level
 .have_model:
+    mov qword [ag_model_error + STR.ptr], 0
     mov rsi, rax
     lea rdi, [arena_perm]
     call json_clone
@@ -1091,8 +1070,51 @@ FUNC agent_init
     LSTR rdi, rsi, "thinking_level_change"
     call has_entry
     test eax, eax
-    jnz .tools
+    jnz .loaded
     call record_thinking
+.loaded:
+    xor eax, eax
+.out:
+    LEAVE
+
+; agent_init: after sess_open: settings, model, level, tools and optional parts. The
+; session and the modes both call it: a second call does nothing.
+; in  rdi = ARGS*       out rax = 0 / -E_MSG
+FUNC agent_init
+    ENTER 32
+    xor eax, eax
+    cmp byte [ag_ready], 0
+    jne .out
+    mov byte [ag_ready], 1
+    mov [ag_args], rdi
+    mov qword [ag_idle], 1
+    call load_session
+    test rax, rax
+    js .out
+    LSTR rdi, rsi, "steeringMode"
+    call setting_mode
+    mov [ag_all_steer], al
+    LSTR rdi, rsi, "followUpMode"
+    call setting_mode
+    mov [ag_all_follow], al
+    LSTR rdi, rsi, "compaction"
+    call setting_enabled
+    mov [ag_auto_compact], al
+    LSTR rdi, rsi, "retry"
+    call setting_enabled
+    mov [ag_auto_retry], al
+    mov qword [ag_max_retries], 3
+    JGET [ag_settings], "retry"
+    mov rdi, rax
+    LSTR rsi, rdx, "maxRetries"
+    call json_get
+    mov rdi, rax
+    call json_i64
+    test edx, edx
+    jz .tools
+    test rax, rax
+    js .tools
+    mov [ag_max_retries], rax
 .tools:
     call permission
     call select_tools

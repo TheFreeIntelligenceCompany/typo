@@ -224,3 +224,15 @@ def test_rpc_abort_shell_command(c):
     result = [x for x in lines if x.get("id") == 1 and x["type"] == "response"]
     assert result and result[0]["data"]["cancelled"] is True, lines
     assert time.monotonic() - started < 15, "the shell command was not stopped"
+
+
+def test_signal_while_waiting_for_stdin(c):
+    """A pipe nobody closes: the program waits for it, and a signal still ends it."""
+    configure(c)
+    for program in (TYPO, RUST):
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            process = c.start(program, "-p", "hi")
+            time.sleep(0.4)
+            same(process.poll(), None, "still waiting")
+            process.send_signal(number)
+            same(process.wait(5), 128 + number, f"{program} after signal {number}")

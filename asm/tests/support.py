@@ -72,13 +72,13 @@ class Case:
             env={**self.env, **(env or {})}, cwd=cwd or self.work,
         ))
 
-    def start(self, *argv, env=None, **options):
+    def start(self, *argv, env=None, cwd=None, **options):
         """Start a program in its own process group; ended with the test if still running."""
         options.setdefault("stdin", subprocess.PIPE)
         options.setdefault("stdout", subprocess.PIPE)
         options.setdefault("stderr", subprocess.PIPE)
         process = subprocess.Popen(
-            argv, env={**self.env, **(env or {})}, cwd=self.work, start_new_session=True, **options)
+            argv, env={**self.env, **(env or {})}, cwd=cwd or self.work, start_new_session=True, **options)
         self.started.append(process)
         return process
 

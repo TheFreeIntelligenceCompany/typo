@@ -1987,6 +1987,15 @@ pub(crate) const SHELL_USAGE: &str = "Usage: !<command> (or !!<command> to exclu
 
 /// The working line of a command that takes long and runs like a turn: the message box stays
 /// live, lines entered meanwhile are queued, and Esc stops it.
+/// Lines that still wait move into the turn about to run, which shows them, stops them on Esc
+/// and hands back what is left.
+#[cfg(any(unix, windows))]
+fn wait_in_turn(editor: &mut crate::editor::Editor, pending: &mut std::collections::VecDeque<String>, entered: &mut Vec<String>) {
+    // The turn hands them back as entered lines; counted once.
+    entered.retain(|line| !pending.contains(line));
+    editor.waiting_lines = pending.drain(..).collect();
+}
+
 pub(crate) fn long_command(line: &str) -> Option<&'static str> {
     let (name, arg) = line.trim().split_once(' ').unwrap_or((line.trim(), ""));
     match name {
@@ -5969,6 +5978,11 @@ pub fn run(
         {
             pending_commands.push_back("/panel".to_owned());
         }
+        // A turn that failed to start took none of them.
+        #[cfg(any(unix, windows))]
+        for line in std::mem::take(&mut editor.waiting_lines).into_iter().rev() {
+            pending_commands.push_front(line);
+        }
         let initial_prompt = if pending_commands.is_empty() { initial.next() } else { None };
         let mut run_as_shell = false;
         // A prompt from the command line is text for the model, even when it starts with `!`.
@@ -6934,6 +6948,7 @@ pub fn run(
                 ran_turn = true;
                 if let Some(h) = &herdr { h.busy(); }
                 agent.answer_agents = true;
+                wait_in_turn(&mut editor, &mut pending_commands, &mut entered_lines);
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, String::new(), false, Vec::new(), None);
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(|turn| {
@@ -6943,6 +6958,7 @@ pub fn run(
             }
             Ok(false) if run_as_shell => {
                 let long = long_command(&line).is_some();
+                wait_in_turn(&mut editor, &mut pending_commands, &mut entered_lines);
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, true, Vec::new(), None);
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
@@ -7032,6 +7048,7 @@ pub fn run(
                 }
                 let unsent = agent.connection.is_none().then(|| line.clone());
                 let expanded = agent.settings.transcript_display.lock().unwrap().expanded;
+                wait_in_turn(&mut editor, &mut pending_commands, &mut entered_lines);
                 let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, line, !from_command_line, std::mem::take(&mut images), prepared);
                 // Ctrl+O during the turn changed only later calls. Apply it to the earlier ones.
                 if agent.settings.transcript_display.lock().unwrap().expanded != expanded {

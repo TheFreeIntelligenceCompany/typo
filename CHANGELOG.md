@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Fixed: Esc now stops everything that was waiting.** Queued commands and `!` lines no longer run afterwards: a single one returns to the box, otherwise they are listed and Up finds them.
+- **Fixed: commands you queue are shown above the message box, and Alt+Up takes them back.**
+- **Fixed: a message queued while a reply was failing returns to the message box.** Press Enter to send it.
+- **Fixed: `/session` and `/name` show the whole conversation while Typo is working.**
+- **Fixed: a message from a background agent is still shown after you resume a conversation.**
+- **Fixed: after Ctrl+C on a workflow, the hint says Esc or Ctrl+C stops it.**
+- **Fixed: cut command output no longer gives a wrong count of earlier lines.**
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

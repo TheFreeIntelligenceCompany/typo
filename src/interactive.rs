@@ -2069,7 +2069,8 @@ pub(crate) fn run_shell(
         script,
         hook,
         &sink.cancel,
-        move |chunk: &str| chunks(&printable(chunk)),
+        // Carriage returns stay: the live view starts the line again at each one.
+        move |chunk: &str| chunks(&chunk.split('\r').map(printable).collect::<Vec<_>>().join("\r")),
         |event| sink.emit(event),
     )?;
     if let crate::user_bash::Execution::Supplied(data) = &execution

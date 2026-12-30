@@ -44,7 +44,7 @@ impl AnsiState {
         match c {
             '\x1b' => Self::Start,
             '\u{009b}' => Self::Csi,
-            '\t' | '\n' => {
+            '\t' | '\n' | '\r' => {
                 out.push(c);
                 Self::Text
             }
@@ -97,6 +97,25 @@ impl AnsiState {
         }
         out
     }
+}
+
+/// Command output as a terminal leaves it: after a carriage return the line starts again.
+/// A return that ends the text stays, for the next piece to act on.
+pub(crate) fn fold_cr(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains('\r') {
+        return text.into();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let (body, end) = line.strip_suffix('\n').map_or((line, ""), |body| (body, "\n"));
+        let kept = body.trim_end_matches('\r');
+        out.push_str(kept.rsplit('\r').next().unwrap_or(kept));
+        if end.is_empty() && kept.len() < body.len() {
+            out.push('\r');
+        }
+        out.push_str(end);
+    }
+    out.into()
 }
 
 pub(crate) fn capture(
@@ -263,6 +282,13 @@ fn capture_snapshot(
     log: Option<&Path>,
     tool: bool,
 ) -> Value {
+    let folded;
+    let tail = if tool {
+        tail
+    } else {
+        folded = fold_cr(&String::from_utf8_lossy(tail)).trim_end_matches('\r').to_owned();
+        folded.as_bytes()
+    };
     let truncated =
         total_bytes > MAX_BYTES || newlines + usize::from(!ended_with_newline) > MAX_LINES;
     let mut partial = false;
@@ -595,6 +621,34 @@ pub(crate) fn shell_exited(child: &mut std::process::Child) -> io::Result<bool> 
 
 pub(crate) const WANTED_TERMINAL: &str = "The command was stopped because it asked for input in the terminal, which only you can give. Run it in another terminal, or use an option that does not ask.";
 
+const WANTED_SCREEN: &str = "The command was stopped because it opened a full-screen program (an editor or viewer), which cannot be used here. For git commit, give the message with -m \"...\". Otherwise run it in another terminal.";
+
+/// Passes command output through and notes whether it has switched the terminal to the other
+/// screen, as full-screen programs (vim, nano, a pager) do. Editors in their own window do not.
+struct ScreenWatch<R> {
+    inner: R,
+    open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    seen: Vec<u8>,
+}
+
+impl<R: Read> Read for ScreenWatch<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let len = self.inner.read(buffer)?;
+        self.seen.extend_from_slice(&buffer[..len]);
+        // The last switch counts: a program that left the screen again is not waiting.
+        if let Some(last) = self
+            .seen
+            .windows(8)
+            .rfind(|w| w.starts_with(b"\x1b[?1049") && matches!(w[7], b'h' | b'l'))
+        {
+            self.open.store(last[7] == b'h', std::sync::atomic::Ordering::Relaxed);
+        }
+        // A switch may be split between two reads.
+        self.seen.drain(..self.seen.len().saturating_sub(7));
+        Ok(len)
+    }
+}
+
 /// Whether the system paused the command because it read a password or an answer straight from
 /// the terminal. It would wait for ever: the terminal is Typo's.
 pub(crate) fn wants_terminal(child: &std::process::Child) -> bool {
@@ -791,7 +845,7 @@ fn run_command(
     cmd.env("PATH", tool_path()?);
     let (pipe, writer) = io::pipe()?;
     let drain = output_pipe::OutputDrain::default();
-    let mut pipe = drain.reader(pipe)?;
+    let pipe = drain.reader(pipe)?;
     cmd.stdout(writer.try_clone()?).stderr(writer);
     #[cfg(unix)]
     {
@@ -815,6 +869,9 @@ fn run_command(
         drop(cmd);
         child
     };
+    let full_screen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut pipe = ScreenWatch { inner: pipe, open: full_screen.clone(), seen: Vec::new() };
+    let mut full_screen_since = None;
     let reader =
         thread::spawn(move || capture_with_snapshots(&mut pipe, tool_name, on_chunk, snapshots));
     #[cfg(windows)]
@@ -862,12 +919,27 @@ fn run_command(
         }
         let remaining =
             timeout.map(|(seconds, duration)| (seconds, duration.saturating_sub(start.elapsed())));
+        // Only a program still running counts: printing a recording of one ends at once.
+        full_screen_since = (!tool && !exited && full_screen.load(std::sync::atomic::Ordering::Relaxed))
+            .then(|| full_screen_since.unwrap_or_else(Instant::now));
         let stopped = if cancelled {
             Some("Command aborted".into())
         } else if let Some((seconds, _)) = remaining.filter(|(_, wait)| wait.is_zero()) {
             Some(format!("Command timed out after {seconds} seconds"))
         } else if !exited && wants_terminal(&child) {
             Some(WANTED_TERMINAL.into())
+        } else if full_screen_since.is_some_and(|since: Instant| since.elapsed() >= Duration::from_secs(1)) {
+            // Asked to end first: git then removes its lock, and the next git command works.
+            #[cfg(unix)]
+            {
+                let group = rustix::process::Pid::from_child(&child);
+                let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+                let asked = Instant::now();
+                while asked.elapsed() < Duration::from_millis(500) && !shell_exited(&mut child)? {
+                    thread::sleep(Duration::from_millis(10));
+                }
+            }
+            Some(WANTED_SCREEN.into())
         } else {
             None
         };
@@ -2019,12 +2091,31 @@ mod tests {
     }
 
     #[test]
+    fn progress_updates_show_only_the_last_one() {
+        let data = b"\rdownloading 10%\rdownloading 50%\ndone\r\n100%\r";
+        let user = capture(&mut Fragmented(data), None, |_| {}).unwrap();
+        assert_eq!(user["output"], "downloading 50%\ndone\n100%");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_full_screen_program_in_a_user_command_is_stopped() {
+        let settings = Settings { cwd: std::env::temp_dir(), ..Default::default() };
+        // Printing the switch and ending is fine; staying on that screen is not.
+        let shown = run(&settings, "printf '\\033[?1049h'", Some(20.0), &Default::default(), |_| {});
+        assert!(shown.is_ok(), "{shown:?}");
+        let stayed = run(&settings, "printf '\\033[?1049h'; sleep 60", Some(20.0), &Default::default(), |_| {});
+        assert!(stayed.unwrap_err().to_string().contains("full-screen program"));
+    }
+
+    #[test]
     fn decodes_character_and_escape_sequences_across_reads() {
         let data = b"\xff\x1b[31m\xe2\x82\xac\x1b[0m\0\r\t\x1b]0;hidden\x1b\\ok\xf0\x9f";
         let mut streamed = String::new();
         let result = capture(&mut Fragmented(data), None, |s| streamed.push_str(s)).unwrap();
-        assert_eq!(streamed, "�€\tok");
-        assert_eq!(result["output"], streamed.as_str());
+        assert_eq!(streamed, "�€\r\tok");
+        // What follows a carriage return replaces the line.
+        assert_eq!(result["output"], "\tok");
         assert_eq!(result["truncated"], false);
     }
 

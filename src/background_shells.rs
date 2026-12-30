@@ -84,13 +84,17 @@ struct ShellInner {
     /// Bytes held in `lines`.
     held_bytes: usize,
     total_lines: usize,
+    /// The line being written, not yet ended.
+    partial: String,
     /// The idle prompt has said it ended.
     announced: bool,
 }
 
 impl ShellInner {
     fn push_line(&mut self, line: String) {
-        let cleaned = strip_control(&line);
+        // ponytail: one unfinished line for stdout and stderr; one each if they ever mix badly.
+        self.partial.clear();
+        let cleaned = clean_line(&line);
         self.held_bytes += cleaned.len();
         self.lines.push_back(cleaned);
         while self.lines.len() > MAX_OUTPUT_LINES || self.held_bytes > MAX_BUFFER_BYTES {
@@ -101,6 +105,8 @@ impl ShellInner {
     }
 
     fn snapshot(&self) -> ShellSnapshot {
+        let partial = (!self.partial.is_empty()).then(|| self.partial.clone());
+        let total_lines = self.total_lines.saturating_add(usize::from(partial.is_some()));
         ShellSnapshot {
             id: self.id.clone(),
             label: self.label.clone(),
@@ -109,8 +115,8 @@ impl ShellInner {
             status: self.status.clone(),
             started_at: self.started_at,
             finished_at: self.finished_at,
-            output_lines: self.lines.iter().cloned().collect(),
-            total_lines: self.total_lines,
+            output_lines: self.lines.iter().cloned().chain(partial).collect(),
+            total_lines,
         }
     }
 }
@@ -215,11 +221,16 @@ fn strip_control(input: &str) -> String {
     out
 }
 
+/// A line of output as a terminal would show it, without its control codes.
+fn clean_line(line: &str) -> String {
+    strip_control(crate::shell::fold_cr(line).trim_end_matches('\r'))
+}
+
 /// Split the pipe into lines, holding at most about two `MAX_LINE_BYTES` of one.
 ///
 /// Bytes, not `BufRead::lines()`: stopping at the first byte that is not UTF-8 would
 /// close the pipe and kill the command with SIGPIPE at its next write.
-fn read_lines(pipe: impl std::io::Read, mut push: impl FnMut(String)) {
+fn read_lines(pipe: impl std::io::Read, mut push: impl FnMut(String), mut unfinished: impl FnMut(&[u8])) {
     let mut reader = BufReader::new(pipe);
     let mut line = Vec::new();
     let mut cut = 0;
@@ -239,6 +250,8 @@ fn read_lines(pipe: impl std::io::Read, mut push: impl FnMut(String)) {
         }
         if newline.is_some() {
             push(take_line(&mut line, &mut cut));
+        } else {
+            unfinished(&line[line.len().saturating_sub(MAX_LINE_BYTES)..]);
         }
     }
     if !line.is_empty() {
@@ -273,11 +286,19 @@ fn spawn_output_reader<R: std::io::Read + Send + 'static>(
     if std::thread::Builder::new()
         .name(name)
         .spawn(move || {
-            read_lines(pipe, |line| {
-                if let Ok(mut st) = inner.lock() {
-                    st.push_line(line);
-                }
-            });
+            read_lines(
+                pipe,
+                |line| {
+                    if let Ok(mut st) = inner.lock() {
+                        st.push_line(line);
+                    }
+                },
+                |line| {
+                    if let Ok(mut st) = inner.lock() {
+                        st.partial = clean_line(&String::from_utf8_lossy(line));
+                    }
+                },
+            );
             reader_count.fetch_sub(1, Ordering::AcqRel);
         })
         .is_err()
@@ -448,6 +469,7 @@ impl BackgroundShellManager {
             lines: VecDeque::new(),
             held_bytes: 0,
             total_lines: 0,
+            partial: String::new(),
             announced: false,
         }));
         let child_arc = Arc::new(Mutex::new(Some(child)));
@@ -954,12 +976,19 @@ mod tests {
     }
 
     #[test]
+    fn an_unfinished_progress_line_is_visible() {
+        let mut seen = String::new();
+        read_lines(&b"\rgot 10%\rgot 50%"[..], |_| {}, |line| seen = clean_line(&String::from_utf8_lossy(line)));
+        assert_eq!(seen, "got 50%");
+    }
+
+    #[test]
     fn a_long_line_is_cut_between_characters() {
         // Lengths around the cut, so the front of the line is dropped at every offset.
         for count in [13333, 10923, 16000, 20000] {
             let text = "€".repeat(count) + "\n";
             let mut lines = Vec::new();
-            read_lines(text.as_bytes(), |line| lines.push(line));
+            read_lines(text.as_bytes(), |line| lines.push(line), |_| {});
             assert!(lines.len() == 1 && !lines[0].contains('\u{fffd}'), "{count}: {:.60}", lines[0]);
         }
     }

@@ -594,7 +594,7 @@ fn progress(what: &str, done: usize, all: usize) -> String {
 
 pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     match run_undo(agent, arg) {
-        Err(error) if error.to_string() == checkpoints::STOPPED => Ok(checkpoints::STOPPED.into()),
+        Err(error) if error.to_string().starts_with("Undo stopped. ") => Ok(strip_ansi_and_controls(&error.to_string(), false)),
         ended => ended,
     }
 }
@@ -622,7 +622,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let cut_off = checkpoints::cut_off(cwd);
     let entries = checkpoints::list(cwd, session)?;
     let mut earlier = checkpoints::recoveries(cwd, session)?;
-    if entries.is_empty() && !cut_off {
+    // A recovery point is something to go back to, also where no message was sent yet.
+    if entries.is_empty() && earlier.is_empty() {
         if let Ok(skipped) = SKIPPED.lock()
             && !skipped.is_empty()
         {
@@ -718,7 +719,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             .filter(|&n| n < checkpoints::BEFORE_LAST_UNDO)
             .ok_or("Usage: /undo [list|back [N]|N]")?,
     };
-    let Some(confirmation) = watched("Comparing files", |watch| checkpoints::preview(cwd, session, seq, watch))? else {
+    let chosen = shown.iter().find(|entry| entry.seq == seq).ok_or("Checkpoint not found.")?;
+    let Some(confirmation) = watched("Comparing files", |watch| checkpoints::preview(cwd, chosen, watch))? else {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         return Ok(match names.is_empty() {
             true => "Project files already match that checkpoint.".into(),
@@ -727,6 +729,15 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     };
     // Nothing can be put back: a restore would only save a needless step for /undo back.
     if confirmation.files.is_empty() {
+        const KEEP: &str = "Keep the files as they are now";
+        if cut_off && seq == checkpoints::BEFORE_LAST_UNDO {
+            let choices = ["Decide later", KEEP];
+            let about = strip_ansi_and_controls(&confirmation.summary, true);
+            if select_dialog_with_message("Some files cannot be put back", Some(&about), &choices, None, false)?.as_deref() == Some(KEEP) {
+                checkpoints::keep_files(cwd, &confirmation.checkpoint.reference)?;
+                return Ok("The files stay as they are now.".into());
+            }
+        }
         return Ok(format!("Nothing was restored. {}", strip_ansi_and_controls(&confirmation.summary, true)));
     }
     let back = seq == checkpoints::BEFORE_LAST_UNDO;
@@ -764,27 +775,38 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         None | Some(0) => return Ok("Undo cancelled.".into()),
         Some(1) => None,
         Some(index) if index == choices.len() - 1 && cut_off && back => {
-            checkpoints::keep_files(cwd)?;
+            checkpoints::keep_files(cwd, &confirmation.checkpoint.reference)?;
             return Ok("The files stay as they are now.".into());
         }
         Some(index) => Some(confirmation.files[index - 2].as_str()),
     };
     let result = watched("Checking files", |watch| {
-        checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only, watch)
+        checkpoints::restore(cwd, session, &confirmation.checkpoint, &confirmation.current_tree_sha, only, watch)
     })?;
     let only_removes = only.is_some_and(|path| confirmation.removals.contains(path));
     let only = only.map(|path| strip_ansi_and_controls(path, false));
-    let done = if let Some(only) = only.as_ref().filter(|_| only_removes) {
-        format!("Removed {only}. /undo back brings it back.")
+    let missing: Vec<_> = result.missing.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    // While something is missing, /undo back goes on meaning the undo that was cut off.
+    let then = match missing.is_empty() {
+        true => "/undo back brings back what this replaced.",
+        false => "/undo back still goes back to before the undo that was cut off.",
+    };
+    let done = if !missing.is_empty() && only.is_none() && seq == checkpoints::BEFORE_LAST_UNDO {
+        format!(
+            "The undo that was cut off is only partly taken back. Not put back: {}. Move what is in the way, then type /undo back again.",
+            checkpoints::named(&missing)
+        )
+    } else if let Some(only) = only.as_ref().filter(|_| only_removes) {
+        format!("Removed {only}. {}", if missing.is_empty() { "/undo back brings it back." } else { then })
     } else if let Some(only) = only {
         let also = match result.removed.len() {
             0 => String::new(),
             1 => " Removed 1 file that was in the way.".to_owned(),
             n => format!(" Removed {n} files that were in the way."),
         };
-        format!("Restored only {only}.{also} /undo back brings back what this replaced.")
+        format!("Restored only {only}.{also} {then}")
     } else { format!(
-        "{}{} /undo back brings back what this replaced.",
+        "{}{}{} {then}",
         match result.restored.seq {
             checkpoints::BEFORE_LAST_UNDO if cut_off => "The files are as they were before the undo that was cut off.".to_owned(),
             checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
@@ -795,7 +817,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             0 => String::new(),
             1 => " Removed 1 added file.".to_owned(),
             n => format!(" Removed {n} added files."),
-        }
+        },
+        if missing.is_empty() { String::new() } else { format!(" Not restored: {}.", checkpoints::named(&missing)) },
     ) };
     // Without this the model goes on believing its changes are still on disk.
     let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed), details: object! {said: done.as_str()}};

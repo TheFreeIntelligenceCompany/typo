@@ -27,6 +27,21 @@ jobs:
       - run: cargo build --release --locked
       - run: make -C asm build size
       - run: file asm/build/typo && readelf -lW asm/build/typo
+      - uses: actions/cache@v4
+        with:
+          path: ~/model
+          key: asm-model-${{ hashFiles('asm/tests/fetch_model.py') }}
+      - name: Real llama.cpp server and published model for the conversation tests
+        run: |
+          mkdir -p ~/model ~/llama
+          python3 asm/tests/fetch_model.py ~/model/model.gguf
+          curl -fsSL -o /tmp/llama.tgz https://github.com/ggml-org/llama.cpp/releases/download/b13368/llama-b13368-bin-ubuntu-x64.tar.gz
+          echo "20bc773e5520fd593df1cd7f51d9845f4b7e565296fbda940db739727358ba83  /tmp/llama.tgz" | sha256sum -c
+          tar -xzf /tmp/llama.tgz -C ~/llama
+          server=$(find ~/llama -name llama-server -type f)
+          "$server" --version
+          echo "TYPO_LLAMA_SERVER=$server" >> "$GITHUB_ENV"
+          echo "TYPO_MODEL=$HOME/model/model.gguf" >> "$GITHUB_ENV"
       - run: make -C asm test
       - if: ${{ !cancelled() }}
         run: make -C asm bench
@@ -43,7 +58,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # A reviewed commit, never a branch: this code runs with the key.
-          ref: a0e316e94388da71569b7f00154bda9f41144544
+          ref: 81a252de4e3194b717ea6478ace932a3990c34d2
           path: typo
           persist-credentials: false
       - run: git -C typo log -1 --format='%H %s'

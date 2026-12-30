@@ -4,6 +4,7 @@
 
 - **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
 - **Fixed: in regular mode, text right under a long table shows while it is written,** not only when its line is finished.
+- **Fixed: in `/doc`, your edit is no longer set aside when the model changes a line next to it.** Changes to different lines are put together, also when the file changed on disk. Only the same line changed in two ways, or text added at the same place by both, still sets your edit aside.
 
 ## 0.1.57
 

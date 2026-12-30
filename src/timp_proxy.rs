@@ -312,17 +312,20 @@ pub(crate) fn ensure_installed() -> Result<PathBuf, Error> {
     }
     #[cfg(unix)]
     {
+        eprintln!("Installing TIMP verifier (Python venv + nvattest)… this may take a minute.");
         let script = format!("curl -fsSL {INSTALL_SCRIPT_URL} | bash");
-        let output = crate::process_env::command("bash")
+        let mut child = crate::process_env::command("bash")
             .args(["-c", &script])
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("Failed to launch TIMP installer: {e}"))?;
+        let output = child.wait_with_output()
+            .map_err(|e| format!("TIMP installer did not finish: {e}"))?;
         if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            let detail = stderr.trim();
-            let detail = if detail.is_empty() { stdout.trim() } else { detail };
+            let detail = String::from_utf8_lossy(&output.stderr);
+            let detail = detail.trim();
             let tail = detail.lines().rev().take(6).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join(" | ");
             return Err(format!("TIMP verifier install failed: {tail}").into());
         }

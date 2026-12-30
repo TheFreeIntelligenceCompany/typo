@@ -226,6 +226,11 @@ fn local_lifecycle_preserves_paths_filters_and_trust_scopes() {
         f.success(&["list", "--approve"])
             .contains("Project packages:\n  ../plugin.ts")
     );
+    assert!(f.success(&["list", "--no-approve"]).contains("Project packages are left out: this folder is not trusted"));
+    // The entry `list` shows is relative to `.pi`, not to this folder.
+    f.success(&["remove", "-l", "--approve", "../plugin.ts"]);
+    assert!(!f.success(&["list", "--approve"]).contains("Project packages:"));
+    assert!(f.success(&["install", "-l", "--approve", "./plugin.ts"]).contains("run /trust"));
     f.success(&["update", "--extension", "./plugin.ts"]);
     f.success(&["uninstall", "./plugin.ts"]);
     assert!(file.is_file());

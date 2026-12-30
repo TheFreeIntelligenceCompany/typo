@@ -1175,10 +1175,12 @@ fn terminal_closed() -> bool {
     false
 }
 
-/// Put a message back in the box when another Typo holds the session: it was not sent.
+/// Put a message back in the box when it was not sent: another Typo holds the session, or the
+/// extensions stopped before it was `saved`.
 // ponytail: pasted images are not put back; attach them again.
-fn keep_unsent(result: &Result<String, Error>, typed: String, sink: &Events) {
-    if sink.mode() == "tui" && result.as_ref().is_err_and(|error| error.to_string() == session::BUSY) {
+fn keep_unsent(result: &Result<String, Error>, typed: String, saved: bool, sink: &Events) {
+    let unsent = |error: String| error == session::BUSY || !saved && crate::extensions::host_gone(&error);
+    if sink.mode() == "tui" && result.as_ref().is_err_and(|error| unsent(error.to_string())) {
         sink.edit_draft(crate::events::EditorChange::Set(typed));
     }
 }
@@ -2769,7 +2771,12 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
-        result?;
+        // A host that exits while it is told to shut down has done just that.
+        if event["type"] != "session_shutdown"
+            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string()))
+        {
+            result?;
+        }
         if event["type"] == "session_start" {
             let reason = if event["reason"] == "reload" {
                 "reload"
@@ -8118,6 +8125,9 @@ impl Agent {
         cancel: &provider::Cancellation,
         sink: &Events,
     ) -> Result<PreparedToolCall, Error> {
+        if let Some(reason) = self.extensions.unchecked_tools() {
+            return Ok(PreparedToolCall::Blocked(failed_tool(reason)));
+        }
         let mut arguments = arguments;
         let mut hook_permission = None;
         if self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse) {
@@ -9653,12 +9663,31 @@ impl Agent {
                 content: "[From Typo, not the user: an agent sent the message above and is waiting for your reply. Answer it with send_message. If only the user can decide, ask them.]"
             }), sink)
         } else {
-            let typed = prompt.clone();
+            let (typed, before) = (prompt.clone(), self.leaf());
             let result = self.submit_prompt((prompt, images), "interactive", true, sink);
-            keep_unsent(&result, typed, sink);
+            keep_unsent(&result, typed, self.asked_since(&before), sink);
             result
         };
         self.finish_prompt(result, sink)
+    }
+
+    fn leaf(&self) -> Value {
+        self.session.as_ref().map_or(Value::Null, |session| session.leaf_id().clone())
+    }
+
+    /// Whether a message of the person's was saved after the entry `leaf`.
+    fn asked_since(&self, leaf: &Value) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session.branch_entries().take_while(|entry| entry["id"] != *leaf).any(|entry| entry["message"]["role"] == "user")
+        })
+    }
+
+    /// The extension host may have exited. See `Extensions::without_host`.
+    fn go_on_without_extensions(&self, sink: &Events) -> Result<(), Error> {
+        if let Some(notice) = self.extensions.without_host(sink.mode() == "tui")? {
+            Self::warn_user(sink, &notice);
+        }
+        Ok(())
     }
 
     fn finish_prompt(&mut self, result: Result<String, Error>, sink: &mut Events) -> Result<String, Error> {
@@ -9684,9 +9713,9 @@ impl Agent {
         (text, images): crate::rpc::Prompt,
         sink: &mut Events,
     ) -> Result<String, Error> {
-        let typed = text.clone();
+        let (typed, before) = (text.clone(), self.leaf());
         let result = self.prompt_ready_with_expansion(text, images, false, sink);
-        keep_unsent(&result, typed, sink);
+        keep_unsent(&result, typed, self.asked_since(&before), sink);
         self.finish_prompt(result, sink)
     }
 
@@ -9799,6 +9828,7 @@ impl Agent {
         defer_guide: bool,
         sink: &mut Events,
     ) -> Result<Option<crate::rpc::Prompt>, Error> {
+        self.go_on_without_extensions(sink)?;
         let Some((mut text, images)) =
             self.intercept_prompt(prompt, source, &Value::Null, false, sink)?
         else {
@@ -9906,6 +9936,7 @@ impl Agent {
         expand: bool,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        self.go_on_without_extensions(sink)?;
         let prompt = if expand {
             self.expand_prompt(prompt, sink)?
         } else {
@@ -11137,6 +11168,7 @@ impl Agent {
         message: Value,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        self.go_on_without_extensions(sink)?;
         self.selected()?.preflight()?;
         self.sync_read_only_tools()?;
         self.apply_pending_loadout()?;
@@ -13338,7 +13370,12 @@ mod startup_notice_tests {
     #[test]
     fn a_refused_message_goes_back_in_the_box() {
         let sink = Events::terminal(false, false, false);
-        keep_unsent(&Err(session::BUSY.into()), "hello".into(), &sink);
+        keep_unsent(&Err(session::BUSY.into()), "hello".into(), false, &sink);
         assert_eq!(sink.editor_context()["before"], "hello");
+        let gone = || Err("Your message was not sent: the extensions have stopped, and one of them can change what is sent.".into());
+        keep_unsent(&gone(), "saved already".into(), true, &sink);
+        assert_eq!(sink.editor_context()["before"], "hello");
+        keep_unsent(&gone(), "again".into(), false, &sink);
+        assert_eq!(sink.editor_context()["before"], "again");
     }
 }

@@ -150,7 +150,7 @@ fn rpc_says_that_the_extension_host_is_gone() {
     let extension = dir.join("die.js");
     fs::write(
         &extension,
-        "module.exports = pi => pi.registerCommand('die', {description:'die', handler: async () => process.exit(7)});",
+        "module.exports = pi => { pi.on('before_agent_start', () => {}); pi.registerCommand('die', {description:'die', handler: async () => process.exit(7)}); };",
     )
     .unwrap();
     let mut c = Client::new(
@@ -160,7 +160,7 @@ fn rpc_says_that_the_extension_host_is_gone() {
     assert_eq!(c.rpc(object! {"type":"prompt",message:"/die"})["success"], false);
     for _ in 0..2 {
         let said = failure_of_accepted_prompt(&mut c);
-        assert!(said.contains("Extension host exited"), "{said}");
+        assert!(said.contains("the extensions have stopped") && said.contains("restart Typo"), "{said}");
     }
 }
 

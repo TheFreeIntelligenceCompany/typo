@@ -21,6 +21,13 @@
 - **Fixed: the automatic compaction line names Esc once.**
 - **Fixed: the import and missing-folder questions show their title once.**
 - **Fixed: Esc on a tool while a background command runs shows the tool once,** then the note about `/shells`.
+- **Fixed: `/reload` starts your extensions again after their process has ended,** for example after Esc stopped one that was stuck.
+- **Fixed: a message no longer vanishes after the extensions have stopped.** Typo says so once and goes on without them. If an extension could change what you send, the message stays in the box; if one checks tool calls, no tool runs until `/reload`.
+- **Fixed: an extension that fails while handling a tool's result is reported in the terminal.** The model gets that result unchanged.
+- **Fixed: a late error in an extension is a notice with the file and line,** instead of text written over the message box. `/extensions` lists it too.
+- **Fixed: `typo list` and `typo install -l` say when a project's packages are left out** because the folder is not trusted.
+- **Fixed: `typo remove` accepts a package as `typo list` shows it.**
+- **Fixed: when an MCP server lists a tool Typo cannot use, the error names the tool and what is missing.**
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

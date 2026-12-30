@@ -6625,6 +6625,9 @@ pub fn run(
                                     eprintln!("{}", printable(&error.to_string()));
                                 }
                                 drop(editor);
+                                // The closed settings screen left with the old editor. Clearing for it
+                                // would erase what is printed below.
+                                crate::modal::take_stale();
                                 crate::terminal_image::reset_image_lifecycle();
                                 println!(
                                     " TUI mode: {}",

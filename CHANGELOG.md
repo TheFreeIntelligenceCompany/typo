@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: the model knows what your `/workflow run` did,** also when it failed or you stopped it. The report is saved in the conversation and shown again by `/resume`.
 - **Fixed: when Typo's output cannot be written, as on a full disk, it says so in one line** and ends with exit code 1 instead of crashing.
 - **Fixed: a long progress line that rewrites itself no longer pushes earlier output out of a `!` result,** and such output is not called truncated.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.

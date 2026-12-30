@@ -702,7 +702,10 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     if prompt == "-" {
         prompt = std::io::read_to_string(std::io::stdin())?;
     }
-    let job = create(NewJob { schedule: schedule.clone(), prompt, name, cwd, model, permission_mode: mode, tools, timeout_secs: timeout, max_runs })?;
+    let (job, unlisted) = create(NewJob { schedule: schedule.clone(), prompt, name, cwd, model, permission_mode: mode, tools, timeout_secs: timeout, max_runs })?;
+    if let Some(said) = unlisted {
+        eprintln!("Warning: {said}");
+    }
     // A warning, not a refusal: an extension may add a tool of its own.
     let unknown = unknown_tools(job.tools.as_deref().unwrap_or_default());
     if !unknown.is_empty() {
@@ -749,17 +752,29 @@ fn unknown_tools(tools: &str) -> Vec<&str> {
         .collect()
 }
 
+/// What to say about a model that the job's runs will try although the model list lacks it.
+fn unlisted_model(found: &crate::model_scope::CliModel) -> Option<String> {
+    // TIMP's list is known to be incomplete: `--model` says nothing there either.
+    (found.fallback_template.is_some() && found.provider != crate::timp::ID).then(|| {
+        format!(
+            "Typo's model list for {0} does not have \"{1}\". The job will ask {0} for it as typed. Check the name with: typo --list-models {0}",
+            found.provider, found.id
+        )
+    })
+}
+
 /// Refuse a model the job's own runs would refuse, found the way `--model` finds it there.
-fn check_model(model: &str, cwd: &Path) -> Result<(), Error> {
+/// One they only warn about, as a provider can have newer models than the list, is said here.
+fn check_model(model: &str, cwd: &Path) -> Result<Option<String>, Error> {
     let args = crate::Args::default();
     let mut resources = crate::resources::Resources::for_session(cwd, &args)?;
     crate::extensions::Extensions::prepare_providers(&mut resources, &args)?;
     let (all, auth) = crate::catalog::enumerate(false, &resources.providers())?;
-    crate::model_scope::cli_model(&all, &auth, None, model, None)?;
-    Ok(())
+    Ok(unlisted_model(&crate::model_scope::cli_model(&all, &auth, None, model, None)?))
 }
 
-pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
+/// The new job, and what the person should know about its model.
+pub(crate) fn create(new: NewJob) -> Result<(Job, Option<String>), Error> {
     let prompt = new.prompt.trim().to_owned();
     if prompt.is_empty() {
         return Err("The prompt is empty.".into());
@@ -773,9 +788,10 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
     if !cwd.is_dir() {
         return Err(format!("{} is not a directory", cwd.display()).into());
     }
-    if let Some(model) = &new.model {
-        check_model(model, &cwd)?;
-    }
+    let unlisted = match &new.model {
+        Some(model) => check_model(model, &cwd)?,
+        None => None,
+    };
     let name = match new.name.filter(|n| !n.trim().is_empty()) {
         Some(name) => {
             check_name(&name)?;
@@ -795,7 +811,7 @@ pub(crate) fn create(new: NewJob) -> Result<Job, Error> {
         store.jobs.push(job.clone());
         Ok(())
     })?;
-    Ok(job)
+    Ok((job, unlisted))
 }
 
 /// `rm all` removes every job, and names are printed to the terminal.
@@ -921,6 +937,7 @@ pub(crate) fn remove(key: &str) -> Result<String, Error> {
 fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Result<String, Error> {
     let now = crate::session::millis();
     let text = |field: &str| arguments[field].as_str().map(str::trim);
+    let mut unlisted = None;
     // Before the store is locked: loading providers can take a moment.
     if let Some(model) = text("model").filter(|model| !model.is_empty()) {
         let folder = match text("cwd") {
@@ -930,7 +947,7 @@ fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Resul
                 store.jobs[store.find(key)?].cwd.clone()
             }
         };
-        check_model(model, &folder)?;
+        unlisted = check_model(model, &folder)?;
     }
     with_store(|store| {
         let index = store.find(key)?;
@@ -982,7 +999,8 @@ fn update(key: &str, arguments: &Value, cwd: &Path, session_mode: &str) -> Resul
         if let Some(max) = arguments["max_runs"].as_u64() {
             job.max_runs = (max > 0).then_some(max);
         }
-        Ok(format!("Updated {} ({}), permission mode {}.", job.id, job.name, job.permission_mode))
+        let more = unlisted.map(|said| format!(" {said}")).unwrap_or_default();
+        Ok(format!("Updated {} ({}), permission mode {}.{more}", job.id, job.name, job.permission_mode))
     })
 }
 
@@ -1158,7 +1176,7 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
         "list" => Ok(job_table(&Store::load()?.jobs)),
         "create" => {
             let mode = capped_mode(arguments["permission_mode"].as_str(), session_mode);
-            let created = create(NewJob {
+            let (created, unlisted) = create(NewJob {
                 schedule: arguments["schedule"].as_str().ok_or("`create` needs a `schedule`")?.to_owned(),
                 prompt: arguments["prompt"].as_str().ok_or("`create` needs a `prompt`")?.to_owned(),
                 name: arguments["name"].as_str().map(str::to_owned),
@@ -1172,6 +1190,9 @@ pub(crate) fn tool(arguments: &Value, cwd: &Path, session_mode: &str) -> Result<
             let mut text = format!("Created {} ({}), permission mode {mode}. Next run {}.", created.id, created.name, relative(created.next_fire_ms, crate::session::millis()));
             if arguments["permission_mode"].as_str().is_some_and(|wanted| wanted != mode) {
                 text.push_str(&format!(" The requested mode was lowered to {mode}, this session's limit."));
+            }
+            if let Some(said) = unlisted {
+                text.push_str(&format!(" {said}"));
             }
             if !installed() {
                 text.push_str(" Nothing runs scheduled jobs yet: ask the user to run `typo cron install` once.");
@@ -1542,6 +1563,16 @@ mod tests {
     #[test]
     fn only_tools_that_do_not_exist_are_warned_about() {
         assert_eq!(unknown_tools("read, bash,nosuchtool,mcp__a__b"), ["nosuchtool"]);
+    }
+
+    #[test]
+    fn a_model_the_list_lacks_is_said_and_one_nobody_offers_refused() {
+        let models = [object! { provider: "acme", id: "one", name: "One" }];
+        let find = |model| crate::model_scope::cli_model(&models, &Default::default(), None, model, None);
+        assert_eq!(unlisted_model(&find("acme/one").unwrap()), None);
+        let said = unlisted_model(&find("acme/newer").unwrap()).unwrap();
+        assert!(said.contains("\"newer\"") && said.contains("typo --list-models acme"), "{said}");
+        assert!(find("nobody/newer").is_err());
     }
 
     #[test]

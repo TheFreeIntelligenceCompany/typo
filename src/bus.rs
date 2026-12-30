@@ -2967,18 +2967,16 @@ mod tests {
             trust_tier: TrustTier::Subagent,
         };
         let mut reader = authenticate(&server, &address);
-        reader.get_mut().write_all(&vec![b'x'; MAX_PAYLOAD_BYTES + 32 * 1024]).unwrap();
-        reader.get_mut().write_all(b"\n").unwrap();
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert!(line.contains("payload too large"), "{line}");
-        line.clear();
-        let closed = reader.read_line(&mut line);
+        // The server may close while this is still being sent, which ends the write or loses the reply.
+        let sent = reader.get_mut().write_all(&vec![b'x'; MAX_PAYLOAD_BYTES + 32 * 1024]).and_then(|()| reader.get_mut().write_all(b"\n"));
+        reader.get_mut().set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut answer = String::new();
+        let closed = std::io::Read::read_to_string(&mut reader, &mut answer);
         assert!(
-            matches!(closed, Ok(0))
-                || closed.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::ConnectionReset),
+            closed.as_ref().map_or_else(|error| matches!(error.kind(), io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe), |_| true),
             "connection should close: {closed:?}"
         );
+        assert!(sent.is_err() || closed.is_err() || answer.contains("payload too large"), "{answer}");
     }
 
     #[test]

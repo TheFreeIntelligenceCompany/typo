@@ -528,7 +528,7 @@ impl LiveTurn {
             mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:crate::session_message::extension_projection(&session.transcript,leaf,window),
             labels:crate::session::resolved_labels(&session.transcript),
-            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:session.name(),
+            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:active.journal.whole(&session).name(),
             thinkingLevel:active.thinking(),model:active.model_description(),
             systemPrompt:self.system_prompt.clone(),busy:!self.hooks.finished(),
             pending:self.queue.lock().map(|queue|queue.has_messages()).unwrap_or(false),
@@ -737,8 +737,8 @@ impl LiveTurn {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
             if name.is_empty() {
                 let active = self.active.lock().unwrap();
-                let session = active.journal.writer.lock().unwrap();
-                match session.name() {
+                let writer = active.journal.writer.lock().unwrap();
+                match active.journal.whole(&writer).name() {
                     Some(name) => self.write(&format!(
                         "Session name: {}",
                         crate::interactive::printable(name)
@@ -760,7 +760,7 @@ impl LiveTurn {
     }
     fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         let file = session.path.to_string_lossy();
         let stats = crate::session::stats(
             &session.header["id"],
@@ -1111,7 +1111,7 @@ fn open_panel(
     let Some(source) = &hooks.panel else { return Vec::new() };
     let cost = {
         let active = live.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         crate::interactive::panel::Cost::of(&session, |provider, model| active.cache_read_price(provider, model))
     };
     // One total: the footer's. The panel adds the running agents back itself.

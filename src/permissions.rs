@@ -137,9 +137,10 @@ impl PermissionMode {
     }
 
     /// What it means, beside the name wherever a person chooses one.
-    pub(crate) fn about(self) -> &'static str {
+    pub(crate) fn about(self, classifier_connected: bool) -> &'static str {
         match self {
             Self::Unrestricted => "never asks",
+            Self::Auto if !classifier_connected => "asks: no classifier",
             Self::Auto => "asks if in doubt",
             Self::Ask => "asks before changes",
             Self::ReadOnly => "changes nothing",
@@ -2329,18 +2330,30 @@ impl PermissionPolicy {
         loaded.session_allowed_tools = std::mem::take(&mut self.session_allowed_tools);
         let still = if loaded.mode == mode { "still" } else { "now" };
         *self = loaded;
-        let broken: String = self.broken.iter().chain(&self.warnings).map(|why| format!("\n{why}")).collect();
+        let broken: String = self.problems().map(|why| format!("\n{why}")).collect();
         format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.named(), self.approvals_text())
     }
 
-    pub fn format_summary(&self) -> String {
+    /// What is wrong with the rules files, one sentence each.
+    fn problems(&self) -> impl Iterator<Item = &String> {
+        self.broken.iter().chain(&self.warnings)
+    }
+
+    /// `classifier_connected` comes from [`classifier_connected`].
+    pub fn format_summary(&self, classifier_connected: bool) -> String {
+        let classifier = match (&self.classifier_model, classifier_connected) {
+            (model, true) => format!(
+                "{} (threshold {:.0}%)",
+                model.as_deref().unwrap_or("auto (first available classifier)"),
+                self.classifier_threshold * 100.0
+            ),
+            (Some(model), false) => format!("{model} is not connected. {NO_CLASSIFIER}"),
+            (None, false) => format!("none connected. {NO_CLASSIFIER}"),
+        };
         format!(
-            "Permission mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
+            "{}Permission mode: {}\nClassifier model: {classifier}\nRules: {} deny, {} allow, {} ask{}\n{}",
+            self.problems().map(|why| format!("{why}\n")).collect::<String>(),
             self.mode.named(),
-            self.classifier_model
-                .as_deref()
-                .unwrap_or("auto (first available classifier)"),
-            self.classifier_threshold * 100.0,
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
@@ -2351,6 +2364,23 @@ impl PermissionPolicy {
             self.approvals_text()
         )
     }
+}
+
+/// What Ask when risky does while no classifier can answer.
+pub(crate) const NO_CLASSIFIER: &str =
+    "Ask when risky (auto) asks about every edit and command you have not allowed. `typo classify --list` shows the models you can connect.";
+
+/// Whether `auto` mode has a classifier to ask: one is found and has credentials.
+pub(crate) fn classifier_connected(
+    policy: &PermissionPolicy,
+    default_classifier: Option<&str>,
+    providers: &ProviderRegistrations,
+) -> bool {
+    decision::resolve_classifier_model(policy.classifier_model.as_deref(), default_classifier, providers).is_ok_and(|model| {
+        // A model named in settings is found without credentials.
+        decision::list_classifiers(true, providers)
+            .is_ok_and(|ready| ready.iter().any(|m| m["provider"] == model["provider"] && m["id"] == model["id"]))
+    })
 }
 
 /// Build the System-1 classifier questions used to evaluate a tool call in `auto` mode.
@@ -3038,6 +3068,14 @@ mod tests {
     }
 
     #[test]
+    fn the_status_says_when_no_classifier_is_connected() {
+        let mut policy = super::PermissionPolicy::default();
+        assert!(policy.format_summary(true).contains("Classifier model: auto (first available classifier) (threshold 85%)"));
+        assert!(policy.format_summary(false).contains("Classifier model: none connected. Ask when risky (auto) asks about every"));
+        policy.classifier_model = Some("typesafe/jev".into());
+        assert!(policy.format_summary(false).contains("Classifier model: typesafe/jev is not connected."));
+    }
+
     #[test]
     fn the_take_back_line_names_the_choice_on_screen() {
         let choice = super::session_choice(false, "subagent");
@@ -3196,7 +3234,7 @@ mod tests {
             "Rules reloaded. Mode is still Ask me first (ask).\nAllowed until you exit: edit. Take one back with /permissions forget edit."
         );
         assert_eq!(policy.mode, PermissionMode::Ask);
-        assert!(policy.format_summary().contains("Allowed until you exit: edit."));
+        assert!(policy.format_summary(true).contains("Allowed until you exit: edit."));
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
         assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now Look only (read-only)."));
         assert_eq!(super::session_choice(false, "edit"), "Allow all file changes until you exit");
@@ -3294,6 +3332,7 @@ mod tests {
                 matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissions.json")),
                 "{broken}: {verdict:?}"
             );
+            assert!(policy.format_summary(true).starts_with(policy.broken.as_deref().unwrap()), "status says it first");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3313,7 +3352,7 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
-            assert!(policy.format_summary().contains("1 allow rule skipped"));
+            assert!(policy.format_summary(true).contains("1 allow rule skipped"));
         }
         std::fs::write(dir.join("permissions.json"), r#"{"mode":"ask","allow":[{"tool":"bash","command":"git *","description":"git"}]}"#).unwrap();
         let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);

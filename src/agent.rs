@@ -1947,6 +1947,15 @@ impl Agent {
         self.interactive_prompt_available = available;
     }
 
+    /// Whether Ask when risky has a classifier to ask.
+    pub(crate) fn classifier_connected(&self) -> bool {
+        crate::permissions::classifier_connected(
+            &self.permissions,
+            self.settings.default_classifier_model.as_deref(),
+            &self.prompt_resources.providers,
+        )
+    }
+
     pub(crate) fn set_permission_prompter(&mut self, prompter: Option<PermissionPrompter>) {
         self.permission_prompter = prompter;
     }

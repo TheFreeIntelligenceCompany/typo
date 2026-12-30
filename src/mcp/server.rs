@@ -1179,7 +1179,11 @@ impl McpServerState {
                 }])
             }
             "typo://permissions" => {
-                let text = self.policy.format_summary();
+                let text = self.policy.format_summary(crate::permissions::classifier_connected(
+                    &self.policy,
+                    self.resources.setting("defaultClassifierModel").as_str(),
+                    &self.resources.providers(),
+                ));
                 Ok(array![object! {
                     uri: uri,
                     mimeType: "text/plain",

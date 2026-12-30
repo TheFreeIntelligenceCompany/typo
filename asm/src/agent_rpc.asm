@@ -578,6 +578,12 @@ PRIV cmd_prompt
     call queue_input
     jmp .out
 .start:
+    call ctx_busy
+    test eax, eax
+    jz .free
+    FAIL "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
+    jmp .out
+.free:
     mov rdi, r12
     call input
     test rax, rax
@@ -1669,7 +1675,15 @@ PRIV compact_done                   ; rdi = context, rsi = result node or 0
 .failed:
     mov rdi, r13
     xor esi, esi
+    call ctx_error
+    mov rcx, rdx
+    mov rdx, rax
+    test rcx, rcx
+    jnz .why
     LSTR rdx, rcx, "Compaction failed"
+.why:
+    mov rdi, r13
+    xor esi, esi
     call respond_to
 .out:
     LEAVE

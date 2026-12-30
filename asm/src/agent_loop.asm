@@ -3,7 +3,7 @@
 ; events, the reply is kept, its tool calls run side by side, and the next request follows
 ; until nothing is left to send. Nothing here blocks.
 %include "src/agent.inc"
-API ag_retrying
+API ag_retrying, ag_wire, ag_current_system, ag_sys_parts
 
 MAX_CALLS equ 256                   ; tool calls taken from one reply
 MAX_TRUNCATED equ 3
@@ -49,6 +49,8 @@ l_told:     resb 1                  ; a refused tool was reported on stderr
 ag_spent:   resq 1                  ; the spending limit stopped a run
 ag_failure: resb STR_size           ; why the last run could not go on: nothing of it was saved
 l_hold:     resq 1                  ; the session is held for the run
+l_over:     resq 1                  ; the reply overflowed (1) or was cut off (2)
+l_nudge:    resq 1                  ; a goal's follow-up message for the next turn (a_run)
 
 section .text
 
@@ -324,7 +326,7 @@ PRIV user_message
 ; current_system: fold the system messages of a context (session_message.rs).
 ; in  rdi = ARENA*, rsi = context array
 ; out rax = sections object, rdx = tools object keyed by name, rcx = content parts BUF*
-PRIV current_system
+FUNC ag_current_system
     ENTER 64
     mov r12, rdi
     mov r13, rsi
@@ -349,13 +351,13 @@ PRIV current_system
     jz .sections
     mov [L(0)], rax
     mov [L(8)], rdx
-    cmp qword [sys_parts + BUF.len], 0
+    cmp qword [ag_sys_parts + BUF.len], 0
     je .first
-    lea rdi, [sys_parts]
+    lea rdi, [ag_sys_parts]
     LSTR rsi, rdx, 10, 10
     call buf_append
 .first:
-    lea rdi, [sys_parts]
+    lea rdi, [ag_sys_parts]
     mov rsi, [L(0)]
     mov rdx, [L(8)]
     call buf_append
@@ -437,7 +439,7 @@ PRIV current_system
 
 section .bss
 alignb 8
-sys_parts:  resb BUF_size
+ag_sys_parts:  resb BUF_size
 section .text
 
 ; system_update: the system message of a run: what changed since the session's last one.
@@ -446,10 +448,10 @@ PRIV system_update
     ENTER 64
     lea rdi, [a_run]
     call ag_context
-    mov qword [sys_parts + BUF.len], 0
+    mov qword [ag_sys_parts + BUF.len], 0
     lea rdi, [a_run]
     mov rsi, rax
-    call current_system
+    call ag_current_system
     mov [L(0)], rax                 ; current sections
     mov [L(8)], rdx                 ; current tools
     lea rdi, [a_run]
@@ -648,7 +650,7 @@ PRIV wire_text
 ; wire: the user, assistant and toolResult messages a provider gets, from a context.
 ; Other roles become user messages, as session_message.rs decode does.
 ; in  rdi = context array   out rax = array node in a_req
-PRIV wire
+FUNC ag_wire
     ENTER 64
     mov r12, rdi
     lea rdi, [a_req]
@@ -861,14 +863,14 @@ PRIV request
     lea rdi, [a_req]
     call ag_context
     mov r12, rax
-    mov qword [sys_parts + BUF.len], 0
+    mov qword [ag_sys_parts + BUF.len], 0
     lea rdi, [a_req]
     mov rsi, r12
-    call current_system
+    call ag_current_system
     mov r13, rax
     cmp qword [r13 + JN.len], 0
     jne .have_sections
-    cmp qword [sys_parts + BUF.len], 0
+    cmp qword [ag_sys_parts + BUF.len], 0
     jne .have_sections
     lea rdi, [a_req]
     call ag_sections
@@ -888,13 +890,13 @@ PRIV request
     jz .section_next
     mov r14, rax
     mov r15, rdx
-    cmp qword [sys_parts + BUF.len], 0
+    cmp qword [ag_sys_parts + BUF.len], 0
     je .first
-    lea rdi, [sys_parts]
+    lea rdi, [ag_sys_parts]
     LSTR rsi, rdx, 10, 10
     call buf_append
 .first:
-    lea rdi, [sys_parts]
+    lea rdi, [ag_sys_parts]
     mov rsi, r14
     mov rdx, r15
     call buf_append
@@ -903,12 +905,12 @@ PRIV request
     jmp .section
 .system:
     lea rdi, [a_req]
-    lea rsi, [sys_parts]
+    lea rsi, [ag_sys_parts]
     call buf_dup
     mov [l_req + PROVREQ.system + STR.ptr], rax
     mov [l_req + PROVREQ.system + STR.len], rdx
     mov rdi, r12
-    call wire
+    call ag_wire
     mov [l_req + PROVREQ.messages], rax
     lea rax, [a_req]
     mov [l_req + PROVREQ.arena], rax
@@ -943,6 +945,12 @@ PRIV request
     call cfg_auth
     test rax, rax
     js .fail
+    lea rdi, [l_req]
+    call ctx_fit
+    test rax, rax
+    js .fail
+    lea rdi, [l_req]
+    call cw_start
     lea rdi, [l_req]
     call prov_start
     test rax, rax
@@ -1202,11 +1210,10 @@ PRIV turn_start
     call ag_emit
     LEAVE
 
-; end_events: agent_end, then agent_settled; the run is over.
-PRIV end_run
+; end_event: agent_end.  in edi = 1 when a retry follows
+PRIV end_event
     ENTER
-    lea rdi, [l_hold]
-    call sess_unhold
+    mov r13d, edi
     EVENT "agent_end"
     mov r12, rax
     mov rdi, [l_msgs]
@@ -1214,11 +1221,80 @@ PRIV end_run
     lea rdi, [a_evt]
     JSETN rdi, r12, "messages", rax
     lea rdi, [a_evt]
-    JSETB rdi, r12, "willRetry", 0
+    JSETB rdi, r12, "willRetry", r13
     mov qword [ag_busyq], 0
     mov rdi, r12
     call ag_emit
+    LEAVE
+
+; run_over: nothing is left to do for the run
+PRIV run_over
+    ENTER
+    lea rdi, [l_hold]
+    call sess_unhold
+    mov qword [ag_busyq], 0
+    call cw_settled
     call settled
+    cmp qword [ag_busyq], 0
+    jne .out
+    call ci_arm
+.out:
+    LEAVE
+
+PRIV end_run
+    ENTER
+    xor edi, edi
+    call end_event
+    call run_over
+    LEAVE
+
+; finish_run: agent_end, then a compaction when the window is full, then settled
+PRIV finish_run
+    ENTER
+    xor edi, edi
+    call end_event
+    cmp qword [ag_busyq], 0
+    jne .out                        ; a subscriber has started the next run
+    cmp qword [l_aborted], 0
+    jne .over
+    mov qword [ag_busyq], 1
+    lea rdi, [after_compaction]
+    call ctx_threshold
+    test rax, rax
+    jnz .out
+.over:
+    call run_over
+.out:
+    LEAVE
+
+PRIV after_compaction
+    sub rsp, 8
+    call run_over
+    add rsp, 8
+    ret
+
+; recovered: the context was compacted after an overflow.  in rsi = result or 0
+PRIV recovered
+    ENTER
+    test rsi, rsi
+    jz .over
+    cmp qword [l_aborted], 0
+    jne .over
+    lea rdi, [a_run]
+    call json_new_arr
+    mov [l_msgs], rax
+    EVENT "agent_start"
+    mov rdi, rax
+    call ag_emit
+    call turn_start
+    xor edi, edi
+    call ag_dequeue
+    mov rdi, rax
+    call next_turn
+    LEAVE
+.over:
+    call ctx_goal_stopped
+    call run_over
     LEAVE
 
 ; fail_run: end a run whose session could not be written.  in rdi = error code
@@ -1295,8 +1371,45 @@ PRIV next_turn
     mov rbx, [rbx + JN.next]
     jmp .input
 .ask:
+    call ct_cancel_notice
+    test rax, rax
+    jz .nudge
+    call .inject
+    js .failed
+.nudge:
+    mov rax, [l_nudge]
+    test rax, rax
+    jz .send
+    mov qword [l_nudge], 0
+    ; `/goal clear` may have landed during a compaction: drop the stale follow-up
+    mov rbx, rax
+    call ctx_goal_on
+    test eax, eax
+    jz .send
+    mov rax, rbx
+    call .inject
+    js .failed
+.send:
     call request
     LEAVE
+.inject:                            ; rax = custom message node
+    sub rsp, 8
+    mov r14, rax
+    mov rdi, rax
+    call ct_inject
+    test rax, rax
+    js .injected
+    lea rdi, [a_run]
+    mov rsi, r14
+    call json_clone
+    mov rdi, [l_msgs]
+    mov rsi, rax
+    call json_push
+    xor eax, eax
+.injected:
+    add rsp, 8
+    test rax, rax
+    ret
 .failed:
     mov rdi, rax
     call fail_run
@@ -1309,21 +1422,11 @@ PRIV continue
     mov r12, rdi
     cmp qword [l_aborted], 0
     jne .go
-    cmp byte [ag_auto_compact], 0
-    je .go
-    JGET [l_final], "usage"
-    mov rdi, rax
-    call ctx_due
-    cmp rax, 1
-    jne .go
     mov [l_compacting], r12
-    xor edi, edi
-    xor esi, esi
-    lea rdx, [compacted]
-    xor ecx, ecx
-    call ctx_compact
+    lea rdi, [compacted]
+    call ctx_before_turn
     test rax, rax
-    jns .out
+    jnz .out
     mov qword [l_compacting], 0
 .go:
     call turn_start
@@ -1347,9 +1450,26 @@ PRIV compacted
 PRIV retry_now
     ENTER
     mov qword [l_timer], 0
+    call rpc_mode
+    test eax, eax
+    jz .turn
+    lea rdi, [a_run]
+    call json_new_arr
+    mov [l_msgs], rax
+    EVENT "agent_start"
+    mov rdi, rax
+    call ag_emit
+.turn:
     call turn_start
     call request
     LEAVE
+
+PRIV rpc_mode                       ; out eax = 1 for --mode rpc
+    mov rax, [ag_args]
+    mov rdi, [rax + ARGS.mode + STR.ptr]
+    mov rsi, [rax + ARGS.mode + STR.len]
+    LSTR rdx, rcx, "rpc"
+    jmp str_eq
 
 ; after_reply: keep the reply, then retry, run its tools, continue or stop. Deferred, so
 ; that the provider has left its callback.
@@ -1375,6 +1495,13 @@ PRIV after_reply
     jne .reason
     mov qword [ag_spent], 1
 .reason:
+    mov qword [l_over], 0
+    cmp qword [l_aborted], 0
+    jne .checked
+    mov rdi, [l_final]
+    call ctx_overflowed
+    mov [l_over], rax
+.checked:
     STREQ r13, r14, "aborted"
     jnz .failed
     STREQ r13, r14, "error"
@@ -1418,12 +1545,40 @@ PRIV after_reply
     call turn_end
     cmp qword [l_aborted], 0
     jne .settle
+    cmp qword [l_over], 0
+    jne .recover
     mov edi, 1
     call ag_dequeue
     cmp qword [rax + JN.len], 0
-    je .settle
+    je .goal
     mov rdi, rax
     call continue
+    jmp .out
+.goal:
+    call ctx_before_settle
+    test rax, rax
+    jz .settle
+    lea rdi, [a_run]
+    mov rsi, rax
+    call json_clone
+    mov [l_nudge], rax
+    lea rdi, [a_run]
+    call json_new_arr
+    mov rdi, rax
+    call continue
+    jmp .out
+.recover:
+    ; the run ends; after the compaction it goes on in a new one
+    xor edi, edi
+    call end_event
+    mov qword [ag_busyq], 1
+    mov rdi, [l_over]
+    lea rsi, [recovered]
+    call ctx_recover
+    test rax, rax
+    jnz .out
+    call ctx_goal_stopped
+    call run_over
     jmp .out
 .stop:
     lea rdi, [a_run]
@@ -1431,7 +1586,11 @@ PRIV after_reply
     mov rdi, rax
     call turn_end
 .settle:
-    call end_run
+    cmp qword [l_aborted], 0
+    je .finish
+    call ctx_goal_stopped
+.finish:
+    call finish_run
     jmp .out
 .failed:
     lea rdi, [a_run]
@@ -1442,25 +1601,37 @@ PRIV after_reply
     jz .give_up
     cmp qword [l_aborted], 0
     jne .give_up
+    cmp qword [l_over], 0
+    jne .recover
     cmp byte [ag_auto_retry], 0
     je .give_up
-    mov rax, [l_attempts]
-    cmp rax, [ag_max_retries]
-    jae .give_up
     mov rdi, [l_final]
-    mov rsi, rax
+    mov rsi, [l_attempts]
     inc rsi
     call ctx_retry
     test rax, rax
     js .give_up
     mov r15, rax                    ; delay
+    mov [L(0)], rdx                 ; tries
+    call rpc_mode
+    test eax, eax
+    jz .counted
+    mov edi, 1
+    call end_event
+    mov qword [ag_busyq], 1
+.counted:
     inc qword [l_attempts]
     EVENT "auto_retry_start"
     mov rbx, rax
     lea rdi, [a_evt]
     JSETI rdi, rbx, "attempt", [l_attempts]
     lea rdi, [a_evt]
-    JSETI rdi, rbx, "maxAttempts", [ag_max_retries]
+    mov rax, [L(0)]
+    cmp rax, [l_attempts]
+    cmovb rax, [l_attempts]
+    mov [L(0)], rax
+    lea rdi, [a_evt]
+    JSETI rdi, rbx, "maxAttempts", [L(0)]
     lea rdi, [a_evt]
     JSETI rdi, rbx, "delayMs", r15
     JGET [l_final], "errorMessage"
@@ -1470,6 +1641,7 @@ PRIV after_reply
     JSETN rdi, rbx, "errorMessage", rax
     mov rdi, rbx
     call ag_emit
+    call ctx_omit_failed
     mov rdi, r15
     lea rsi, [retry_now]
     xor edx, edx
@@ -1477,14 +1649,28 @@ PRIV after_reply
     mov [l_timer], rax
     jmp .out
 .give_up:
+    call ctx_goal_stopped
     cmp qword [l_attempts], 0
-    je .settle
-    call end_run
+    je .finish_failed
+    xor edi, edi
+    call end_event
     JGET [l_final], "errorMessage"
     mov rsi, rax
     xor edi, edi
     call retry_end
     mov qword [l_attempts], 0
+    cmp qword [l_aborted], 0
+    jne .over
+    mov qword [ag_busyq], 1
+    lea rdi, [after_compaction]
+    call ctx_threshold
+    test rax, rax
+    jnz .out
+.over:
+    call run_over
+    jmp .out
+.finish_failed:
+    call finish_run
 .out:
     LEAVE
 .unsaved:
@@ -2236,6 +2422,18 @@ PRIV cut_off_note
 
 ; ag_start: the deferred beginning of a run, so that agent_prompt returns first.
 PRIV start
+    sub rsp, 8
+    lea rdi, [after_pre_prompt]
+    call ctx_pre_prompt
+    add rsp, 8
+    test rax, rax
+    jz start_run
+    ret
+
+PRIV after_pre_prompt
+    jmp start_run
+
+PRIV start_run
     ENTER
     lea rdi, [a_run]
     call json_new_arr
@@ -2361,6 +2559,7 @@ FUNC agent_busy
 ; agent_abort: stop the run; agent_end still follows.
 FUNC agent_abort
     ENTER
+    call ctx_abort
     cmp qword [ag_busyq], 0
     je .out
     cmp qword [l_aborted], 0

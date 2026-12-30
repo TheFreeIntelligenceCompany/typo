@@ -247,10 +247,28 @@ API ctx_compact                  ; in rdi, rsi = instructions or 0, rdx = callba
 API ctx_due                      ; in rdi = usage node. out rax = 1 when it is time to
                                     ; compact, 0 not yet
 API ctx_retry                    ; in rdi = failed message node, esi = attempt from 1.
-                                    ; out rax = delay in ms, or negative: do not retry
+                                    ; out rax = delay in ms, or negative: do not retry;
+                                    ; rdx = how many tries this error gets
 API ctx_init                     ; registers todo, goal and loop tools. out rax
 API ctx_command                  ; /todo /goal /loop /context. in rdi, rsi = name, rdx,
                                     ; rcx = arguments, r8 = BUF* for the answer. out rax
+; What the turn loop asks. A "callback" is (rdi = context, rsi = result node or 0) and comes
+; from the event loop; a function that answers 1 will call it, one that answers 0 will not.
+API ctx_fit                      ; in rdi = PROVREQ*: shorten long tool output, limit the
+                                    ; reply to the context budget. out rax = 0 / -E_MSG
+API ctx_threshold                ; after a run. in rdi = callback. out rax = 1 compacting
+API ctx_before_turn              ; between two turns. in rdi = callback. out as above
+API ctx_pre_prompt               ; before a new prompt. in rdi = callback. out as above
+API ctx_overflowed               ; in rdi = reply. out rax = 1 overflow, 2 cut off, 0 no
+API ctx_recover                  ; in edi = that, rsi = callback; a result: ask again
+API ctx_omit_failed              ; take the failed reply out of the context before a retry
+API ctx_before_settle            ; goal mode. out rax = follow-up custom message or 0
+API ctx_goal_on, ctx_goal_stopped
+API ct_cancel_notice, ct_inject  ; custom messages the next request carries
+API ci_arm                       ; a run settled: plan an idle compaction
+API cw_start                     ; in rdi = PROVREQ*: plan a replay that keeps its cache warm
+API cw_settled, cw_cancel
+API ctx_busy, ctx_abort, ctx_error, ctx_session_changed
 
 ; ---- mcp (src/mcp.asm, wave 2) ----
 API mcp_cli                      ; typo mcp

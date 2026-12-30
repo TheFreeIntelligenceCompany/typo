@@ -158,8 +158,11 @@ fn rpc_says_that_the_extension_host_is_gone() {
         &["--mode", "rpc", "--no-session", "-e", extension.to_str().unwrap()],
     );
     assert_eq!(c.rpc(object! {"type":"prompt",message:"/die"})["success"], false);
+    // Refused at once: the extension could have changed what is sent.
     for _ in 0..2 {
-        let said = failure_of_accepted_prompt(&mut c);
+        let answer = c.rpc(object! {"type":"prompt",message:"hi"});
+        assert_eq!(answer["success"], false, "{}", answer.dump());
+        let said = answer["error"].as_str().unwrap();
         assert!(said.contains("the extensions have stopped") && said.contains("restart Typo"), "{said}");
     }
 }

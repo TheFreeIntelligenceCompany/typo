@@ -95,8 +95,11 @@ with tempfile.TemporaryDirectory() as folder:
         expect(b"Provider options")
         send("\x1b[B\x1b[B\r")
         expect(b"Name \xc2\xb7 Acme")
+        # Enter on the untouched field keeps the name and goes back.
         send("\r")
-        expect(b"Enter")
+        expect(b"Provider options")
+        send("\r")
+        expect(b"Name \xc2\xb7 Acme")
         send("\x15gsk_testAAAAAAAAAAAAAAAAAAAAAAAA\r")
         expect(b"Type a name for the provider.")
         assert "gsk_" not in models.read_text(), "a key was saved as a name"
@@ -151,8 +154,11 @@ with tempfile.TemporaryDirectory() as folder:
         # Renamed and removed without leaving its screen: the message has the new name.
         send("name\r")
         expect(b"Name \xc2\xb7 Vault")
+        # Enter on the untouched field keeps the name and goes back.
         send("\r")
-        expect(b"Enter")
+        expect(b"Provider options")
+        send("\r")
+        expect(b"Name \xc2\xb7 Vault")
         send("\x15Safe\r")
         expect(b"Renamed Vault to Safe.")
         send("remove\r")

@@ -342,24 +342,29 @@ def test_key_is_not_in_the_process_list(case):
 
 @whole
 def test_unenforceable_rules_stop_the_tools(case):
-    """Until the policy module exists, limits it would enforce refuse every tool."""
-    side = turns.sides(case)[0]
-    rules = {"permission": ({"permissionMode": "ask"}, None), "hooks": (
-        {"hooks": {"PreToolUse": [{"matcher": "bash", "hooks": [{"type": "command", "command": "exit 2"}]}]}}, None),
-        "rules": ({}, f"{side.agent}/permissions.json"), "project": ({}, f"{side.work}/.pi/permissions.json")}
-    for name, (settings, path) in rules.items():
-        with open(f"{side.agent}/settings.json", "w") as file:
-            json.dump(settings, file)
-        if path:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as file:
-                file.write('{"deny":["bash"]}')
-        done = side.run("--mode", "json", turns.WRITE, input=b"")
-        ends = [json.loads(line) for line in done.out.splitlines() if b'"tool_execution_end"' in line]
-        assert ends and all(e["isError"] for e in ends), (name, done)
-        assert not os.path.exists(f"{side.work}/made.txt"), name
-        if path:
-            os.remove(path)
+    """A mode, a hook or a deny rule that limits `write` keeps the file from being written, in
+    both programs."""
+    hook = {"hooks": {"PreToolUse": [{"matcher": "write", "hooks": [{"type": "command", "command": "exit 2"}]}]}}
+    for side in turns.sides(case):
+        rules = {"permission": ({"permissionMode": "ask"}, None), "hooks": (hook, None),
+                 "rules": ({}, f"{side.agent}/permissions.json"), "project": ({}, f"{side.work}/.pi/permissions.json")}
+        for name, (settings, path) in rules.items():
+            with open(f"{side.agent}/settings.json", "w") as file:
+                json.dump(settings, file)
+            if path:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as file:
+                    file.write('{"deny":["write"]}')
+            trust = ["--approve"] if name == "project" else []      # a project's rules need trust
+            process = case.start(side.program, "--mode", "json", *trust, turns.WRITE, env=side.env, cwd=side.work,
+                                 stdin=subprocess.DEVNULL)
+            ended = next(json.loads(line) for line in process.stdout if b'"tool_execution_end"' in line)
+            process.kill()              # a small model may repeat a refused call for long
+            process.communicate()
+            assert ended["isError"], (side.name, name, ended)
+            assert not os.path.exists(f"{side.work}/made.txt"), (side.name, name)
+            if path:
+                os.remove(path)
 
 
 # Command lines whose answer or request differs. Those that only change what is written before

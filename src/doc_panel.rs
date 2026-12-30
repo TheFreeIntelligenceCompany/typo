@@ -277,6 +277,18 @@ impl DocPanelManager {
     pub fn update(&self, title: Option<String>, content: String, path: Option<PathBuf>) {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
+        // Text for another file is another document: nothing of the opened file's text, title
+        // or comments goes with it.
+        if let Some(loaded) = &st.loaded
+            && path.as_ref().or_else(|| st.active.as_ref()?.path.as_ref()) != Some(&loaded.path)
+        {
+            drop(guard);
+            let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+                let name = path.as_deref().and_then(Path::file_name).and_then(|n| n.to_str());
+                name.unwrap_or("Document").to_owned()
+            });
+            return self.open(title, content, path);
+        }
         let next_title = title
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty())
@@ -303,9 +315,6 @@ impl DocPanelManager {
                 st.kept.push(old);
                 st.edited = false;
             }
-        }
-        if st.loaded.as_ref().is_some_and(|l| next_path.as_ref() != Some(&l.path)) {
-            st.loaded = None;
         }
         rewrite(st, &content);
         let doc = SharedDocument { title: next_title, content, path: next_path };
@@ -863,15 +872,22 @@ impl DocPanelManager {
                 // Asked again when the text changed meanwhile, for example by the main agent.
                 for _ in 0..3 {
                     let Some(ask) = mgr.comment_request(comment_id) else { return };
-                    let result = run_companion_comment(
-                        &aside_cfg,
-                        aside_ctx.as_ref(),
-                        &ask.title,
-                        &ask.markdown,
-                        &ask.block,
-                        &ask.thread,
-                        &ask.comment,
-                    );
+                    let withheld = ask.file.as_deref().and_then(|file| match &aside_ctx {
+                        Some(ctx) => ctx.permissions.withheld("share_document", file),
+                        None => Some("Your rules are not loaded yet, so this was not sent. Try again.".into()),
+                    });
+                    let result = match withheld {
+                        Some(why) => Err(why.into()),
+                        None => run_companion_comment(
+                            &aside_cfg,
+                            aside_ctx.as_ref(),
+                            &ask.title,
+                            &ask.markdown,
+                            &ask.block,
+                            &ask.thread,
+                            &ask.comment,
+                        ),
+                    };
                     if mgr.finish_comment_reply(comment_id, &ask.markdown, result) {
                         return;
                     }
@@ -900,6 +916,7 @@ impl DocPanelManager {
                 .collect(),
             comment: block.comments.iter().find(|c| c.id == comment_id)?.user_text.clone(),
             title: doc.shared.title,
+            file: doc.loaded.map(|l| l.path),
         })
     }
 
@@ -1234,6 +1251,26 @@ impl DocPanelManager {
         })
     }
 
+    /// The file whose text this `share_document` call would give the model: the open document can
+    /// be one the person chose with `/doc`.
+    pub(crate) fn read_by(&self, args: &Value) -> Option<PathBuf> {
+        let action = args["action"].as_str().unwrap_or_default().trim();
+        let reads = ["read", "status"].iter().any(|name| action.eq_ignore_ascii_case(name));
+        let st = self.state.lock().unwrap();
+        st.active.as_ref().filter(|_| reads)?;
+        st.loaded.as_ref().map(|loaded| loaded.path.clone())
+    }
+
+    /// The open document's name for the model. The title can be a line of the file's text.
+    fn told_name(&self, given: Option<&str>) -> String {
+        let st = self.state.lock().unwrap();
+        match (given.map(str::trim).filter(|t| !t.is_empty()), &st.loaded) {
+            (Some(title), _) => title.to_owned(),
+            (None, Some(loaded)) => loaded.name.clone(),
+            (None, None) => st.active.as_ref().map(|d| d.title.clone()).unwrap_or_default(),
+        }
+    }
+
     /// Execute the built-in `share_document` agent tool.
     pub fn execute_tool(&self, cwd: &Path, args: &Value) -> Result<String, Error> {
         let action = args["action"]
@@ -1297,13 +1334,8 @@ impl DocPanelManager {
                 let content_arg = args["content"].as_str();
 
                 if let Some(content) = content_arg {
-                    let path_buf = path_arg.map(|p| {
-                        if Path::new(p).is_absolute() {
-                            PathBuf::from(p)
-                        } else {
-                            cwd.join(p)
-                        }
-                    });
+                    // Spelled like a file's own path, so new text for the open file is known as such.
+                    let path_buf = path_arg.map(|p| crate::tools::resolve_path(cwd, p).unwrap_or_else(|_| cwd.join(p)));
                     if action == "update" {
                         self.update(title, content.to_owned(), path_buf);
                     } else {
@@ -1324,7 +1356,7 @@ impl DocPanelManager {
                     let line_count = snap.content.lines().count();
                     let mut out = format!(
                         "Shared document \"{}\" in the live scrollable panel ({line_count} lines).",
-                        snap.title
+                        self.told_name(args["title"].as_str())
                     );
                     if let Some(note) = &self.state.lock().unwrap().notice {
                         out.push_str(&format!(" The panel tells the user: {note}"));
@@ -1351,7 +1383,7 @@ impl DocPanelManager {
                 let line_count = snap.content.lines().count();
                 Ok(format!(
                     "Appended to shared document \"{}\" ({line_count} lines total).",
-                    snap.title
+                    self.told_name(args["title"].as_str())
                 ))
             }
             other => Err(format!(
@@ -1368,6 +1400,8 @@ struct CommentRequest {
     block: String,
     thread: Vec<(String, String)>,
     comment: String,
+    /// The file the document was read from.
+    file: Option<PathBuf>,
 }
 
 struct CompanionDocReply {
@@ -1916,7 +1950,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                     }
                 }
                 CommentStatus::Error(err) => {
-                    for chunk in wrap_plain_lines(err, thread_w).into_iter().take(2) {
+                    for chunk in wrap_plain_lines(err, thread_w) {
                         out.push(RenderedRow {
                             text: format!("  {thread_bar} {}", crate::canvas::error(&chunk)),
                             block_idx: Some(idx),
@@ -2713,6 +2747,44 @@ mod tests {
         assert!(!mgr.is_open());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn the_model_is_told_which_file_it_reads_and_gets_nothing_of_it_otherwise() {
+        let (dir, mgr) = plan("withheld");
+        std::fs::write(dir.join("s.md"), "# Key 4711\n\nKey 4712\n").unwrap();
+        let file = mgr.open_file(&dir, "s.md", None).unwrap().path.unwrap();
+        for action in ["read", " Status "] {
+            assert_eq!(mgr.read_by(&object! { action: action }).as_ref(), Some(&file));
+        }
+        assert_eq!(mgr.read_by(&object! { action: "append", content: "x" }), None);
+        let id = comment(&mgr);
+        assert_eq!(mgr.comment_request(id).unwrap().file.as_ref(), Some(&file));
+        // Its title is a line of the file, so other calls name the file instead.
+        let run = |args: Value| mgr.execute_tool(&dir, &args).unwrap();
+        for args in [
+            object! { action: "append", content: "x" },
+            object! { action: "update", content: "y", path: "./s.md" },
+            object! { action: "update", content: "z", path: "new.md" },
+            object! { action: "read" },
+        ] {
+            let said = run(args.clone());
+            assert!(!said.contains("471"), "{args}: {said}");
+        }
+        assert_eq!(mgr.read_by(&object! { action: "read" }), None, "now it is the model's own text");
+        assert!(mgr.open_file(&dir, "s.md", None).unwrap().content.contains("4711"));
+        mgr.close();
+        assert_eq!(mgr.read_by(&object! { action: "read" }), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_refusal_is_shown_whole() {
+        let (dir, mgr) = plan("refusal");
+        let why = format!("{} the end.", "A rule covers this file. ".repeat(12));
+        add_comment(&mut mgr.state.lock().unwrap(), "why?".into(), CommentStatus::Error(why));
+        assert!(shown(&mgr).contains("the end."));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn comment(mgr: &DocPanelManager) -> u64 {

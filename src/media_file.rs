@@ -426,6 +426,11 @@ fn slug(hint: &str) -> String {
     }
 }
 
+/// Where [`save`] puts a file, for the permission rules too.
+pub(crate) fn saved_path(dir: &str, hint: &str, ext: &str, [a, b, c]: [u8; 3]) -> String {
+    format!("{dir}/{}-{a:02x}{b:02x}{c:02x}.{ext}", slug(hint))
+}
+
 pub(crate) fn save(
     cwd: &Path,
     dir: &str,
@@ -445,8 +450,8 @@ pub(crate) fn save(
     }
     let mut random = [0u8; 3];
     getrandom::getrandom(&mut random).map_err(|_| "Could not choose a unique filename.")?;
-    let [a, b, c] = random;
-    let name = format!("{}-{a:02x}{b:02x}{c:02x}.{ext}", slug(hint));
+    let saved = saved_path(dir, hint, ext, random);
+    let name = &saved[dir.len() + 1..];
     let root = cwd.canonicalize()?;
     #[cfg(unix)]
     {
@@ -465,12 +470,12 @@ pub(crate) fn save(
             OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let mut output = File::from(openat(
             &folder,
-            name.as_str(),
+            name,
             flags,
             Mode::RUSR | Mode::WUSR,
         )?);
         if let Err(error) = output.write_all(bytes) {
-            let _ = unlinkat(&folder, name.as_str(), AtFlags::empty());
+            let _ = unlinkat(&folder, name, AtFlags::empty());
             return Err(error.into());
         }
     }
@@ -488,7 +493,7 @@ pub(crate) fn save(
                 return Err("Cannot write media through a directory link.".into());
             }
         }
-        let file = folder.join(&name);
+        let file = folder.join(name);
         let mut output = File::create_new(&file)?;
         if let Err(error) = output.write_all(bytes) {
             drop(output);
@@ -496,7 +501,7 @@ pub(crate) fn save(
             return Err(error.into());
         }
     }
-    Ok(format!("{dir}/{name}"))
+    Ok(saved)
 }
 
 #[cfg(test)]

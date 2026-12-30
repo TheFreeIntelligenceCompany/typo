@@ -38,12 +38,28 @@ impl NestedCallRecorder {
             self.complete = false;
             return None;
         }
-        let mut record = object! {id:id,name:name,status:"unfinished"};
-        let arguments = if arguments.is_null() {
-            Value::new_object()
+        self.calls.push(object! {id:id,name:name,status:"unfinished"});
+        self.started.push(Some(Instant::now()));
+        let index = self.calls.len() - 1;
+        if arguments.is_null() {
+            self.keep_arguments(index, &Value::new_object());
         } else {
-            arguments.clone()
-        };
+            self.keep_arguments(index, arguments);
+        }
+        Some(index)
+    }
+
+    fn change(&mut self, index: usize, arguments: &Value) {
+        let Some(record) = self.calls.get_mut(index) else { return };
+        if record.has_key("arguments") {
+            self.argument_bytes -= record.remove("arguments").dump().len();
+        }
+        record.remove("argumentsBytes");
+        self.keep_arguments(index, arguments);
+    }
+
+    fn keep_arguments(&mut self, index: usize, arguments: &Value) {
+        let record = &mut self.calls[index];
         let bytes = arguments.dump().len();
         if bytes > MAX_ARGUMENT_BYTES_PER_CALL
             || self.argument_bytes + bytes > MAX_ARGUMENT_BYTES_TOTAL
@@ -51,12 +67,9 @@ impl NestedCallRecorder {
             record["argumentsBytes"] = bytes.into();
             self.complete = false;
         } else {
-            record["arguments"] = arguments;
+            record["arguments"] = arguments.clone();
             self.argument_bytes += bytes;
         }
-        self.calls.push(record);
-        self.started.push(Some(Instant::now()));
-        Some(self.calls.len() - 1)
     }
 
     fn finish(&mut self, index: Option<usize>, is_error: bool, error_text: &str) {
@@ -147,6 +160,16 @@ impl NestedCalls {
             .start(id, name, arguments);
         self.roots.insert(id.to_owned(), root);
         record
+    }
+
+    /// A hook changed the input of a recorded call: keep what really runs.
+    pub(crate) fn change(&mut self, id: &str, record: Option<usize>, arguments: &Value) {
+        if let Some(root) = self.roots.get(id)
+            && let Some(recorder) = self.recorders.get_mut(root)
+            && let Some(index) = record
+        {
+            recorder.change(index, arguments);
+        }
     }
 
     /// Record the end of a nested call started with [`Self::start`] or [`Self::record`].
@@ -259,6 +282,17 @@ mod tests {
         assert_eq!(snapshot["calls"][1]["status"], "ok");
         assert_eq!(usage.unwrap()["totalTokens"], 3);
         assert!(calls.take("script").is_none());
+    }
+
+    #[test]
+    fn a_changed_call_is_recorded_with_what_ran() {
+        let mut calls = NestedCalls::default();
+        let (id, record) = calls.start("script", "write", &object! {path:"a", content:"x".repeat(9000)});
+        calls.change(&id, record, &object! {path:"b"});
+        calls.finish(&id, record, false, "", None);
+        let snapshot = calls.take("script").unwrap().0.unwrap();
+        assert_eq!(snapshot["calls"][0]["arguments"], object! {path:"b"});
+        assert!(!snapshot["calls"][0].has_key("argumentsBytes"));
     }
 
     #[test]

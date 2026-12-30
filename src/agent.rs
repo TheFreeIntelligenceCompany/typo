@@ -130,6 +130,14 @@ struct ExtensionNestedReply {
 }
 
 impl NestedReply {
+    /// A PreToolUse hook changed the call. A script gets the plain result as a value it may parse,
+    /// so its output tells the model instead. False when the result must say it.
+    fn changed(&mut self, input: &Value, note: &str) -> bool {
+        let Self::CodeMode(reply) = self else { return false };
+        reply.changed = Some((input.clone(), note.to_owned()));
+        true
+    }
+
     fn finish(self, result: Result<Value, String>) {
         match self {
             Self::CodeMode(reply) => reply.finish(result),
@@ -238,6 +246,11 @@ pub struct Agent {
     search_tools_allowed: Vec<&'static str>,
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
+    /// The file behind the open document when `share_document` was last checked.
+    document_checked: Option<std::path::PathBuf>,
+    /// What a hook made of the call just prepared, and in words what a PreToolUse hook changed.
+    /// The words are empty when only an extension changed it.
+    hook_changed: Option<(Value, String)>,
     /// Set while a run works in the session.
     working: std::sync::Weak<session::Working>,
     definitions: Value,
@@ -1668,6 +1681,8 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
+            document_checked: None,
+            hook_changed: None,
             working: Default::default(),
             definitions,
             missing_extensions: Vec::new(),
@@ -2204,6 +2219,7 @@ impl Agent {
             idle_transcript_tail,
             idle_token_summary,
             main_model_label,
+            permissions: self.permissions.clone(),
         }
     }
 
@@ -5833,7 +5849,8 @@ impl Agent {
                         }
                         let index = next_nested_index;
                         next_nested_index += 1;
-                        let preparation = self.prepare_parallel_nested(
+                        self.hook_changed = None;
+                        let mut preparation = self.prepare_parallel_nested(
                             &name,
                             &parent_id,
                             &request,
@@ -5841,6 +5858,22 @@ impl Agent {
                             is_builtin,
                             sink,
                         );
+                        if let Some((mut input, note)) = self.hook_changed.take() {
+                            if let Ok(PreparedToolCall::Ready { input: ready, .. }) = &preparation {
+                                input.clone_from(ready);
+                            }
+                            self.nested.change(request.id.as_str().unwrap_or_default(), record, &input);
+                            let told = request.reply.changed(&input, &note);
+                            match &mut preparation {
+                                Ok(PreparedToolCall::Ready { result_event: Some(event), .. }) if told => {
+                                    event.remove("rewritten");
+                                }
+                                Ok(PreparedToolCall::Blocked(refusal)) if !told && !note.is_empty() => {
+                                    Self::add_hook_note(refusal, &format!("[PreToolUse hook changed the input to]\n{note}"));
+                                }
+                                _ => {}
+                            }
+                        }
                         let (input, result_event) = match preparation {
                             Ok(PreparedToolCall::Ready {
                                 input,
@@ -6759,6 +6792,16 @@ impl Agent {
             let text = self
                 .doc_panel
                 .execute_tool(&self.settings.shell.cwd, &arguments)?;
+            // The person can open another file between the check and this.
+            if let Some(file) = self.document_read(name, &arguments)
+                && self.document_checked.as_ref() != Some(&file)
+                && !matches!(
+                    self.permissions.evaluate_static(name, &object! {path: file.to_string_lossy().as_ref()}),
+                    crate::permissions::PolicyVerdict::Allow { .. }
+                )
+            {
+                return Err("The user opened another document meanwhile. Call share_document again to read it.".into());
+            }
             return Ok(object! {
                 isError: false,
                 content: [{ "type": "text", text: text.as_str() }],
@@ -7975,6 +8018,11 @@ impl Agent {
         room: Option<crate::freepi::room_policy::RoomTrust>,
         sink: &Events,
     ) -> Result<Option<String>, Error> {
+        // Reading the open document is reading the file the person put there with `/doc`.
+        let read = self.document_read(tool_name, arguments);
+        self.document_checked.clone_from(&read);
+        let of_file = read.map(|file| object! {action: "read", path: file.to_string_lossy().as_ref()});
+        let arguments = of_file.as_ref().unwrap_or(arguments);
         let said = self.unasked_agents(tool_name, arguments);
         let mut asked = false;
         let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked, sink)?;
@@ -7982,6 +8030,12 @@ impl Agent {
             self.unasked_notice = said;
         }
         Ok(blocked)
+    }
+
+    fn document_read(&self, tool_name: &str, arguments: &Value) -> Option<std::path::PathBuf> {
+        (crate::doc_panel::is_doc_panel_tool(tool_name) && !self.is_foreign_tool(tool_name))
+            .then(|| self.doc_panel.read_by(arguments))
+            .flatten()
     }
 
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
@@ -8086,7 +8140,8 @@ impl Agent {
             self.permissions.evaluate_static(tool_name, arguments)
         };
         // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
-        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
+        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule | AskCause::KeyScript, .. });
+        let key_script = matches!(policy, PolicyVerdict::Ask { cause: AskCause::KeyScript, .. });
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -8148,6 +8203,12 @@ impl Agent {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
+            if key_script {
+                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. An `allow` rule with this `command` in permissions.json allows it.");
+                return Ok(Some(format!(
+                    "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run. Say that it did not run, and that an `allow` rule with this `command` in `~/.typo/agent/permissions.json` allows it."
+                )));
+            }
             if !std::mem::replace(&mut self.refusal_told, true) {
                 eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, use --permission-mode unrestricted or add a rule to permissions.json.");
             }
@@ -8218,6 +8279,7 @@ impl Agent {
                 let offered = Self::hook_tool_input(&arguments);
                 if let Some(changed) = crate::hooks::changed_input(&offered, &updated, 300) {
                     Self::warn_user(sink, &format!("A PreToolUse hook changed this {} call. It now uses:\n{changed}", call.name));
+                    self.hook_changed = Some((updated.clone(), changed));
                 }
                 rewritten = crate::hooks::changed_input(&offered, &updated, 4000)
                     .map(|changed| format!("[PreToolUse hook changed the input to]\n{changed}"));
@@ -8226,7 +8288,8 @@ impl Agent {
             hook_permission = outcome.permission;
         }
         let refused = |reason: &str| {
-            let note = rewritten.iter().map(|note| format!("\n\n{note}")).collect::<String>();
+            // A nested call's caller says it: a script gets the error as a value.
+            let note = rewritten.iter().filter(|_| call.nested.is_none()).map(|note| format!("\n\n{note}")).collect::<String>();
             PreparedToolCall::Blocked(failed_tool(format!("{reason}{note}")))
         };
         // Preserve the room state used for approval even if a hook disconnects it.
@@ -8292,6 +8355,10 @@ impl Agent {
                 return Ok(PreparedToolCall::Blocked(failed_tool(
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));
+            }
+            if updated != input {
+                let note = self.hook_changed.take().map(|(_, note)| note).unwrap_or_default();
+                self.hook_changed = Some((updated.clone(), note));
             }
             // The rules and the user's answer were about the input before the change.
             if updated != input

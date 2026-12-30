@@ -1457,10 +1457,16 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                                 }
                                 _ => {
                                     let cwd = std::env::current_dir().unwrap_or_default();
-                                    if let Err(err) = doc_panel.open_file(&cwd, arg, None) {
-                                        editor.show_turn_error(&crate::canvas::warning(
-                                            &err.to_string(),
-                                        ));
+                                    let withheld = |file: &std::path::Path| {
+                                        hooks.aside_ctx.as_ref()?.permissions.withheld("share_document", file)
+                                    };
+                                    let said = match doc_panel.open_file(&cwd, arg, None) {
+                                        Ok(doc) => doc.path.as_deref().and_then(withheld)
+                                            .map(|why| format!("Only you can see it. {why}")),
+                                        Err(err) => Some(err.to_string()),
+                                    };
+                                    if let Some(said) = said {
+                                        editor.show_turn_error(&crate::canvas::warning(&said));
                                     }
                                 }
                             }

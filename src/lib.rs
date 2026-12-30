@@ -790,6 +790,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     // An @file may be a pipe that nothing has written to yet.
     let files = args.file_args.clone();
+    for file in &files {
+        if let Some(why) = agent.permissions.withheld("read", std::path::Path::new(file)) {
+            agent.shutdown_mcp();
+            return Err(format!("Error: {why} Nothing was sent.").into());
+        }
+    }
     let (file_text, mut images) = unless_signalled(&mut agent, None, move || {
         input::attachments(&files).map_err(|error| error.to_string())
     })??;

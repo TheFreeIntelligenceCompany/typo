@@ -174,7 +174,7 @@ typo -p --no-session "Count the Rust files in src/"
 git diff | typo -p --no-session @Cargo.toml "Review this diff"
 ```
 
-`@file` takes text files and PNG, JPEG, GIF, WebP or BMP images. Any other binary file is refused, as is anything over 64 MiB, and a damaged image is reported instead of attached.
+`@file` takes text files and PNG, JPEG, GIF, WebP or BMP images. Any other binary file is refused, as is anything over 64 MiB, and a damaged image is reported instead of attached. A file that a `deny` rule for `read` covers is not sent; Typo names the rule.
 
 ### JSON Event Mode (`--mode json`)
 

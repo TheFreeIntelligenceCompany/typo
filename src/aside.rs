@@ -135,6 +135,8 @@ pub(crate) struct AsideRuntimeContext {
     pub(crate) idle_transcript_tail: String,
     pub(crate) idle_token_summary: String,
     pub(crate) main_model_label: String,
+    /// What may not go to a model, for comments on a document.
+    pub(crate) permissions: crate::permissions::PermissionPolicy,
 }
 
 impl AsideRuntimeContext {

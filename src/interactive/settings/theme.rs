@@ -610,7 +610,7 @@ pub(super) fn select(
     }
 }
 
-/// Interactive `/theme [name]` slash command with live full-screen preview.
+/// What `/theme` answers: the choice, and the project setting that beats it, if any.
 fn with_override(agent: &Agent, chosen: String) -> String {
     match project_override(agent, &chosen) {
         Some(note) => format!("{chosen}. {note}"),
@@ -640,6 +640,7 @@ mod override_tests {
     }
 }
 
+/// Interactive `/theme [name]` slash command with live full-screen preview.
 pub(super) fn command(
     agent: &mut Agent,
     sink: &Events,

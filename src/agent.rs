@@ -13217,7 +13217,7 @@ mod startup_notice_tests {
     #[test]
     fn a_refused_message_goes_back_in_the_box() {
         let sink = Events::terminal(false, false, false);
-                keep_unsent(&Err(session::BUSY.into()), "hello".into(), &sink);
+        keep_unsent(&Err(session::BUSY.into()), "hello".into(), &sink);
         assert_eq!(sink.editor_context()["before"], "hello");
     }
 }

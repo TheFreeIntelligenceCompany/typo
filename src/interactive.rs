@@ -5588,9 +5588,10 @@ fn populate_history(editor: &mut crate::editor::Editor, agent: &Agent) {
         path.reverse();
         for entry in crate::session_message::context_entries(path) {
             if entry["type"] == "message" && entry["message"]["role"] == "user" {
-                editor.add_history(&printable(&crate::session_message::user_text(
-                    &entry["message"],
-                )));
+                let text = crate::session_message::user_text(&entry["message"]);
+                if transcript::agent_message(&text).is_none() {
+                    editor.add_history(&printable(&text));
+                }
             }
         }
     }

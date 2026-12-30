@@ -7,6 +7,7 @@
 - **Fixed: in `/doc`, your edit is no longer set aside when the model changes a line next to it.** Changes to different lines are put together, also when the file changed on disk. Only the same line changed in two ways, or text added at the same place by both, still sets your edit aside.
 - **Fixed: the preview in a question scrolls through every row of a change.** Over 5000 rows, the middle was left out. Home and End go to its ends, replacing a file of up to 16 MB shows what is removed, and the full-screen view of a changed file no longer stops at 1500 lines.
 - **Fixed: `/resume` and `/tree` close at once in a long conversation,** and opening a long session is faster. Every reply read `models.json` again when the conversation was drawn.
+- **Fixed: after resuming a session from an older Typo, messages from agents show as the agents',** as they did live. They were missing, or looked typed by you.
 
 ## 0.1.57
 

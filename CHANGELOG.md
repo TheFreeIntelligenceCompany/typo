@@ -6,6 +6,7 @@
 - **Fixed: a late error in an extension is a notice with the file and line,** instead of text written over the message box. `/extensions` lists it too.
 - **Fixed: `typo list` and `typo install -l` say when a project's packages are left out** because the folder is not trusted.
 - **Fixed: `typo remove` accepts a package as `typo list` shows it.**
+- **Fixed: when an MCP server lists a tool Typo cannot use, the error names the tool and what is missing.**
 - **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
 - **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
 - **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.

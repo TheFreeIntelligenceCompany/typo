@@ -61,8 +61,8 @@ def test_help_on_terminals(case):
         for home, program in ((f"{case.root}/rust-home", RUST), (case.home, TYPO)):
             # `script` gives the program a terminal and keeps the exact bytes
             output = f"{case.root}/out"
-            pane = case.terminal(f"HOME={home} script -qec '{program} --help' {output} >/dev/null; echo finished", columns)
-            case.wait_screen(pane, "finished")
+            pane = case.terminal(f"HOME={home} script -qec '{program} --help' {output} >/dev/null; echo fin''ished", columns)
+            case.wait_screen(pane, "finished")       # not in the command line as typed
             text = open(output, "rb").read()
             shown.append(text[text.index(b"\n") + 1:text.rindex(b"\nScript done")])
         same(shown[1], shown[0], f"help in {columns} columns")

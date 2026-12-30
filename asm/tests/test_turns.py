@@ -76,10 +76,16 @@ def test_print_mode_answers(case):
 
 def test_tools_run_in_parallel(case):
     side = turns.sides(case)[0]
-    started = time.monotonic()
-    done = side.run("--mode", "json", "twice")
-    took = time.monotonic() - started
-    results = [e["result"]["content"][0]["text"] for e in events(done) if e["type"] == "tool_execution_end"]
+    rpc = turns.Rpc(side)
+    rpc.ask("prompt", message="twice")
+    ends = [rpc.until(lambda e: e["type"] == "tool_execution_start") and time.monotonic()]
+    results = []
+    for _ in range(2):
+        results.append(rpc.until(lambda e: e["type"] == "tool_execution_end")["result"]["content"][0]["text"])
+        ends.append(time.monotonic())
+    rpc.settled()
+    same(rpc.end(), 0, "exit code")
+    took = ends[-1] - ends[0]       # without the time the model takes
     same(sorted(results), ["first\n", "second\n"], "results")
     # each command sleeps one second
     assert took < 1.9, took

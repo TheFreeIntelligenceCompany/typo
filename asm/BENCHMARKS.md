@@ -15,7 +15,7 @@ Linux 6.18.44, NASM 2.16.01.
 | RPC start, `get_state`, exit | 0.539 ms | 3.610 ms | under 2 ms | met |
 | Resident memory of an idle RPC process | 584 KiB | 19 456 KiB | under 1 MiB | met |
 | `-p hello`, one whole turn with a local model | 13.0 ms | 19.4 ms | | |
-| Largest resident memory in that turn, children included | 14 760 KiB | 21 772 KiB | | |
+| Largest process of that turn, resident | 14 760 KiB | 21 772 KiB | | |
 
 The comparison is not like for like: this build has the features that `PARITY.md` calls
 `done`, the Rust version has all of them. The size grows with every wave, so the

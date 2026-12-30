@@ -402,6 +402,8 @@ def test_busy_session_is_not_written(case):
         more = json.dumps({"role": "user", "content": "x", "timestamp": 1})
         out = lines(case, ["msg " + more], "--session", path)
         assert out[0].startswith("error: Another Typo is still working in this session."), out
+        # closing is not enough: a process just forked by a parallel test may still have the file
+        fcntl.flock(held, fcntl.LOCK_UN)
     same(open(path, "rb").read(), before, "the file")
     lines(case, ["msg " + more], "--session", path)
     assert open(path, "rb").read() != before

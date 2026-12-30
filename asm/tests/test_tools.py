@@ -706,7 +706,7 @@ def test_bash_processes(case):
 def test_bash_terminal(case):
     """A command that reads the terminal is stopped by the system; it is not left waiting."""
     pane = case.terminal(f"echo '{{\"cwd\":\"{case.work}\",\"calls\":[{{\"name\":\"bash\",\"args\":"
-                         f"{{\"command\":\"read x </dev/tty\"}}}}]}}' | {TOOLS} >result 2>&1; echo FINISHED")
+                         f"{{\"command\":\"read x </dev/tty\"}}}}]}}' | {TOOLS} >result 2>&1; echo FINI''SHED")
     case.wait_screen(pane, "FINISHED", 20)
     with open(case.path("result")) as file:
         final = json.loads(file.read())

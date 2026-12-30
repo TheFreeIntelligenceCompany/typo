@@ -223,11 +223,21 @@ fn run(job: Job, cwd: &Path, state: &Mutex<State>) {
                     (Tone::Good, format!("Committed {id}."))
                 }
                 Err(e) => {
-                    state.refused = Some(format!("Not committed: {}", ends(&e.to_string())));
-                    (Tone::Bad, "Not committed. C shows why and keeps your message.".to_owned())
+                    let why = e.to_string();
+                    state.refused = Some(format!("Not committed: {}", ends(&why)));
+                    (Tone::Bad, refused_notice(&why).to_owned())
                 }
             });
         }
+    }
+}
+
+/// C is not offered while files are in conflict, so that refusal must not point to it.
+fn refused_notice(why: &str) -> &'static str {
+    if why.starts_with("Resolve the conflicts") {
+        "Not committed. Resolve the conflicts, then mark each file resolved."
+    } else {
+        "Not committed. C shows why and keeps your message."
     }
 }
 
@@ -314,7 +324,7 @@ fn branch_text(raw: &str) -> String {
         return format!("{} · no commits yet", name.split("...").next().unwrap_or(name));
     }
     if raw.starts_with("HEAD (no branch)") {
-        return "not on a branch".to_owned();
+        return "detached HEAD".to_owned();
     }
     let mut text = raw.split("...").next().unwrap_or(raw).split(" [").next().unwrap_or(raw).to_owned();
     for (word, label) in [("ahead ", "to push"), ("behind ", "to pull")] {
@@ -516,7 +526,9 @@ mod tests {
         assert_eq!(seen, [("a.rs", true, false), ("b c.rs", false, true), ("new.rs", true, false), ("dir/", false, true), ("x", false, true)]);
         assert!(s.files[4].conflict());
         assert_eq!(parse_status("## No commits yet on main\0").branch, "main · no commits yet");
-        assert_eq!(parse_status("## HEAD (no branch)\0").branch, "not on a branch");
+        assert_eq!(parse_status("## HEAD (no branch)\0").branch, "detached HEAD");
+        assert!(refused_notice("Resolve the conflicts first, then mark each file resolved").contains("Resolve the conflicts"));
+        assert!(refused_notice("hook failed").contains("C shows why"));
         assert_eq!(parse_status("## solo\0").branch, "solo");
     }
 

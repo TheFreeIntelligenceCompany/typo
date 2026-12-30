@@ -148,10 +148,9 @@ impl AsideRuntimeContext {
                 .as_ref()
                 .map(|g| {
                     format!(
-                        "{} (step {}/{})",
+                        "{}{}",
                         truncate_chars(&g.objective, 160),
-                        g.continuations_used + 1,
-                        g.max_continuations
+                        g.follow_up().map_or_else(String::new, |at| format!(" ({at})"))
                     )
                 })
                 .unwrap_or_default()
@@ -241,6 +240,33 @@ struct AsideState {
     last_error: Option<String>,
     /// The auto-picked model was refused, so the session model answers from now on.
     use_session_model: bool,
+    /// Counts the times the box was cleared: an answer asked for before that is dropped.
+    cleared: u64,
+}
+
+impl AsideState {
+    /// Empty the box, and let no request still running put anything back in it.
+    fn clear(&mut self) {
+        self.latest_narration = None;
+        self.latest_qa = None;
+        self.qa_history.clear();
+        self.last_error = None;
+        self.in_flight = 0;
+        self.busy_label = None;
+        self.cleared += 1;
+    }
+
+    /// A request started when `cleared` was `since` has ended. Whether its result still counts.
+    fn finish(&mut self, since: u64) -> bool {
+        if self.cleared != since {
+            return false;
+        }
+        self.in_flight = self.in_flight.saturating_sub(1);
+        if self.in_flight == 0 {
+            self.busy_label = None;
+        }
+        true
+    }
 }
 
 pub struct AsideManager {
@@ -273,7 +299,7 @@ impl AsideManager {
         let mut st = self.state.lock().unwrap();
         st.config.enabled = enabled;
         if !enabled {
-            st.last_error = None;
+            st.clear();
         }
         self.dirty.store(true, Ordering::SeqCst);
         self.wake.notify_all();
@@ -293,11 +319,7 @@ impl AsideManager {
     }
 
     pub fn clear(&self) {
-        let mut st = self.state.lock().unwrap();
-        st.latest_narration = None;
-        st.latest_qa = None;
-        st.qa_history.clear();
-        st.last_error = None;
+        self.state.lock().unwrap().clear();
         self.dirty.store(true, Ordering::SeqCst);
     }
 
@@ -367,7 +389,7 @@ impl AsideManager {
         if q.is_empty() {
             return;
         }
-        {
+        let since = {
             let mut st = self.state.lock().unwrap();
             st.in_flight += 1;
             st.busy_label = Some(format!("Answering: {}", truncate_chars(&q, 48)));
@@ -378,7 +400,8 @@ impl AsideManager {
                 String::new(),
                 Instant::now(),
             ));
-        }
+            st.cleared
+        };
         self.dirty.store(true, Ordering::SeqCst);
 
         let mgr = Arc::clone(self);
@@ -387,9 +410,8 @@ impl AsideManager {
             .spawn(move || {
                 let outcome = mgr.run_question(&ctx, &q);
                 let mut st = mgr.state.lock().unwrap();
-                st.in_flight = st.in_flight.saturating_sub(1);
-                if st.in_flight == 0 {
-                    st.busy_label = None;
+                if !st.finish(since) {
+                    return;
                 }
                 match outcome {
                     Ok((answer, model_label)) => {
@@ -419,14 +441,15 @@ impl AsideManager {
         if done.is_some_and(|d| d.load(Ordering::SeqCst)) {
             return;
         }
-        {
+        let since = {
             let mut st = self.state.lock().unwrap();
             if st.in_flight > 0 {
                 return;
             }
             st.in_flight += 1;
             st.busy_label = Some("Summarizing progress...".to_owned());
-        }
+            st.cleared
+        };
         self.dirty.store(true, Ordering::SeqCst);
 
         let cfg = self.config();
@@ -441,9 +464,8 @@ impl AsideManager {
         };
 
         let mut st = self.state.lock().unwrap();
-        st.in_flight = st.in_flight.saturating_sub(1);
-        if st.in_flight == 0 {
-            st.busy_label = None;
+        if !st.finish(since) {
+            return;
         }
         match result {
             Ok((text, model)) => {
@@ -599,16 +621,18 @@ impl AsideManager {
             push_wrapped(&mut lines, WAY_OUT, crate::canvas::muted, 2);
         }
 
+        // On its own edge: a model name and what is being answered can fill the title.
+        let hide = if st.config.enabled { " /aside off to hide " } else { " /aside clear to hide " };
         lines.push(crate::canvas::border_accent(&format!(
-            "╰{}╯",
-            "─".repeat(width.saturating_sub(2))
+            "╰─{hide}{}╯",
+            "─".repeat(width.saturating_sub(3 + crate::width::visible_width(hide)))
         )));
         lines
     }
 }
 
 const FAILED: &str = "Aside error: ";
-const WAY_OUT: &str = "/aside model to choose another · /aside clear to hide";
+const WAY_OUT: &str = "/aside model to choose another";
 
 /// A failed request in words: the provider's own message instead of its JSON.
 fn failure_text(error: &str) -> String {
@@ -1000,6 +1024,30 @@ mod tests {
         let lines = mgr.render_panel_lines(80);
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    fn the_box_says_how_to_hide_it_and_off_drops_a_late_answer() {
+        let mgr = AsideManager::new(AsideConfig { enabled: false, model: None, interval_secs: 20 });
+        let ask = || {
+            let mut st = mgr.state.lock().unwrap();
+            st.in_flight += 1;
+            st.latest_qa = Some(("q".into(), "Thinking...".into(), String::new(), Instant::now()));
+            st.cleared
+        };
+        let since = ask();
+        for width in [24, 40, 100] {
+            let lines = mgr.render_panel_lines(width);
+            assert!(lines.last().unwrap().contains("/aside clear to hide"), "{lines:?}");
+            assert!(lines.iter().all(|line| crate::width::visible_width(line) == width), "{lines:?}");
+        }
+        mgr.set_enabled(false);
+        assert!(!mgr.has_visible_content() && mgr.render_panel_lines(80).is_empty());
+        // A question asked after that is not ended by the answer to the first one.
+        let next = ask();
+        let mut st = mgr.state.lock().unwrap();
+        assert!(!st.finish(since) && st.in_flight == 1);
+        assert!(st.finish(next) && st.in_flight == 0);
     }
 
     #[test]

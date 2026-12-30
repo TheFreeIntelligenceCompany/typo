@@ -1094,6 +1094,15 @@ PRIV on_event
     lea rdi, [a_run]
     JSETI rdi, rbx, "finishedAt", r13
 .timed:
+    ; Pi writes the error after the times
+    mov rdi, rbx
+    LSTR rsi, rdx, "errorMessage"
+    call json_remove
+    test rax, rax
+    jz .placed
+    lea rdi, [a_run]
+    JSETN rdi, rbx, "errorMessage", rax
+.placed:
     JGET rbx, "thinkingLevel"
     test rax, rax
     jnz .done
@@ -1163,8 +1172,16 @@ PRIV end_run
     cmp qword [ag_busyq], 0
     jne .out
     mov qword [ag_idle], 1
+    ; this may run inside the loop's round: a deferred call keeps it from waiting for
+    ; an event before its caller can see that the run ended
+    lea rdi, [nothing]
+    xor esi, esi
+    call loop_defer
 .out:
     LEAVE
+
+PRIV nothing
+    ret
 
 ; retry_end: in edi = success, rsi = final error node or 0
 PRIV retry_end

@@ -107,7 +107,6 @@ r_line:     resb BUF_size           ; the line, repaired to UTF-8
 r_arena:    resb ARENA_size         ; one command and its response
 r_cmd:      resq 1
 r_eof:      resq 1
-r_done:     resq 1                  ; loop_run_until leaves when set
 r_compact:  resq 1                  ; the compact command waiting for its result
 r_compact_arena: resb ARENA_size
 r_bash:     resb BASH_size * BASH_SLOTS
@@ -236,16 +235,8 @@ PRIV new_obj
     jmp json_new_obj
 
 PRIV on_event                       ; rdi = context, rsi = event
-    ENTER
     mov rdi, rsi
-    call ag_line
-    cmp qword [r_eof], 0
-    je .out
-    cmp qword [ag_idle], 0
-    je .out
-    mov qword [r_done], 1
-.out:
-    LEAVE
+    jmp ag_line
 
 ; ---- commands ----
 ; Each is called with rdi = command object and r_cmd set to it.
@@ -1690,11 +1681,10 @@ PRIV bash_finish
     call buf_free
     lea rdi, [r12 + BASH.arena]
     call arena_free
-    cmp qword [r_eof], 0
-    je .out
-    cmp qword [ag_idle], 0
-    je .out
-    mov qword [r_done], 1
+    ; as end_run does: let the caller see that nothing runs any more
+    lea rdi, [nothing]
+    xor esi, esi
+    call loop_defer
 .out:
     LEAVE
 
@@ -2072,7 +2062,6 @@ PRIV on_stdin                       ; rdi = context, esi = events, edx = fd
     jbe .out
     ERRLN "Error: an RPC command line is longer than 64 MiB"
     mov qword [r_exit], 1
-    mov qword [r_done], 1
     jmp .out
 .end:
     xor edi, edi
@@ -2083,14 +2072,11 @@ PRIV on_stdin                       ; rdi = context, esi = events, edx = fd
     ; the client is gone: stop the run and the shell commands, then leave once ended
     call kill_bash
     call agent_abort
-    cmp qword [ag_idle], 0
-    je .out
-    call any_bash
-    test eax, eax
-    jnz .out
-    mov qword [r_done], 1
 .out:
     LEAVE
+
+PRIV nothing
+    ret
 
 PRIV on_signal                      ; rdi = context, esi = signal
     sub rsp, 8
@@ -2126,8 +2112,21 @@ FUNC agent_run_rpc
     call loop_fd_add
     test rax, rax
     js .report
-    lea rdi, [r_done]
-    call loop_run_until
+.serve:
+    cmp qword [r_exit], 0
+    jne .served
+    cmp qword [r_eof], 0
+    je .wait
+    cmp qword [ag_idle], 0
+    je .wait
+    call any_bash
+    test eax, eax
+    jz .served
+.wait:
+    mov rdi, -1
+    call loop_once
+    jmp .serve
+.served:
     mov eax, [r_exit]
     LEAVE
 .report:

@@ -276,10 +276,11 @@ PRIV last_message
     LEAVE
 
 ; unreachable: the words the chat uses when curl could not connect, else the error as it
-; is.  in rdi = the assistant message
+; is; json mode keeps the provider's words.  in rdi = the assistant message, esi = json
 PRIV explain
     ENTER 32
     mov r12, rdi
+    mov [L(0)], rsi
     JSTR r12, "errorMessage"
     test rax, rax
     jz .reason
@@ -287,6 +288,8 @@ PRIV explain
     jz .reason
     mov r13, rax
     mov r14, rdx
+    cmp qword [L(0)], 0
+    jne .plain
     mov rdi, rax
     mov rsi, rdx
     LSTR rdx, rcx, "curl: (7) "
@@ -426,9 +429,8 @@ PRIV outcome
     xor eax, eax
     jmp .out
 .failed:
-    test r12d, r12d
-    jnz .fail                       ; the events already carry the provider's words
     mov rdi, r13
+    mov esi, r12d
     call explain
 .fail:
     mov eax, 1

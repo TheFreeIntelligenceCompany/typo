@@ -7,6 +7,7 @@
 - **Fixed: one `Esc` ends the wait when sessions change** (`/new`, `/resume`), for the `SessionEnd` hooks, the `SessionStart` hooks after them, your extensions and MCP servers. The new session opens, and Typo says what did not run.
 - **Fixed: `Esc` stops `/reload` while it waits.** Before everything is loaded nothing changes; after that Typo goes on without waiting for your extensions, and says so.
 - **Fixed: in the inline chat, messages from hooks stay on screen when an extension changes the session.**
+- **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.
 
 ## 0.1.57
 

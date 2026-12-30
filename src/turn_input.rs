@@ -254,7 +254,11 @@ impl Hooks {
         if !shell_lines.is_empty() {
             let ends = if self.own_work { "this ends" } else { "the reply ends" };
             rows.push(crate::editor_layout::status_line(
-                &dim(format!("↳ Your own command, runs when {ends} · {} to edit", self.hint)),
+                &dim(if shell_lines.len() == 1 {
+                    format!("↳ Your own command, runs when {ends} · {} to edit", self.hint)
+                } else {
+                    format!("↳ In this order when {ends} · {} to edit the last", self.hint)
+                }),
                 width,
             ));
         }
@@ -408,9 +412,10 @@ impl Hooks {
         *self.next_frame.lock().unwrap() = Instant::now();
     }
     /// Upstream `restoreQueuedMessagesToEditor`: queued text first, then the
-    /// draft that was already in the editor.
-    fn restore(&self, current: &str) -> Option<(EditorChange, usize)> {
-        let restored = self.queue.lock().unwrap().restore();
+    /// draft that was already in the editor. `later`: messages that waited behind a command.
+    fn restore(&self, later: Vec<String>, current: &str) -> Option<(EditorChange, usize)> {
+        let mut restored = self.queue.lock().unwrap().restore();
+        restored.extend(later);
         if restored.is_empty() {
             return None;
         }
@@ -418,6 +423,22 @@ impl Hooks {
         let cursor = text.len();
         Some((EditorChange::Restore { text, cursor }, restored.len()))
     }
+}
+
+/// Something for the model, not a `!` line or a command Typo runs itself.
+fn is_message(editor: &Editor, line: &str) -> bool {
+    !line.starts_with('!')
+        && !crate::builtin_files::plan_off(line)
+        && !matches!(line.split_whitespace().next(), Some("/connect" | "/disconnect"))
+        && line.trim() != "/plan"
+        && !editor.commands.immediate_command(line)
+}
+
+/// The messages that wait among commands, taken out in the order they were entered.
+fn take_messages(commands: &mut Vec<String>, is_message: impl Fn(&str) -> bool) -> Vec<String> {
+    let (messages, lines) = std::mem::take(commands).into_iter().partition(|line| is_message(line));
+    *commands = lines;
+    messages
 }
 
 /// Alt+Up: the last waiting command or `!` line, for an empty message box only. Joined with a
@@ -1113,8 +1134,9 @@ pub(crate) fn run(
         if hooks.cancel.aborted() || result.is_err() && !hooks.own_work {
             queued.extend(remaining);
         } else {
-            // The agent may have completed its last queue check just before Enter.
-            commands.extend(remaining);
+            // The agent may have completed its last queue check just before Enter. A message
+            // joins the queue only while no command waits, so all of these were entered first.
+            commands.splice(0..0, remaining);
         }
         editor.finish_turn_input(&mut draft, queued.join("\n\n"));
     }
@@ -1196,7 +1218,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     let current = format!("{before}{after}");
                     // An unsent `!` line does not join the waiting messages: that would send it to the model.
                     let shell_draft = current.trim_start().starts_with('!');
-                    let restored = hooks.restore(if shell_draft { "" } else { &current });
+                    let messages = take_messages(&mut commands, |line| is_message(editor, line));
+                    let restored = hooks.restore(messages, if shell_draft { "" } else { &current });
                     let (back, mut not_run) = stop_queued_lines(&mut commands, restored.is_none() && current.trim().is_empty());
                     if shell_draft && restored.is_some() {
                         editor.add_history(&current);
@@ -1225,7 +1248,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     let current = format!("{before}{after}");
                     let shell_draft = current.trim_start().starts_with('!');
                     // Messages first. A `!` line never shares the box with a message.
-                    let restored = if shell_draft { None } else { hooks.restore(&current) }
+                    let restored = if shell_draft { None } else { hooks.restore(Vec::new(), &current) }
                         .or_else(|| Some((put_back(take_queued_line(&mut commands, &current)?), 1)));
                     hooks.show_shell_lines(&commands);
                     if restored.is_none() && (shell_draft || !hooks.shell_lines.lock().unwrap().is_empty()) {
@@ -1515,6 +1538,10 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                                     .spawn(move || subagents.abort_all());
                             }
                             hooks.cancel.abort();
+                            // Back to the message box with the others, not sent before /new.
+                            for message in take_messages(&mut commands, |line| is_message(editor, line)) {
+                                hooks.push(&message, true);
+                            }
                             commands.push(text.clone());
                             editor.add_history(&text);
                             hooks.clear_draft();
@@ -1564,6 +1591,10 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     // to the next prompt, with a fresh cancellation token.
                     commands.push(text);
                     hooks.show_shell_lines(&commands);
+                } else if !commands.is_empty() {
+                    // Everything goes in the order it was entered: not before the command that waits.
+                    commands.push(text);
+                    hooks.show_shell_lines(&commands);
                 } else {
                     hooks.push(&text, follow_up);
                 }
@@ -1592,7 +1623,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
 
 #[cfg(test)]
 mod shell_line_tests {
-    use super::{Hooks, stop_queued_lines, take_queued_line};
+    use super::{Hooks, stop_queued_lines, take_messages, take_queued_line};
 
     #[test]
     fn long_waiting_lists_are_cut_short_and_keep_both_hints() {
@@ -1602,9 +1633,20 @@ mod shell_line_tests {
         let rows = hooks.rows_for(80, 20, false);
         let shown = rows.join("\n");
         assert!(rows.len() <= 10, "{shown}");
-        for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "Your own command"] {
+        for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "In this order when the reply ends"] {
             assert!(shown.contains(text), "{text}: {shown}");
         }
+    }
+
+    #[test]
+    fn messages_behind_a_command_come_back_in_order_after_the_ones_before_it() {
+        let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+        hooks.push("one", false);
+        let mut commands = ["!ls", "two", "/model", "three"].map(str::to_owned).to_vec();
+        let later = take_messages(&mut commands, |line| !line.starts_with(['!', '/']));
+        assert_eq!(commands, ["!ls", "/model"]);
+        let Some((crate::events::EditorChange::Restore { text, .. }, 3)) = hooks.restore(later, "a draft") else { panic!() };
+        assert_eq!(text, "one\n\ntwo\n\nthree\n\na draft");
     }
 
     /// A line entered during a reply comes back alone, never joined with a message, and Esc

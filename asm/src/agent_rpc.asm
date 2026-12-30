@@ -2,7 +2,7 @@
 ; (the end of stdin stops the run and the shell commands)
 ; (rpc.rs in ../src). One thread: stdin, the run and shell commands share the event loop.
 %include "src/agent.inc"
-API ag_line, ag_retrying, ag_terminal_only
+API ag_line, ag_retrying, ag_terminal_only, ag_on_start
 
 LINE_MAX_BYTES equ 64 * 1024 * 1024
 BASH_SLOTS equ 4
@@ -110,6 +110,8 @@ r_cmd:      resq 1
 r_eof:      resq 1
 r_compact:  resq 1                  ; the compact command waiting for its result
 r_compact_arena: resb ARENA_size
+r_prompt:   resq 1                  ; the prompt command waiting for its run to start
+r_prompt_arena: resb ARENA_size
 r_bash:     resb BASH_size * BASH_SLOTS
 r_chunk:    resb 65536
 r_exit:     resq 1
@@ -527,6 +529,21 @@ PRIV disposition
     call ok
     LEAVE
 
+; prompt_started: the run of the prompt begins: {disposition: "started"}
+PRIV prompt_started
+    ENTER
+    call new_obj
+    mov r14, rax
+    lea rdi, [r_arena]
+    LSTR r8, r9, "started"
+    JSETS rdi, r14, "disposition", r8, r9
+    mov rdi, [r_prompt]
+    mov rsi, r14
+    xor edx, edx
+    xor ecx, ecx
+    call respond_to
+    LEAVE
+
 ; queue_input: in rdi = queue, rsi = command
 PRIV queue_input
     ENTER
@@ -578,6 +595,12 @@ PRIV cmd_prompt
     call queue_input
     jmp .out
 .start:
+    call ctx_busy
+    test eax, eax
+    jz .free
+    FAIL "Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry."
+    jmp .out
+.free:
     mov rdi, r12
     call input
     test rax, rax
@@ -585,12 +608,26 @@ PRIV cmd_prompt
     mov rdi, rax
     mov rsi, rdx
     mov rdx, rcx
+    ; the answer waits until a compaction that goes first is over
+    mov r13, rax
+    mov r14, rsi
+    mov r15, rdx
+    lea rdi, [r_prompt_arena]
+    call arena_reset
+    lea rdi, [r_prompt_arena]
+    mov rsi, r12
+    call json_clone
+    mov [r_prompt], rax
+    lea rax, [prompt_started]
+    mov [ag_on_start], rax
+    mov rdi, r13
+    mov rsi, r14
+    mov rdx, r15
     call agent_prompt
     test rax, rax
-    js .error
-    LSTR rdi, rsi, "started"
-    call disposition
-    jmp .out
+    jns .out
+    mov qword [ag_on_start], 0
+    jmp .error
 .error:
     mov rdi, rax
     call fail_code
@@ -1669,7 +1706,15 @@ PRIV compact_done                   ; rdi = context, rsi = result node or 0
 .failed:
     mov rdi, r13
     xor esi, esi
+    call ctx_error
+    mov rcx, rdx
+    mov rdx, rax
+    test rcx, rcx
+    jnz .why
     LSTR rdx, rcx, "Compaction failed"
+.why:
+    mov rdi, r13
+    xor esi, esi
     call respond_to
 .out:
     LEAVE

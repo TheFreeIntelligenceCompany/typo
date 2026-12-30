@@ -528,7 +528,9 @@ FUNC agent_state
     mov r14, rax
     mov r15, rdx
     JSETS r12, r13, "thinkingLevel", r14, r15
-    JSETB r12, r13, "isCompacting", 0
+    call ctx_busy
+    mov r14d, eax
+    JSETB r12, r13, "isCompacting", r14
     mov r14, [ag_busyq]
     JSETB r12, r13, "isStreaming", r14
     movzx r14d, byte [ag_auto_compact]
@@ -595,6 +597,8 @@ FUNC agent_state
 ; agent_session_changed: the session was replaced: take its folder, settings, model and level.
 FUNC agent_session_changed
     ENTER
+    call ctx_session_changed
+    call cw_cancel
     call ag_queue_clear
     call sess_cwd
     test rax, rax
@@ -879,6 +883,16 @@ PRIV warn_unknown
     mov rdi, r15
     mov rsi, [L(32)]
     LSTR rdx, rcx, "mcp__"
+    call str_starts
+    test eax, eax
+    jnz .next
+    mov rdi, r15
+    mov rsi, [L(32)]
+    STREQ rdi, rsi, "todo"          ; tools of the context module
+    jnz .next
+    mov rdi, r15
+    mov rsi, [L(32)]
+    LSTR rdx, rcx, "cron_"
     call str_starts
     test eax, eax
     jnz .next

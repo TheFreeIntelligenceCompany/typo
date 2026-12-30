@@ -2,6 +2,7 @@
 ; get_session_stats and the list of messages a fork may start from.
 %include "inc/typo.inc"
 %include "src/session.inc"
+API sproj_sources
 
 section .text
 
@@ -94,6 +95,11 @@ PRIV copy_field
 ; sproj_context: the messages the model sees.
 ; in  rdi = ARENA* for the result, rsi = BUF* of entry pointers, leaf first
 ; out rax = array node
+section .bss
+alignb 8
+sproj_sources: resq 1               ; BUF* that gets one entry pointer per message, or 0
+section .text
+
 PRIV context
     ENTER 128
     %define .list   L(0)            ; BUF of entry pointers, root first, after compaction
@@ -359,6 +365,7 @@ PRIV context
     mov rsi, rax
     mov rdi, [.result]
     call json_push
+    call .source
 .summary:
     mov rdi, rbx
     call json_new_obj
@@ -474,12 +481,25 @@ PRIV context
     mov rdi, [.result]
     mov rsi, r12
     call json_push
+    call .source
     jmp .message
 .done:
     lea rdi, [.list]
     call buf_free
     mov rax, [.result]
     LEAVE
+; note which entry the message just pushed came from, for whoever asked
+.source:
+    mov rdi, [sproj_sources]
+    test rdi, rdi
+    jz .noted
+    sub rsp, 8
+    lea rsi, [.entry]
+    mov edx, 8
+    call buf_append
+    add rsp, 8
+.noted:
+    ret
 
 .push_r15:
     sub rsp, 24

@@ -988,6 +988,11 @@ pub struct SubagentManager {
     abort_generation: AtomicU64,
     /// Finished background agents the user has already been told about.
     reported_finished: Mutex<std::collections::HashSet<String>>,
+    /// Ended background agents the conversation has been told about.
+    noted: Mutex<std::collections::HashSet<String>>,
+    /// Waiting messages the idle editor has shown, and those it has started a turn for.
+    shown: Mutex<std::collections::HashSet<String>>,
+    answering: Mutex<std::collections::HashSet<String>>,
     active_count: AtomicUsize,
     /// What the user did to an agent from the panel, told with its result.
     user_notes: Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -1063,6 +1068,9 @@ impl SubagentManager {
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
+            noted: Mutex::default(),
+            shown: Mutex::default(),
+            answering: Mutex::default(),
             active_count: AtomicUsize::new(0),
             user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
@@ -1173,6 +1181,9 @@ impl SubagentManager {
             group_slots: group::Slots::default(),
             abort_generation: AtomicU64::new(0),
             reported_finished: Mutex::default(),
+            noted: Mutex::default(),
+            shown: Mutex::default(),
+            answering: Mutex::default(),
             active_count: AtomicUsize::new(0),
             user_notes: Default::default(),
             total_spawned: AtomicUsize::new(0),
@@ -1730,6 +1741,54 @@ impl SubagentManager {
             out.extend(ws.poll_inbox());
         }
         out
+    }
+
+    /// Look for new messages without taking them: they stay, in order, for the next turn.
+    /// Returns those not returned before.
+    pub(crate) fn poll_inbox(self: &Arc<Self>) -> Vec<MessageEnvelope> {
+        let all = self.drain_inbox();
+        let mut shown = self.shown.lock().unwrap();
+        let fresh = all.iter().filter(|env| shown.insert(env.id.clone())).cloned().collect();
+        self.held.lock().unwrap().splice(0..0, all);
+        fresh
+    }
+
+    /// Whether this waiting message is a question from one of this session's own working agents.
+    pub(crate) fn wants_reply(&self, env: &MessageEnvelope) -> bool {
+        env.kind == MessageKind::Request
+            && env.from.trust_tier == crate::bus::TrustTier::Subagent
+            && self.records.lock().unwrap().iter().any(|r| r.id == env.from.agent_id && !r.status.is_terminal())
+    }
+
+    /// Whether such a question has had no turn yet. `start` counts this one as its turn, so a
+    /// turn that fails is not tried again and again.
+    pub(crate) fn reply_wanted(&self, start: bool) -> bool {
+        let held = self.held.lock().unwrap();
+        let mut answering = self.answering.lock().unwrap();
+        let new: Vec<_> = held.iter().filter(|env| !answering.contains(&env.id) && self.wants_reply(env)).collect();
+        if start {
+            answering.extend(new.iter().map(|env| env.id.clone()));
+        }
+        !new.is_empty()
+    }
+
+    /// Background agents that ended and whose results the conversation does not have, each
+    /// named once, for the model to read before its next prompt.
+    pub(crate) fn take_ended_note(&self) -> Option<String> {
+        let records = self.records.lock().unwrap();
+        let told = self.told.lock().unwrap();
+        let mut noted = self.noted.lock().unwrap();
+        let lines: Vec<String> = records
+            .iter()
+            .filter(|r| r.background && r.status.is_terminal() && !told.contains(&r.id) && noted.insert(r.id.clone()))
+            .map(|r| format!("- {} ({}): {}", r.handle, r.id, r.status.as_str()))
+            .collect();
+        (!lines.is_empty()).then(|| {
+            format!(
+                "[From Typo, not the user: these background agents have ended and you have not read their results. Read one with wait_subagent {{\"subagent_id\":\"<id>\"}}.]\n{}",
+                lines.join("\n")
+            )
+        })
     }
 
     pub fn config(&self) -> &SubagentConfig {
@@ -4218,6 +4277,7 @@ impl SubagentManager {
         };
         self.reported_finished.lock().unwrap().remove(&id);
         self.told.lock().unwrap().remove(&id);
+        self.noted.lock().unwrap().remove(&id);
         self.emit_hook(object! {"type": "subagent_update", "subagent": details});
         // The message is the continued run's task, not bus mail, so record it for `/panel` here.
         let now_ms = crate::session::millis();
@@ -5862,6 +5922,38 @@ mod tests {
         assert!(!mgr.bus_messages.lock().unwrap()[0].read);
         mgr.note_read(&crate::agent::agent_message_event(&message, false));
         assert!(mgr.bus_messages.lock().unwrap()[0].read);
+    }
+
+    #[test]
+    fn a_waiting_message_stays_for_the_turn_and_starts_only_one() {
+        use crate::bus::{AgentAddress, MessageEnvelope, MessageKind, Recipient, TrustTier};
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-inbox".into(), None).unwrap();
+        let record = mgr.record_from_json(&object! {id: "sa-1", handle: "reader", status: "running"});
+        mgr.records.lock().unwrap().push(record);
+        let mut from = AgentAddress::local_coordinator("sess-inbox");
+        (from.agent_id, from.handle, from.trust_tier) = ("sa-1".into(), "reader".into(), TrustTier::Subagent);
+        let message = |kind| MessageEnvelope::new(from.clone(), Recipient::Coordinator, kind, 1, None, None, object! {text: "May I?"}).unwrap();
+        mgr.held.lock().unwrap().extend([message(MessageKind::Direct), message(MessageKind::Request)]);
+        assert_eq!(mgr.poll_inbox().len(), 2);
+        assert!(mgr.poll_inbox().is_empty(), "announced once");
+        assert!(mgr.reply_wanted(false) && mgr.reply_wanted(true));
+        assert!(!mgr.reply_wanted(true), "one turn for one question");
+        assert_eq!(mgr.drain_inbox().len(), 2, "both still reach the model");
+        assert!(mgr.drain_inbox().is_empty());
+    }
+
+    #[test]
+    fn ended_background_agents_are_named_to_the_model_once() {
+        let mgr = SubagentManager::new(SubagentConfig::default(), std::env::current_dir().unwrap(), "sess-ended".into(), None).unwrap();
+        for (id, status, background) in [("sa-1", "completed", true), ("sa-2", "running", true), ("sa-3", "failed", true), ("sa-4", "completed", false), ("sa-5", "completed", true)] {
+            let record = mgr.record_from_json(&object! {id: id, handle: id, status: status, background: background});
+            mgr.records.lock().unwrap().push(record);
+        }
+        mgr.told.lock().unwrap().insert("sa-5".into());
+        let note = mgr.take_ended_note().unwrap();
+        assert!(note.contains("sa-1 (sa-1): completed") && note.contains("sa-3 (sa-3): failed"), "{note}");
+        assert!(!note.contains("sa-2") && !note.contains("sa-4") && !note.contains("sa-5"), "{note}");
+        assert_eq!(mgr.take_ended_note(), None);
     }
 
     #[test]

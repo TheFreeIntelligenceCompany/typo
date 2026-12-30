@@ -1276,6 +1276,9 @@ pub(crate) fn unpin_notices() {
     PINNED.lock().unwrap().clear();
 }
 
+/// Returned by the editor instead of a typed line: run a turn that answers waiting agents.
+pub(crate) const ANSWER_AGENTS: &str = "\u{1}answer-agents";
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1286,6 +1289,8 @@ pub struct Editor {
     binary_watch: Option<crate::hot_reload::BinaryFingerprint>,
     pub(crate) room_notices: Vec<crate::freepi::rooms::Notice>,
     pub(crate) room_prompt: Option<String>,
+    /// A model is connected and the session is online: a waiting agent may start a turn.
+    pub(crate) agent_turns: bool,
     /// The executable as started, to notice an auto-update replacing it while the prompt is idle.
     exe_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
     update_notified: bool,
@@ -1533,6 +1538,7 @@ impl Editor {
             binary_watch: crate::hot_reload::dev_reload_watch(),
             room_notices: Vec::new(),
             room_prompt: None,
+            agent_turns: false,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
@@ -1609,6 +1615,7 @@ impl Editor {
             binary_watch: crate::hot_reload::dev_reload_watch(),
             room_notices: Vec::new(),
             room_prompt: None,
+            agent_turns: false,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
@@ -1877,9 +1884,43 @@ impl Editor {
         }
     }
 
+    /// Whether a waiting agent may start a turn: never over typed text, or a goal the user paused.
+    fn may_answer_agents(&self, draft_empty: bool) -> bool {
+        self.turn.is_none()
+            && self.agent_turns
+            && draft_empty
+            && !self.goal.as_ref().is_some_and(|goal| goal.lock().unwrap().as_ref().is_some_and(|goal| goal.user_stopped))
+    }
+
+    /// Say quietly that agents have sent something, when no turn is about to show it.
+    fn note_agent_messages(&mut self) -> bool {
+        let Some(subagents) = self.subagents.clone() else { return false };
+        let fresh = subagents.poll_inbox();
+        if self.may_answer_agents(self.drawn_draft.trim().is_empty()) && subagents.reply_wanted(false) {
+            return true;
+        }
+        let mut noted = false;
+        // Stop requests are the control itself, not something anybody wrote.
+        for env in fresh.iter().filter(|env| env.topic.as_deref() != Some("abort")) {
+            let from = if env.from.handle.is_empty() { &env.from.agent_id } else { &env.from.handle };
+            let from = crate::interactive::strip_ansi_and_controls(from, false);
+            self.show_status_later(&if subagents.wants_reply(env) {
+                format!("{from} is waiting for a reply · send a message and it is read with yours")
+            } else {
+                format!("Message from {from} · read with your next message")
+            });
+            noted = true;
+        }
+        noted
+    }
+
     /// The echo printed on submit lies outside the transcript view, so give the
     /// view its own copy of the prompt that starts a turn.
     pub(crate) fn show_turn_prompt(&mut self, source: &str) {
+        // A turn that answers agents has no prompt of the user's to show.
+        if source.is_empty() {
+            return;
+        }
         let Some(viewport) = &mut self.viewport else {
             return;
         };
@@ -3148,6 +3189,9 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
+                if editor.turn.is_none() && editor.note_agent_messages() {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 if editor.stop_agents_offered.is_some_and(|at| at.elapsed() >= ESC_CONFIRM) {
                     editor.withdraw_stop_offer();
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
@@ -4001,6 +4045,12 @@ impl Editor {
                         let submitted = crate::tasks_loop::loop_tick_prompt(&id, &prompt);
                         self.finish_prompt(&frame, &submitted)?;
                         return Ok(Some(submitted));
+                    }
+                    if self.may_answer_agents(before.trim().is_empty() && after.trim().is_empty())
+                        && self.subagents.as_ref().is_some_and(|s| s.reply_wanted(true))
+                    {
+                        frame.clear(&mut self.term.output)?;
+                        return Ok(Some(ANSWER_AGENTS.to_owned()));
                     }
                     action = previous;
                 }

@@ -246,6 +246,8 @@ pub struct Agent {
     next_turn_custom: Vec<Value>,
     deferred_custom: Vec<Value>,
     triggered_messages: std::collections::VecDeque<crate::rpc::StartedInput>,
+    /// The next `prompt` carries no text of the user's: it answers agents that are waiting.
+    pub(crate) answer_agents: bool,
     hook_stash: Option<(String, Value)>,
     deferred_hooks: Vec<DeferredHook>,
     print_followups: Vec<DeferredHook>,
@@ -1633,6 +1635,7 @@ impl Agent {
             next_turn_custom: Vec::new(),
             deferred_custom: Vec::new(),
             triggered_messages: Default::default(),
+            answer_agents: false,
             hook_stash: None,
             deferred_hooks: Vec::new(),
             print_followups: Vec::new(),
@@ -2055,6 +2058,21 @@ impl Agent {
         ))
     }
 
+    pub(crate) fn agent_not_found(&self, target: &str) -> String {
+        let available: Vec<&str> = self.prompt_resources.agents.modes.iter().map(|m| m.name.as_str()).collect();
+        let hint = if available.is_empty() {
+            "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
+        } else {
+            format!("Available agents: {}", available.join(", "))
+        };
+        // A file of that name that could not be read says why.
+        let why = self.prompt_resources.agents.diagnostics.iter()
+            .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
+            .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
+            .collect::<String>();
+        format!("Agent mode `{target}` not found.{why} {hint}")
+    }
+
     pub fn set_active_agent(
         &mut self,
         name: Option<&str>,
@@ -2063,24 +2081,7 @@ impl Agent {
             None => None,
             Some(target) => {
                 let Some(found) = self.prompt_resources.agents.find(target).cloned() else {
-                    let available: Vec<&str> = self
-                        .prompt_resources
-                        .agents
-                        .modes
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    let hint = if available.is_empty() {
-                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
-                    } else {
-                        format!("Available agents: {}", available.join(", "))
-                    };
-                    // A file of that name that could not be read says why.
-                    let why = self.prompt_resources.agents.diagnostics.iter()
-                        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
-                        .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
-                        .collect::<String>();
-                    return Err(format!("Agent mode `{target}` not found.{why} {hint}").into());
+                    return Err(self.agent_not_found(target).into());
                 };
                 Some(found)
             }
@@ -7882,7 +7883,7 @@ impl Agent {
     #[allow(clippy::too_many_arguments)]
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
     fn is_own_builtin_tool(&self, name: &str) -> bool {
-        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit")
+        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit" | "send_message")
             && !self.native_tools.iter().any(|t| t.name == name)
             && !self.extensions.registered.contains(name)
             && !self.mcp.contains(name)
@@ -7973,7 +7974,8 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let policy = if foreign_workflow || foreign_read_only {
+        let foreign_message = tool_name == "send_message" && self.is_foreign_tool(tool_name);
+        let policy = if foreign_workflow || foreign_read_only || foreign_message {
             self.permissions.evaluate_foreign(tool_name, arguments)
         } else {
             self.permissions.evaluate_static(tool_name, arguments)
@@ -9598,8 +9600,10 @@ impl Agent {
             let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
             sink.emit(agent_message_event(&rec, sink.cancel.aborted()))?;
             // Not `append_turn_input`: a report is not the user replying, so it must
-            // not lift a Deny's pause on goal follow-ups.
-            self.user(env.format_for_llm(), Vec::new(), sink, new_messages)?;
+            // not lift a Deny's pause on goal follow-ups. The model reads it; the screen
+            // has the event above, and nothing that looks typed by the user.
+            let message = object! {customType: "agent-message", display: false, content: env.format_for_llm()};
+            self.append_prompt_message(&message, sink, new_messages)?;
         }
         Ok(count)
     }
@@ -9611,9 +9615,18 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
-        let typed = prompt.clone();
-        let result = self.submit_prompt((prompt, images), "interactive", true, sink);
-        keep_unsent(&result, typed, sink);
+        let result = if std::mem::take(&mut self.answer_agents) {
+            // The messages themselves go in ahead of this, at the start of the turn.
+            self.prompt_custom(Self::custom_message(&object! {
+                customType: "agents-waiting", display: false,
+                content: "[From Typo, not the user: an agent sent the message above and is waiting for your reply. Answer it with send_message. If only the user can decide, ask them.]"
+            }), sink)
+        } else {
+            let typed = prompt.clone();
+            let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+            keep_unsent(&result, typed, sink);
+            result
+        };
         self.finish_prompt(result, sink)
     }
 
@@ -11580,6 +11593,12 @@ impl Agent {
             };
             if let Some(update) = update {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            // What agents sent or did while nothing ran comes before the new prompt.
+            let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
+            if let Some(note) = self.subagents.take_ended_note() {
+                let message = object! {customType: "agents-ended", display: false, content: note};
+                self.append_prompt_message(&message, sink, &mut new_messages)?;
             }
             self.append_turn_input(input, sink, &mut new_messages)?;
             // A `/goal clear` since the last request: say so before the model carries on.

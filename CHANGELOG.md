@@ -27,6 +27,11 @@
 - **Fixed: a `!` or `!!` command entered during a reply runs as your own command.** It waits above the message box until the reply ends, and is no longer sent to the model as a message.
 - **Fixed: `!` alone shows how to run a command** instead of doing nothing.
 - **Fixed: a question no longer says "You were typing" when you only entered a command.** Its first choice is selected and Enter answers it.
+- **Fixed: a broken agent file is named.** Typo lists it at start with what is wrong, and `/agent` says why it could not be chosen.
+- **Fixed: `/workflow list` names a workflow file it cannot read.** It shows the file and what is wrong with it, so you can correct it.
+- **Fixed: a question from a background agent is shown at once.** Typo now answers it, or asks you, while the prompt is idle. If you are typing, it waits and tells you in one line; send your message and it is read first.
+- **Fixed: Typo knows when background agents have finished.** It no longer says an agent has not reported when it has.
+- **Fixed: an agent can report back without asking you.** A message from an agent to the main conversation no longer needs a yes. Messages to other agents still ask, and now say why. Your own deny and ask rules still apply.
 
 ## 0.1.56
 

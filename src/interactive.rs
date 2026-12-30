@@ -4301,19 +4301,7 @@ fn agent_command(
     if let Some(name) = target.as_deref()
         && agent.prompt_resources.agents.find(name).is_none()
     {
-        let available: Vec<&str> = agent
-            .prompt_resources
-            .agents
-            .modes
-            .iter()
-            .map(|m| m.name.as_str())
-            .collect();
-        let hint = if available.is_empty() {
-            "No agent modes found.".to_owned()
-        } else {
-            format!("Available agents: {}", available.join(", "))
-        };
-        return Err(format!("Agent mode `{name}` not found. {hint}").into());
+        return Err(agent.agent_not_found(name).into());
     }
 
     if keep_history {
@@ -6027,6 +6015,7 @@ pub fn run(
                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
                     editor.set_widget_host(agent.extension_commands().widget_host());
                     editor.set_subagents(agent.subagents.clone());
+                    editor.agent_turns = agent.connection.is_some() && !crate::resources::offline(args.offline);
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
     editor.set_aside_idle_context(agent.aside_runtime_context(None));
@@ -6939,6 +6928,18 @@ pub fn run(
                     flush_notices(&mut editor);
                 }
                 continue;
+            }
+            #[cfg(any(unix, windows))]
+            Ok(false) if line == crate::editor::ANSWER_AGENTS => {
+                ran_turn = true;
+                if let Some(h) = &herdr { h.busy(); }
+                agent.answer_agents = true;
+                let turn = crate::turn_input::run(&mut agent, &mut sink, &mut editor, String::new(), false, Vec::new(), None);
+                if let Some(h) = &herdr { h.settled(); }
+                turn.and_then(|turn| {
+                    pending_commands.extend(turn.commands);
+                    turn.result
+                })
             }
             Ok(false) if run_as_shell => {
                 let long = long_command(&line).is_some();

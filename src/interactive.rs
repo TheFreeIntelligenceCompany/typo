@@ -5965,6 +5965,8 @@ pub fn run(
         println!(" {notice}");
     }
     #[cfg(any(unix, windows))]
+    freepi::tell_cut_off(&agent, fullscreen);
+    #[cfg(any(unix, windows))]
     let mut dream_tips = crate::freepi::dream::Suggestions::default();
     let mut last_journal_tick = std::time::Instant::now();
     // The message held back because its `@path` names no file; sent if submitted again.

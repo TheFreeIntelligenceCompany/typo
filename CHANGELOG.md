@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: if Typo is killed while `/undo` restores files, the next start in that folder says so.** `/undo back` then puts every file back as it was, also from a new session.
 - **Fixed: `/journal` knows what you took back with `/undo`,** so it no longer tells you to commit it.
 - **Fixed: the model knows what your `/workflow run` did,** also when it failed or you stopped it. The report is saved in the conversation and shown again by `/resume`.
 - **Fixed: when Typo's output cannot be written, as on a full disk, it says so in one line** and ends with exit code 1 instead of crashing.

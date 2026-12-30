@@ -537,6 +537,19 @@ fn tell_skipped(agent: &Agent, fullscreen: bool, result: Result<(), String>) {
     }
 }
 
+const CUT_OFF: &str = "The last undo in this folder was cut off before its end, so some files are from before it and some from after it.";
+const PUT_BACK: &str = "/undo back puts every file back as it was before that undo.";
+
+/// At the start: an undo that a kill or a power loss cut off, and how to put the files back.
+pub(super) fn tell_cut_off(agent: &Agent, fullscreen: bool) {
+    if checkpoints::cut_off(&agent.settings.shell.cwd) {
+        let first = checkpoint_session(agent).err().map_or_else(String::new, |needs| {
+            format!("{} Then ", needs.to_string().trim_start_matches("Can't undo: earlier changes were not saved. "))
+        });
+        emit_notice(fullscreen, format!("{CUT_OFF} {first}{PUT_BACK}"));
+    }
+}
+
 /// Why the last checkpoint could not be made, empty once one was.
 static SKIPPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -606,8 +619,10 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         return Ok(gone);
     }
     let cwd = &agent.settings.shell.cwd;
+    let cut_off = checkpoints::cut_off(cwd);
     let entries = checkpoints::list(cwd, session)?;
-    if entries.is_empty() {
+    let mut earlier = checkpoints::recoveries(cwd, session)?;
+    if entries.is_empty() && !cut_off {
         if let Ok(skipped) = SKIPPED.lock()
             && !skipped.is_empty()
         {
@@ -620,7 +635,6 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     };
     // Newest first, with what the last undo replaced above them and what earlier ones did below.
     let mut shown: Vec<_> = entries.iter().rev().cloned().collect();
-    let mut earlier = checkpoints::recoveries(cwd, session)?;
     if !earlier.is_empty() {
         shown.insert(0, earlier.remove(0));
     }
@@ -641,6 +655,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
                     None => String::new(),
                 };
                 match entry.seq {
+                    checkpoints::BEFORE_LAST_UNDO if cut_off => format!("Before the undo that was cut off  {}{changes}", time(entry)),
                     checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
                     seq if seq > checkpoints::BEFORE_LAST_UNDO => {
                         format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
@@ -657,6 +672,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         format!("Not covered by undo (submodules): {}", names.join(", "))
     });
+    let told = cut_off.then(|| format!("{CUT_OFF} {PUT_BACK}\n")).unwrap_or_default();
     let back = arg.trim().strip_prefix("back").and_then(|rest| match rest.trim() {
         "" => Some(1),
         n => n.parse::<u32>().ok().filter(|&n| n > 0),
@@ -664,7 +680,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let seq = match arg.trim() {
         "list" => {
             return Ok(format!(
-                "File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
+                "{told}File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
                 labels()?.join("\n"),
                 uncovered.map(|line| format!("{line}\n")).unwrap_or_default()
             ));
@@ -674,7 +690,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
             let selected = {
                 // Said here once; the next screen calls it a checkpoint.
-                let mut about = "A checkpoint is how your files were before a message.".to_owned();
+                let mut about = format!("{told}A checkpoint is how your files were before a message.");
                 if let Some(line) = &uncovered {
                     about = format!("{about}\n{line}");
                 }
@@ -713,8 +729,10 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     if confirmation.files.is_empty() {
         return Ok(format!("Nothing was restored. {}", strip_ansi_and_controls(&confirmation.summary, true)));
     }
+    let back = seq == checkpoints::BEFORE_LAST_UNDO;
     let message = format!(
-        "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
+        "{}{}\nThis also replaces your own edits to these files. /undo back brings them back.",
+        if back { "" } else { &told },
         strip_ansi_and_controls(&confirmation.summary, true)
     );
     // With a few files, one can be put back alone, so an edit of the user's own survives.
@@ -726,9 +744,13 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             format!("{what} only {name}")
         }));
     }
+    if cut_off && back {
+        choices.push("Keep the files as they are now".to_owned());
+    }
     let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
     let chosen = select_dialog_with_message(
         &match confirmation.checkpoint.seq {
+            checkpoints::BEFORE_LAST_UNDO if cut_off => "Put the files back as they were before the undo that was cut off?".to_owned(),
             checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
             seq if seq > checkpoints::BEFORE_LAST_UNDO => "Take back an earlier undo?".to_owned(),
             seq => format!("Restore project files to checkpoint #{seq}?"),
@@ -741,6 +763,10 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let only = match chosen.and_then(|chosen| choices.iter().position(|choice| *choice == chosen)) {
         None | Some(0) => return Ok("Undo cancelled.".into()),
         Some(1) => None,
+        Some(index) if index == choices.len() - 1 && cut_off && back => {
+            checkpoints::keep_files(cwd)?;
+            return Ok("The files stay as they are now.".into());
+        }
         Some(index) => Some(confirmation.files[index - 2].as_str()),
     };
     let result = watched("Checking files", |watch| {
@@ -760,6 +786,7 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     } else { format!(
         "{}{} /undo back brings back what this replaced.",
         match result.restored.seq {
+            checkpoints::BEFORE_LAST_UNDO if cut_off => "The files are as they were before the undo that was cut off.".to_owned(),
             checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
             seq if seq > checkpoints::BEFORE_LAST_UNDO => "Took back an earlier undo.".to_owned(),
             seq => format!("Restored checkpoint #{seq}."),

@@ -8,8 +8,7 @@
 ; - A stub returns -E_NOTIMPL from every function and prints a message and returns exit code
 ;   1 from every *_cli function. A caller must treat -E_NOTIMPL as "this part does not
 ;   exist": skip an optional part (extra tools, compaction), refuse a requested one with a
-;   clear error. In particular, when a permission mode other than unrestricted is asked for
-;   and policy_check is not implemented, the agent must refuse to run tools.
+;   clear error.
 ; - To replace an entry, delete its STUB line and write the function with FUNC in the same
 ;   file or in src/<module>_<part>.asm. New functions that other modules need are added
 ;   here, in the section of the module that owns them.
@@ -121,7 +120,6 @@ API cfg_model_level              ; out rax, rdx = level written with the chosen 
 API cfg_provider_name            ; in rdi, rsi = id. out rax, rdx = name in models.json or 0, 0
 API cfg_mode_problem             ; out rax = -E_MSG when a settings file may limit the tools
                                     ; but cannot be understood, else 0
-API cfg_spend_limit              ; in rdi = ARGS*. out rax = 1 when a spending limit is set
 API cfg_model_note               ; out rax, rdx = why a continued session has another model
                                     ; or 0, 0 (told in the terminal only)
 API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest
@@ -232,22 +230,23 @@ API tui_text_width               ; in rdi, rsi = UTF-8. out rax = terminal colum
 
 ; ---- policy (src/policy.asm, wave 2) ----
 API policy_init                  ; in rdi = ARGS*. out rax = 0 / error
-API policy_check                 ; in rdi = TOOLCALL*. out rax = 0 allowed, 1 ask the
-                                    ; user, -E_MSG refused with the reason
-API policy_allow                 ; in rdi = TOOLCALL*, esi = 1 once, 2 for the session,
-                                    ; 3 always: the user's answer
-API policy_hook                  ; run configured hooks. in rdi, rsi = event name, rdx =
-                                    ; payload node, rcx = callback(rdi = context, rsi =
-                                    ; result node), r8 = context. out rax = 0 when none is
-                                    ; configured (no callback), 1 when running
-API policy_spend                 ; after a reply. in rdi = usage node. out rax = 0 go on,
-                                    ; -E_MSG the limit is reached
 API policy_secret_cli            ; typo secret
 API pol_secret_lookup            ; a vault secret. in rdi = ARENA*, rsi, rdx = name. out rax,
                                  ; rdx = value, or rax = 0
 API policy_start                 ; in rdi = TOOLCALL*, rsi = begin, rdx = cancel, ecx = own.
                                  ; out rax = handle, or 0 when .done was called
 API policy_cancel                ; in rdi = handle. out eax = 1 when policy_start's
+; An event callback gets rdi = context, rsi = result node or 0; the function that takes one
+; answers 0 when nothing listens (no callback) and 1 when it will come.
+API pol_problems                 ; what is wrong with the rules, a line each. in rdi = BUF*
+API pol_over_limit               ; may Typo not start a request on its own? out eax = 1
+API pol_hides                    ; is a file kept from grep? in rdi, rsi = absolute path.
+                                 ; out eax
+API pol_serve_load               ; the rules for typo mcp serve. in rdi, rsi = folder, rdx,
+                                 ; rcx = mode of the flag or 0. out rax, rdx = mode
+API pol_serve_check              ; in rdi = TOOLCALL*. out rax = 0 allowed / -E_MSG
+API pol_serve_swap               ; exchange the rules of the server and of its sessions
+API pol_serve_text               ; append the state of the server's rules. in rdi = BUF*
 
 ; ---- context (src/context.asm, wave 2) ----
 API ctx_compact                  ; in rdi, rsi = instructions or 0, rdx = callback(rdi =
@@ -272,6 +271,8 @@ API ctx_recover                  ; in edi = that, rsi = callback; a result: ask 
 API ctx_omit_failed              ; take the failed reply out of the context before a retry
 API ctx_before_settle            ; goal mode. out rax = follow-up custom message or 0
 API ctx_goal_on, ctx_goal_stopped
+API ctx_goal_hold                ; a Deny or the spending limit: no more follow-ups until
+                                    ; the user's next message, which calls it with edi = 0
 API ct_cancel_notice, ct_inject  ; custom messages the next request carries
 API ci_arm                       ; a run settled: plan an idle compaction
 API cw_start                     ; in rdi = PROVREQ*: plan a replay that keeps its cache warm
@@ -343,7 +344,7 @@ API ext_help                     ; in rdi = ARGS*: print the flags extensions ad
                                     ; --help. out rax = 0 / error
 API ext_init                     ; start the host. in rdi = ARGS*. out rax = 0 / error
 API ext_event                    ; in rdi = event node, rsi = callback, rdx = context; as
-                                    ; policy_hook
+                                    ; pol_hides says for callbacks
 
 ; ---- packages (src/packages.asm, wave 4) ----
 API pkg_cli                      ; typo install | remove | uninstall | list | update; the

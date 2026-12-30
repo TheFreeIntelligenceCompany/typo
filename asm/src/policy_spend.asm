@@ -335,6 +335,29 @@ FUNC pol_spend_reset
     mov qword [told_for], 0
     ret
 
+; pol_over_limit: is the limit reached, for requests that Typo starts on its own?  out eax = 1
+; A limit that cannot be read counts as reached.
+FUNC pol_over_limit
+    ENTER 16
+    call limit
+    test rax, rax
+    js .over
+    jz .out
+    movsd [L(0)], xmm0
+    call applies
+    test eax, eax
+    jz .out
+    xor edi, edi
+    call spent
+    xor eax, eax
+    ucomisd xmm0, [L(0)]
+    setae al
+    LEAVE
+.over:
+    mov eax, 1
+.out:
+    LEAVE
+
 ; pol_spend_check: may another request be made?
 ; out rax = 0 go on; -E_MSG stopped, with the words to say
 FUNC pol_spend_check
@@ -405,9 +428,3 @@ FUNC pol_spend_check
     xor edx, edx
 .done:
     LEAVE
-
-; policy_spend: after a reply. The limit is checked before the next request instead.
-; in  rdi = usage node      out rax = 0
-FUNC policy_spend
-    xor eax, eax
-    ret

@@ -603,23 +603,57 @@ def test_serve_options(case):
         both.same("mcp", "serve", *words)
 
 
-def test_serve_what_it_cannot_enforce_is_refused(case):
-    for number, files in enumerate((
-            {".typo/agent/permissions.json": '{"deny":[{"tool":"read"}]}'},
-            {".typo/agent/settings.json": '{"hooks":{"PreToolUse":[{"command":"true"}]}}'},
-            {".typo/agent/settings.json": '{"permissionMode":"bogus"}'})):
-        home = f"{case.root}/{number}"
-        for name, text in files.items():
-            os.makedirs(os.path.dirname(f"{home}/{name}"), exist_ok=True)
-            with open(f"{home}/{name}", "w") as file:
-                file.write(text)
-        client = Client(case, TYPO, home)
-        client.call(1, "write", path="made", content="1")
-        client.call(2, "ls")
-        assert client.reply(1)["result"]["isError"]
-        assert client.reply(2)["result"]["isError"] == (number < 2)
-        client.end()
-        assert not os.path.exists(f"{home}/w/made")
+RULES = ".typo/agent/permissions.json"
+SETTINGS = ".typo/agent/settings.json"
+
+
+def test_serve_rules(case):
+    """Rules, modes and files a rule or the safety floor protects, as the Rust program decides."""
+    for number, (arguments, files) in enumerate((
+            ([], {RULES: '{"deny":[{"tool":"read"}]}'}),
+            ([], {RULES: '{"deny":[{"tool":"read","path":"**/hidden/**"},{"tool":"grep","path":"*.key"}]}'}),
+            ([], {RULES: '{"deny":[{"tool":"bash","command":"echo*"}],"ask":[{"tool":"ls"}],"mode":"ask"}'}),
+            ([], {RULES: '{"allow":[{"tool":"write","path":"**/made"},{"tool":"bash","command":"true"}],"mode":"auto"}'}),
+            (["--permission-mode", "auto"], {RULES: '{"mode":"read-only"}'}),
+            (["--permission-mode", "unrestricted"], {SETTINGS: '{"permissionMode":"bogus"}'}),
+            ([], {SETTINGS: '{"permissionMode":"bogus"}'}),
+            ([], {SETTINGS: '{"permissionMode":"read-only"}'}),
+            ([], {SETTINGS: '{"permissionMode":3}'}),
+            (["--read-only"], {SETTINGS: '{"permissionMode":3}'}),
+            ([], {RULES: '{broken'}),
+            (["--approve"], {"w/.pi/permissions.json": '{"mode":"ask","deny":[{"tool":"find"}]}'}),
+            ([], {"w/.pi/permissions.json": '{"mode":"ask"}'}),
+            ([], {SETTINGS: '{"hooks":{"PreToolUse":[{"command":"exit 2"}]}}'}))):
+        found = []
+        for name, program in (("asm", TYPO), ("rust", RUST)):
+            home = f"{case.root}/{number}/{name}"
+            for path, text in {**files, "w/open.txt": "needle\n", "w/hidden/a": "needle\n", "w/b.key": "needle\n",
+                               ".typo/agent/auth.json": '{"needle":1}'}.items():
+                os.makedirs(os.path.dirname(f"{home}/{path}"), exist_ok=True)
+                with open(f"{home}/{path}", "w") as file:
+                    file.write(text)
+            client = Client(case, program, home, *arguments)
+            client.request(1, "resources/read", uri="typo://permissions")
+            for ident, (tool, words) in enumerate((
+                    ("write", {"path": "made", "content": "1"}), ("ls", {}), ("read", {"path": "open.txt"}),
+                    ("read", {"path": "hidden/a"}), ("grep", {"pattern": "needle", "context": 1}),
+                    ("grep", {"pattern": "needle", "path": home}), ("bash", {"command": "echo made > by-shell"}),
+                    ("bash", {"command": "true"}), ("bash", {"command": "cat ~/.typo/agent/auth.json"}),
+                    ("read", {"path": f"{home}/.typo/agent/auth.json"}), ("find", {"pattern": "*.txt"})), 2):
+                client.call(ident, tool, **words)
+            answers = []
+            for ident in range(1, 13):
+                answer = client.reply(ident)["result"]
+                for block in answer.get("content", []):
+                    # ripgrep names the files of a folder in any order
+                    block["text"] = sorted(block["text"].replace(home, "HOME").split("\n"))
+                answers.append(answer)
+            client.end()
+            answers.append(sorted(os.listdir(f"{home}/w")))
+            answers.append(sorted(client.process.stderr.read().decode().replace(home, "HOME").splitlines()))
+            found.append(answers)
+        for ident, (ours, theirs) in enumerate(zip(*found)):
+            assert ours == theirs, f"{files} {ident}\nasm:  {ours}\nrust: {theirs}"
 
 
 def gone(pid):

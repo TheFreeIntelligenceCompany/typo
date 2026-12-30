@@ -1089,6 +1089,9 @@ PRIV idle
     call str_eq
     test eax, eax
     jz .out
+    call pol_over_limit
+    test eax, eax
+    jnz .out
     mov qword [cc_will], 0
     LSTR rdi, rsi, "idle"
     xor edx, edx

@@ -4,13 +4,13 @@
 %include "inc/typo.inc"
 
 ; src/agent.asm
-API agent_declare, agent_undeclare, agent_permits, ag_tools_dirty
+API agent_declare, agent_undeclare, ag_tools_dirty
 API ag_args, ag_model, ag_think, ag_defs, ag_names, ag_cwd, ag_sets, ag_nsets
 API ag_steer, ag_follow, ag_all_steer, ag_all_follow, ag_auto_compact, ag_auto_retry
-API ag_max_retries, ag_refuse, ag_settings, ag_model_error, ag_busyq, ag_idle
+API ag_max_retries, ag_settings, ag_model_error, ag_busyq, ag_idle
 API a_run, a_req, a_evt, a_q
 API ag_emit, ag_event, ag_clone, ag_queue_event, ag_queue_count, ag_clamp, ag_levels
-API ag_context, ag_level_names, ag_policy, ag_rules_note
+API ag_context, ag_level_names, ag_rules_note
 ; src/agent_prompt.asm
 API ag_sections
 ; src/agent_error.asm

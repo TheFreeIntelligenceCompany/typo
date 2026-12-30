@@ -13,6 +13,9 @@ LIST_ROWS   equ 5
 section .bss
 alignb 16
 tui_busy:        resq 1
+compacting:      resq 1              ; what tui_busy is about
+later:           resq 1              ; /compact waits for the end of the run
+later_text:      resb BUF_size       ; with these instructions
 tui_complete_open: resq 1
 tui_queue:       resb BUF_size      ; rows of queued messages, '\n' ended
 matches:         resb BUF_size      ; command numbers
@@ -399,6 +402,38 @@ PRIV set_busy
     call tui_dirty
     LEAVE
 
+; set_failed: a tool block ended with an error.  in rdi = BLK*
+; What the result of a refusal tells the model is put in words for the user.
+PRIV set_failed
+    ENTER
+    mov rbx, rdi
+    or qword [rbx + BLK.flags], BF_FAILED
+    LSTR rdx, rcx, "The user denied this "
+    LSTR r12, r13, "You denied this, so it did not run."
+    call .begins
+    jnz .denied
+    LSTR rdx, rcx, "Look only is on, so "
+    LSTR r12, r13, "Look only is on, so it did not run. Change that in /permissions."
+    call .begins
+    jz .done
+.denied:
+    or qword [rbx + BLK.flags], BF_DENIED
+    mov qword [rbx + BLK.text + BUF.len], 0
+    lea rdi, [rbx + BLK.text]
+    mov rsi, r12
+    mov rdx, r13
+    call buf_append
+.done:
+    LEAVE
+.begins:
+    sub rsp, 8
+    mov rdi, [rbx + BLK.text + BUF.ptr]
+    mov rsi, [rbx + BLK.text + BUF.len]
+    call str_starts
+    add rsp, 8
+    test eax, eax
+    ret
+
 ; tui_spin: the working line and the queued messages.  in rdi = BUF*, rsi = columns
 FUNC tui_spin
     ENTER
@@ -406,7 +441,7 @@ FUNC tui_spin
     mov r12, rsi
     cmp qword [tui_busy], 0
     je .queue
-    cmp r12, 34
+    cmp r12, 38
     jl .queue
     mov rax, [spin_tick]
     xor edx, edx
@@ -416,7 +451,15 @@ FUNC tui_spin
     lea r13, [spinner]
     add r13, rdx
     mov r14d, 3
-    BFMT rbx, " %c[38;5;86m%s%c[0m %c[38;5;247mWorking%s (Esc to interrupt)%c[0m%c%c", 27, r13, r14, 27, 27, qword [p_dots], 3, 27, 10, 10
+    BFMT rbx, " %c[38;5;86m%s%c[0m %c[38;5;247m", 27, r13, r14, 27, 27
+    cmp qword [compacting], 0
+    jne .compacting
+    BFMT rbx, "Working%s (Esc to interrupt)", qword [p_dots], 3
+    jmp .said
+.compacting:
+    BFMT rbx, `Compacting context \xC2\xB7 Esc to stop`
+.said:
+    BFMT rbx, "%c[0m%c%c", 27, 10, 10
 .queue:
     mov r13, [tui_queue + BUF.ptr]
     mov r14, [tui_queue + BUF.len]
@@ -510,9 +553,7 @@ FUNC tui_on_event
     jmp .done
 .n1:
     IS "agent_end"
-    jz .n2
-    xor edi, edi
-    call set_busy
+    jz .n2                          ; a compaction or a Stop hook may follow: still busy
     mov qword [tui_queue + BUF.len], 0
     mov qword [cur_answer], 0
     mov qword [cur_think], 0
@@ -520,13 +561,20 @@ FUNC tui_on_event
 .n2:
     IS "agent_settled"
     jz .n2b
-    cmp qword [ag_failure + STR.ptr], 0
-    je .done
-    ; the run could not be saved, so it ended without agent_end
     xor edi, edi
     call set_busy
     mov qword [cur_answer], 0
     mov qword [cur_think], 0
+    cmp qword [ag_failure + STR.ptr], 0
+    jne .unsaved
+    lea rdi, [compact_later]
+    cmp qword [later], 0
+    je .done
+    xor esi, esi
+    call loop_defer                 ; the run has to be over first
+    jmp .done
+.unsaved:
+    ; the run could not be saved, so it ended without agent_end
     mov edi, BK_ERROR
     mov rsi, [ag_failure + STR.ptr]
     mov rdx, [ag_failure + STR.len]
@@ -754,7 +802,8 @@ FUNC tui_on_event
     call json_bool
     test eax, eax
     jz .mark
-    or qword [r12 + BLK.flags], BF_FAILED
+    mov rdi, r12
+    call set_failed
 .mark:
     mov rdi, r12
     call tui_block_dirty
@@ -763,23 +812,58 @@ FUNC tui_on_event
 .n7:
     IS "compaction_start"
     jz .n8
-    LSTR rsi, rdx, "Compacting the conversation"
-    mov edi, BK_NOTICE
-    call add_block
+    mov qword [compacting], 1
+    mov edi, 1
+    call set_busy
     jmp .done
 .n8:
     IS "compaction_end"
     jz .n9
+    mov qword [compacting], 0
+    call agent_busy
+    mov edi, eax
+    call set_busy
+    JGET rbx, "result"
+    test rax, rax
+    jnz .compacted
+    JGET rbx, "reason"
+    mov rdi, rax
+    LSTR rsi, rdx, "manual"
+    call json_is
+    test eax, eax
+    jnz .done                       ; said by what asked for it
     JSTR rbx, "errorMessage"
     test rax, rax
-    jz .compacted
+    jz .done
     mov edi, BK_ERROR
     mov rsi, rax
     call add_block
     jmp .done
 .compacted:
-    LSTR rsi, rdx, "Conversation compacted"
+    mov r12, rax
+    JGET r12, "tokensBefore"
+    mov r13, rax
+    JGET r12, "estimatedTokensAfter"
+    mov r14, rax
+    test r13, r13
+    jz .done
+    test r14, r14
+    jz .done
+    mov qword [work + BUF.len], 0
+    lea r12, [work]
+    BFMT r12, "Compacted %s tokens to approximately %s", qword [r13 + JN.ptr], qword [r13 + JN.len], qword [r14 + JN.ptr], qword [r14 + JN.len]
+    mov rdi, r13
+    call json_i64
+    mov r13, rax
+    mov rdi, r14
+    call json_i64
+    cmp rax, r13
+    jl .smaller
+    BFMT r12, "; the summary did not make the context smaller."
+.smaller:
     mov edi, BK_NOTICE
+    mov rsi, [work + BUF.ptr]
+    mov rdx, [work + BUF.len]
     call add_block
     jmp .done
 .n9:
@@ -995,7 +1079,8 @@ FUNC tui_load_session
     call json_bool
     test eax, eax
     jz .next
-    or qword [r12 + BLK.flags], BF_FAILED
+    mov rdi, r12
+    call set_failed
     jmp .next
 .r3:
     IS "bashExecution"
@@ -1413,7 +1498,7 @@ FUNC tui_submit
     xor edx, edx
     cmp qword [tui_busy], 0
     jne .steer
-    call agent_prompt
+    call send
     jmp .sent
 .steer:
     call agent_steer
@@ -1953,20 +2038,77 @@ PRIV stale_all
 .done:
     LEAVE
 
+; compacted: the compaction of /compact is over.  in rsi = result node or 0
 PRIV compacted
     ENTER
     test rsi, rsi
-    jz .done
-    LSTR rsi, rdx, "Conversation compacted"
-    mov edi, BK_NOTICE
+    jnz .queued
+    call ctx_error
+    test rdx, rdx
+    jz .queued
+    mov edi, BK_ERROR
+    mov rsi, rax
     call add_block
+.queued:
+    ; what was typed meanwhile
+    mov qword [work + BUF.len], 0
+    lea rdi, [work]
+    call agent_take_queue
+    cmp qword [work + BUF.len], 0
+    je .done
+    mov rdi, [work + BUF.ptr]
+    mov rsi, [work + BUF.len]
+    call send
+.done:
+    LEAVE
+
+; compact_later: /compact was typed while the model worked
+PRIV compact_later
+    ENTER
+    xor eax, eax
+    xchg rax, [later]
+    test rax, rax
+    jz .done
+    mov rdx, [later_text + BUF.ptr]
+    mov rcx, [later_text + BUF.len]
+    call cmd_compact
+.done:
+    LEAVE
+
+; send: a prompt for the model.  in rdi, rsi = text      out rax = 0 / -E_MSG
+PRIV send
+    ENTER
+    xor edx, edx
+    call agent_prompt
+    test rax, rax
+    js .done
+    mov edi, 1                      ; also while a hook or a compaction goes first
+    call set_busy
+    xor eax, eax
 .done:
     LEAVE
 
 PRIV cmd_compact
     ENTER
-    mov rdi, rdx
-    mov rsi, rcx
+    mov r12, rdx
+    mov r13, rcx
+    call agent_busy
+    test eax, eax
+    jz .now
+    mov qword [later], 1
+    mov qword [later_text + BUF.len], 0
+    lea rdi, [later_text]
+    mov rsi, r12
+    mov rdx, r13
+    call buf_append
+    mov qword [tui_status + BUF.len], 0
+    lea rdi, [tui_status]
+    LSTR rsi, rdx, "The conversation is compacted after this reply."
+    call buf_append
+    jmp .done
+.now:
+    mov rdi, r12
+    mov rsi, r13
     lea rdx, [compacted]
     xor ecx, ecx
     call ctx_compact

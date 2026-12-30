@@ -48,7 +48,6 @@ l_req:      resb PROVREQ_size
 l_auth:     resb AUTH_size
 l_note:     resb BUF_size
 l_tells:    resb 1
-l_told:     resb 1                  ; a refused tool was reported on stderr
 ag_spent:   resq 1                  ; the spending limit stopped a run
 ag_failure: resb STR_size           ; why the last run could not go on: nothing of it was saved
 l_hold:     resq 1                  ; the session is held for the run
@@ -975,6 +974,9 @@ PRIV request
     LEAVE
 .over:
     mov [ag_spent], rdx             ; exit code 3 for the limit itself
+    mov edi, 1
+    call ctx_goal_hold
+    call cw_cancel
     mov qword [l_started], 0
     call time_now_ms
     mov [l_t0], rax
@@ -2140,10 +2142,6 @@ PRIV launch
     test rax, rax
     jz .unknown
     mov [r12 + CALL.set], rdx
-    cmp byte [ag_refuse], 0
-    jne .refused
-    cmp byte [ag_policy], 0
-    je .go
     ; hooks, rules, mode and the user's answer come first
     xor ecx, ecx
     cmp qword [r12 + CALL.set], 0
@@ -2152,11 +2150,6 @@ PRIV launch
     lea rsi, [begin_call]
     lea rdx, [cancel_call]
     call policy_start
-    jmp .started
-.go:
-    lea rdi, [r12 + CALL.tc]
-    call begin_call
-.started:
     test rax, rax
     js .denied
     mov [r12 + CALL.handle], rax
@@ -2168,18 +2161,6 @@ PRIV launch
     jmp .error
 .aborted:
     LSTR rsi, rdx, "Request aborted"
-    jmp .error
-.refused:
-    cmp byte [l_told], 0
-    jne .refusal
-    mov byte [l_told], 1
-    mov rdi, [ag_args]
-    call args_interactive
-    test eax, eax
-    jnz .refusal                    ; the terminal shows the result
-    ERRLN "Typo did not run `%s`: the assembly build cannot enforce a permission mode, permissions.json or hooks yet. To allow it, use --permission-mode unrestricted without them.", qword [r12 + CALL.tc + TOOLCALL.name + STR.ptr], qword [r12 + CALL.tc + TOOLCALL.name + STR.len]
-.refusal:
-    LSTR rsi, rdx, "Tools are disabled: the assembly build cannot enforce a permission mode, permissions.json or hooks yet. Without them, --permission-mode unrestricted allows tools."
     jmp .error
 .unknown:
     mov r13, [r12 + CALL.tc + TOOLCALL.name + STR.ptr]
@@ -2631,6 +2612,15 @@ FUNC agent_prompt
     mov qword [ag_idle], 0
     mov qword [ag_failure + STR.ptr], 0
     call pol_stop_reset
+    mov rdi, r12
+    mov rsi, r13
+    LSTR rdx, rcx, "[loop "
+    call str_starts
+    xor edi, edi
+    test eax, eax
+    jnz .held                       ; a /loop tick is not the user's reply
+    call ctx_goal_hold
+.held:
     lea rdi, [start]
     xor esi, esi
     call loop_defer

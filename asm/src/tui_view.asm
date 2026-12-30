@@ -7,7 +7,7 @@
 %include "src/tui.inc"
 %include "src/policy.inc"
 API pol_dialog_active, pol_dialog_render
-API ag_refuse, pol
+API pol
 
 SHELL_TAIL equ 5
 DIFF_HEAD  equ 10
@@ -336,6 +336,10 @@ PRIV render_tool
     call tui_trunc
     PUT r12, c_reset
 .no_detail:
+    test qword [rbx + BLK.flags], BF_DENIED
+    jz .undenied
+    PUTL r12, {" ", 0xc2, 0xb7, " denied"}
+.undenied:
     test qword [rbx + BLK.flags], BF_RUNNING
     jz .header_end
     PUTL r12, {" ", 0xe2, 0x80, 0xa6}

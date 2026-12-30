@@ -43,6 +43,14 @@ PRIV start
     mov r13, rsi
     mov r14, rdx
     mov [cc_will], rcx
+    test r12d, r12d
+    jz .paid
+    call pol_over_limit             ; the limit stops requests nobody asked for
+    test eax, eax
+    jz .paid
+    mov rax, -E_MSG
+    LEAVE
+.paid:
     LSTR rdi, rsi, "manual"
     cmp r12d, 1
     jb .go

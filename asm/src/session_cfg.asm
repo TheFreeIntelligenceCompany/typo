@@ -375,28 +375,6 @@ FUNC cfg_mode_problem
 .out:
     ret
 
-; cfg_spend_limit: is a spending limit set?  in rdi = ARGS*
-; out rax = 0 no; 1 yes, or a value that cannot be read as an amount
-FUNC cfg_spend_limit
-    sub rsp, 8
-    mov rsi, [rdi + ARGS.spend_limit + STR.len]
-    mov rdi, [rdi + ARGS.spend_limit + STR.ptr]
-    test rdi, rdi
-    jz .setting
-    call args_spend_limit
-    jmp .judge
-.setting:
-    call cfg_settings
-    JGET rax, "sessionSpendLimit"
-    mov rdi, rax
-    call spend_value
-.judge:
-    test rax, rax
-    setnz al
-    movzx eax, al
-    add rsp, 8
-    ret
-
 ; merge_objects: in  rdi = base object, rsi = overrides (both in arena_cfg)
 PRIV merge_objects
     push rbx

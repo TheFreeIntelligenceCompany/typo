@@ -1793,6 +1793,11 @@ PRIV end_notice
     call notice
     LEAVE
 
+; ctx_goal_hold: hold follow-ups back, or let them go on.  in edi = 1 / 0
+FUNC ctx_goal_hold
+    mov [g_stopped], rdi
+    ret
+
 ; ctx_goal_stopped: a run ended without finishing (Esc, an error): the goal stays
 FUNC ctx_goal_stopped
     cmp qword [g_on], 0

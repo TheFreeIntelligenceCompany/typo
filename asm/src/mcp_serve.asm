@@ -1220,115 +1220,6 @@ PRIV direct_done                 ; rdi = context, rsi = result node, edx = 1 for
     mov [sv_error], rax
     ret
 
-; reads_only: a tool that cannot change anything.  in rdi, rsi = name     out eax
-PRIV reads_only
-    lea rdx, [coding_rows]
-    lea rcx, [coding_rows + 4 * 16]
-    jmp in_rows
-
-; rules_exist: are there permissions.json or hooks, which this build cannot enforce?
-; out eax
-PRIV rules_exist
-    ENTER TOOLCALL_size
-    lea rbx, [L(0)]
-    mov rdi, rbx
-    mov esi, TOOLCALL_size
-    call mem_zero
-    mov rax, [sv_cwd]
-    mov [rbx + TOOLCALL.cwd + STR.ptr], rax
-    mov rax, [sv_cwd + 8]
-    mov [rbx + TOOLCALL.cwd + STR.len], rax
-    mov r12, [sv_args]
-    mov r13, [r12 + ARGS.permission_mode + STR.ptr]
-    mov r14, [r12 + ARGS.permission_mode + STR.len]
-    LSTR rax, rdx, "unrestricted"
-    mov [r12 + ARGS.permission_mode + STR.ptr], rax
-    mov [r12 + ARGS.permission_mode + STR.len], rdx
-    mov rdi, r12
-    mov rsi, rbx
-    call agent_permits
-    mov [r12 + ARGS.permission_mode + STR.ptr], r13
-    mov [r12 + ARGS.permission_mode + STR.len], r14
-    cmp rax, 2
-    sete al
-    movzx eax, al
-    LEAVE
-
-; allowed: may a direct call run?  in rbx = TOOLCALL*
-; out eax = 1, or 0 after the refusal was sent
-PRIV allowed
-    ENTER 32
-    mov rdi, [sv_args]
-    mov rsi, rbx
-    call agent_permits
-    test rax, rax
-    jz .yes
-    js .denied
-    cmp rax, 1
-    je .ask
-    ; no policy engine: the mode alone decides only when there is no permissions.json or hook
-    call rules_exist
-    test eax, eax
-    jnz .refuse
-    mov rdi, [rbx + TOOLCALL.name + STR.ptr]
-    mov rsi, [rbx + TOOLCALL.name + STR.len]
-    call reads_only
-    test eax, eax
-    jnz .yes
-    STREQ [sv_mode], [sv_mode + 8], "ask"
-    jz .refuse
-    LSTR r12, r13, "Ask mode is on: Typo asks before edits and commands."
-    call text_reset
-    LSTR rdi, rsi, "Tool `"
-    call text_add
-    mov rdi, [rbx + TOOLCALL.name + STR.ptr]
-    mov rsi, [rbx + TOOLCALL.name + STR.len]
-    call text_add
-    LSTR rdi, rsi, "` blocked in headless MCP mode: "
-    call text_add
-    mov rdi, r12
-    mov rsi, r13
-    call text_add
-    jmp .said
-.refuse:
-    call text_reset
-    LSTR rdi, rsi, "Tool `"
-    call text_add
-    mov rdi, [rbx + TOOLCALL.name + STR.ptr]
-    mov rsi, [rbx + TOOLCALL.name + STR.len]
-    call text_add
-    LSTR rdi, rsi, "` blocked in headless MCP mode: the assembly build cannot enforce this permission mode, permissions.json or hooks yet."
-    call text_add
-    jmp .said
-.ask:
-    call text_reset
-    LSTR rdi, rsi, "Tool `"
-    call text_add
-    mov rdi, [rbx + TOOLCALL.name + STR.ptr]
-    mov rsi, [rbx + TOOLCALL.name + STR.len]
-    call text_add
-    LSTR rdi, rsi, "` blocked in headless MCP mode: it needs the user's approval."
-    call text_add
-.said:
-    ; tool_err builds its own text in sv_text: copy this one first
-    lea rdi, [sv_arena]
-    mov rsi, [sv_text + BUF.ptr]
-    mov rdx, [sv_text + BUF.len]
-    call arena_dup
-    mov rdi, rax
-    mov rsi, rdx
-    call tool_err
-    xor eax, eax
-    LEAVE
-.denied:
-    mov rdi, rax
-    call tool_code
-    xor eax, eax
-    LEAVE
-.yes:
-    mov eax, 1
-    LEAVE
-
 ; do_direct: a coding tool.  in rdi, rsi = name, rdx = arguments node
 PRIV do_direct
     ENTER TOOLCALL_size + 32
@@ -1353,9 +1244,16 @@ PRIV do_direct
     mov [rbx + TOOLCALL.cwd + STR.len], rax
     lea rax, [direct_done]
     mov [rbx + TOOLCALL.done], rax
-    call allowed
-    test eax, eax
-    jz .out
+    ; the rules of this folder decide, also while a session has others in use
+    call pol_serve_swap
+    mov rdi, rbx
+    call pol_serve_check
+    test rax, rax
+    jz .allowed
+    mov rdi, rax
+    call tool_code
+    jmp .out
+.allowed:
     STREQ r12, r13, "bash"
     jz .start
     JGET r14, "background"
@@ -1434,6 +1332,7 @@ PRIV do_direct
     mov rcx, [sv_error]
     call tool_result
 .out:
+    call pol_serve_swap
     LEAVE
 
 ; ---- sessions ----
@@ -2600,27 +2499,6 @@ PRIV models
     mov rax, rbx
     LEAVE
 
-; mode_label: the screen name of the mode in force.  out rax, rdx
-PRIV mode_label
-    ENTER
-    STREQ [sv_mode], [sv_mode + 8], "ask"
-    jnz .ask
-    STREQ [sv_mode], [sv_mode + 8], "auto"
-    jnz .auto
-    STREQ [sv_mode], [sv_mode + 8], "read-only"
-    jnz .read_only
-    LSTR rax, rdx, "Run freely (unrestricted)"
-    LEAVE
-.ask:
-    LSTR rax, rdx, "Ask me first (ask)"
-    LEAVE
-.auto:
-    LSTR rax, rdx, "Ask when risky (auto)"
-    LEAVE
-.read_only:
-    LSTR rax, rdx, "Look only (read-only)"
-    LEAVE
-
 ; contents: reply {"contents":[{uri, mimeType, text}]}.  in rdi, rsi = uri, rdx, rcx =
 ; mime type, r8, r9 = text
 PRIV contents
@@ -2705,9 +2583,6 @@ PRIV do_read_resource            ; rdi = params or 0
 .permissions:
     STREQ r12, r13, "typo://permissions"
     jz .session
-    call mode_label
-    mov r14, rax
-    mov r15, rdx
     mov qword [sv_tmp + BUF.len], 0
 %macro PUT 2
     mov rsi, %1
@@ -2715,19 +2590,10 @@ PRIV do_read_resource            ; rdi = params or 0
     lea rdi, [sv_tmp]
     call buf_append
 %endmacro
-    LSTR rsi, rdx, "Permission mode: "
-    PUT rsi, rdx
-    PUT r14, r15
-    call rules_exist
-    test eax, eax
-    jnz .unenforced
-    LSTR rsi, rdx, {10, "Classifier model: auto (first available classifier) (threshold 85%)", 10, "Rules: 0 deny, 0 allow, 0 ask", 10, "Allowed until you exit: nothing."}
-    PUT rsi, rdx
-    jmp .summary
-.unenforced:
-    LSTR rsi, rdx, {10, "permissions.json or hooks are configured. The assembly build cannot enforce them yet, so direct tools are refused."}
-    PUT rsi, rdx
-.summary:
+    call pol_serve_swap
+    lea rdi, [sv_tmp]
+    call pol_serve_text
+    call pol_serve_swap
     lea rdi, [sv_arena]
     mov rsi, [sv_tmp + BUF.ptr]
     mov rdx, [sv_tmp + BUF.len]
@@ -3395,29 +3261,29 @@ PRIV next_request
 
 ; ---- the server ----
 
-; the mode in force: the option, else settings.json, else unrestricted
+; find_mode: the rules of this folder and the mode in force
 PRIV find_mode
-    ENTER
-    cmp qword [sv_mode + 8], 0
-    jne .out
-    call cfg_settings
-    mov rdi, rax
-    LSTR rsi, rdx, "permissionMode"
-    call json_get_str
-    test rax, rax
-    jz .default
-    mov rdi, rax
-    mov rsi, rdx
-    call args_permission_mode
-    test rax, rax
-    jz .default
-    jmp .set
-.default:
-    LSTR rax, rdx, "unrestricted"
-.set:
+    ENTER BUF_size + 8
+    mov rdi, [sv_cwd]
+    mov rsi, [sv_cwd + 8]
+    mov rdx, [sv_mode]
+    mov rcx, [sv_mode + 8]
+    call pol_serve_load
     mov [sv_mode], rax
     mov [sv_mode + 8], rdx
-.out:
+    lea rbx, [L(0)]
+    mov rdi, rbx
+    mov esi, BUF_size
+    call mem_zero
+    mov rdi, rbx
+    call pol_problems
+    cmp qword [rbx + BUF.len], 0
+    je .quiet
+    ERRLN "%s", qword [rbx + BUF.ptr], qword [rbx + BUF.len]
+.quiet:
+    mov rdi, rbx
+    call buf_free
+    call pol_serve_swap
     LEAVE
 
 ; mcs_serve: in rdi = STR array of the words after "serve", rsi = count    out eax

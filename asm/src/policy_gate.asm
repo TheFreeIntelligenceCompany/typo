@@ -788,14 +788,16 @@ FUNC pol_gate_answer
     jz .deny
     cmp r12, 2
     jne .run
-    mov rdi, r13
-    mov esi, 2
-    call policy_allow
+    mov rdi, [r13 + TOOLCALL.name + STR.ptr]
+    mov rsi, [r13 + TOOLCALL.name + STR.len]
+    call pol_session_add
 .run:
     mov rdi, rbx
     call run
     LEAVE
 .deny:
+    mov edi, 1
+    call ctx_goal_hold
     xor eax, eax
     mov [L(0)], rax
     mov [L(8)], rax
@@ -902,4 +904,46 @@ FUNC pol_notify
     LEAVE
 .stderr:
     ERRLN "%s", r12, r13
+    LEAVE
+
+; pol_serve_check: the verdict on a call of an MCP client, whom nobody can ask.
+; in  rdi = TOOLCALL*      out rax = 0 allowed / -E_MSG refused
+FUNC pol_serve_check
+    ENTER
+    mov r12, rdi
+    lea rdi, [arena_tmp]
+    call arena_mark
+    mov r14, rax
+    mov r15, rdx
+    lea rdi, [pol_tmp]
+    call arena_reset
+    mov rdi, [r12 + TOOLCALL.name + STR.ptr]
+    mov rsi, [r12 + TOOLCALL.name + STR.len]
+    mov rdx, [r12 + TOOLCALL.args]
+    mov ecx, 1
+    call pol_evaluate
+    xor ebx, ebx
+    cmp eax, V_ALLOW
+    je .out
+    cmp eax, V_DENY
+    jne .ask
+    ERRF "%s", qword [pol_said + STR.ptr], qword [pol_said + STR.len]
+    jmp .refused
+.ask:
+    cmp eax, V_ASK
+    jne .classify
+    ERRF "Tool `%s` blocked in headless MCP mode: %s", qword [r12 + TOOLCALL.name + STR.ptr], qword [r12 + TOOLCALL.name + STR.len], qword [pol_said + STR.ptr], qword [pol_said + STR.len]
+    jmp .refused
+.classify:
+    lea r13, [no_classifier]
+    mov ebx, no_classifier_len
+    ERRF "Tool `%s` blocked in headless MCP mode (fail-closed): No System-1 classifier available (%s)", qword [r12 + TOOLCALL.name + STR.ptr], qword [r12 + TOOLCALL.name + STR.len], r13, rbx
+.refused:
+    mov rbx, rax
+.out:
+    lea rdi, [arena_tmp]
+    mov rsi, r14
+    mov rdx, r15
+    call arena_release
+    mov rax, rbx
     LEAVE

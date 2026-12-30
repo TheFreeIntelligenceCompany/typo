@@ -22,6 +22,8 @@ struc SEA
     .outb    resb BUF_size      ; grep: the unparsed line; find: everything
     .errb    resb BUF_size
     .matches resb BUF_size      ; MATCH rows
+    .seen    resb BUF_size      ; grep: the file last asked about
+    .hidden  resq 1             ; and whether it is kept from the model
 endstruc
 struc MATCH
     .path    resb STR_size
@@ -1151,9 +1153,29 @@ PRIV one_line
 .named:
     mov rdi, [v_one_line_path + BUF.ptr]
     mov rsi, [v_one_line_path + BUF.len]
+    mov rdx, [rbx + SEA.seen + BUF.ptr]
+    mov rcx, [rbx + SEA.seen + BUF.len]
+    call str_eq
+    test eax, eax
+    jnz .asked
+    mov qword [rbx + SEA.seen + BUF.len], 0
+    lea rdi, [rbx + SEA.seen]
+    mov rsi, [v_one_line_path + BUF.ptr]
+    mov rdx, [v_one_line_path + BUF.len]
+    call buf_append
+    mov rdi, [v_one_line_path + BUF.ptr]
+    mov rsi, [v_one_line_path + BUF.len]
     call tool_cred_path
     test eax, eax
-    jnz .release
+    jnz .answer
+    mov rdi, [v_one_line_path + BUF.ptr]
+    mov rsi, [v_one_line_path + BUF.len]
+    call pol_hides                  ; a deny rule protects it
+.answer:
+    mov [rbx + SEA.hidden], rax
+.asked:
+    cmp dword [rbx + SEA.hidden], 0
+    jne .release
     inc qword [rbx + SEA.count]
     JGET r12, "line_number"
     test rax, rax
@@ -1321,6 +1343,8 @@ PRIV settle
     lea rdi, [rbx + SEA.errb]
     call buf_free
     lea rdi, [rbx + SEA.matches]
+    call buf_free
+    lea rdi, [rbx + SEA.seen]
     call buf_free
     pop rsi
     pop rsi

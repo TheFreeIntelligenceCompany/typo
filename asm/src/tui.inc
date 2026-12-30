@@ -24,6 +24,7 @@ BK_ERROR   equ 6
 BK_SHELL   equ 7
 BF_RUNNING equ 1
 BF_FAILED  equ 2
+BF_DENIED  equ 8              ; the user, or Look only
 BF_GONE    equ 4                ; drawn as nothing
 
 ; for tui_wrap

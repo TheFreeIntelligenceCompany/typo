@@ -94,9 +94,10 @@ PRIV approvals
     BFMT rbx, ". Take one back with /permissions forget %s.", qword [rax], qword [rax + 8]
     LEAVE
 
-; summary: append the state of the rules and the manual.  in rbx = BUF*
-PRIV summary
+; pol_serve_text: append the state of the rules (format_summary).  in rdi = BUF*
+FUNC pol_serve_text
     ENTER 16
+    mov rbx, rdi
     BFMT rbx, "Permission mode: "
     mov rdi, [pol + POL.mode]
     call named
@@ -140,6 +141,13 @@ PRIV summary
     mov esi, 10
     call buf_byte
     call approvals
+    LEAVE
+
+; summary: that and the manual.  in rbx = BUF*
+PRIV summary
+    ENTER
+    mov rdi, rbx
+    call pol_serve_text
     BFMT rbx, `\n\n`
     mov rdi, rbx
     lea rsi, [manual]

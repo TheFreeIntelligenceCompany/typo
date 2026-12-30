@@ -41,8 +41,6 @@ ag_auto_retry:  resb 1
 alignb 8
 perm_note:      resb BUF_size
 ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
-ag_refuse:      resb 1              ; every tool is refused (not set now that rules are enforced)
-ag_policy:      resb 1              ; tool calls go through policy_start
 ag_tools_dirty: resb 1              ; the declarations changed since the last system message
 
 section .rodata
@@ -994,30 +992,10 @@ PRIV setting_enabled
     call json_bool
     LEAVE
 
-; rules_file: is there a permissions.json in a folder?
-; in  rdi, rsi = folder, rdx, rcx = name      out eax = 1 when there is
-PRIV rules_file
-    ENTER
-    mov r8, rcx
-    mov rcx, rdx
-    mov rdx, rsi
-    mov rsi, rdi
-    lea rdi, [arena_perm]
-    call path_join
-    mov rdi, rax
-    mov rsi, rdx
-    call file_kind
-    test eax, eax
-    setnz al
-    movzx eax, al
-    LEAVE
-
 ; permission: load the permission mode, rules and hooks (module "policy").
 ; ag_rules_note = what to tell the user about them, or 0.
 PRIV permission
     ENTER
-    mov byte [ag_refuse], 0
-    mov byte [ag_policy], 1
     mov rdi, [ag_args]
     call policy_init
     call pol_session_start
@@ -1307,52 +1285,4 @@ FUNC agent_undeclare
 .swap:
     mov [ag_defs], r14
 .out:
-    LEAVE
-
-; agent_permits: may a tool call that no run makes (typo mcp serve) be carried out, under
-; the permission settings these arguments give? The agent's own state is left as it was.
-; in  rdi = ARGS*, rsi = TOOLCALL*      out rax = 0 allowed, 1 it needs the user's
-; approval, 2 this build cannot enforce what was asked for, negative = refused (error)
-FUNC agent_permits
-    ENTER 64
-    mov r12, rsi
-    mov rax, [ag_args]
-    mov [L(0)], rax
-    mov rax, [ag_cwd + STR.ptr]
-    mov [L(8)], rax
-    mov rax, [ag_cwd + STR.len]
-    mov [L(16)], rax
-    mov rax, [ag_settings]
-    mov [L(24)], rax
-    movzx eax, word [ag_refuse]     ; ag_refuse and ag_policy
-    mov [L(32)], rax
-    mov [ag_args], rdi
-    mov rax, [r12 + TOOLCALL.cwd + STR.ptr]
-    mov [ag_cwd + STR.ptr], rax
-    mov rax, [r12 + TOOLCALL.cwd + STR.len]
-    mov [ag_cwd + STR.len], rax
-    call cfg_settings
-    mov [ag_settings], rax
-    call permission
-    mov ebx, 2
-    cmp byte [ag_refuse], 0
-    jne .restore
-    xor ebx, ebx
-    cmp byte [ag_policy], 0
-    je .restore
-    mov rdi, r12
-    call policy_check
-    mov rbx, rax
-.restore:
-    mov rax, [L(0)]
-    mov [ag_args], rax
-    mov rax, [L(8)]
-    mov [ag_cwd + STR.ptr], rax
-    mov rax, [L(16)]
-    mov [ag_cwd + STR.len], rax
-    mov rax, [L(24)]
-    mov [ag_settings], rax
-    mov eax, [L(32)]
-    mov [ag_refuse], ax
-    mov rax, rbx
     LEAVE

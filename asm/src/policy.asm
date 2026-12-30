@@ -7,12 +7,13 @@ API scfg_cwd
 
 section .bss
 alignb 8
-pol:            resb POL_size
 pol_said:       resb STR_size       ; why the last verdict was not "allow"
 pol_cause:      resq 1              ; CAUSE_* of a question
 pol_override:   resq 1              ; mode chosen with /permissions + 1, 0 none
 pol_loaded:     resq 1
-arena_pol:      resb ARENA_size     ; what the loaded rules are made of
+pol:            resb POL_size
+arena_pol:      resb ARENA_size     ; what the loaded rules are made of; follows pol
+other:          resb POL_size + ARENA_size  ; the rules that are not in use (typo mcp serve)
 arena_keep:     resb ARENA_size     ; what lives as long as the process
 tmp_text:       resb BUF_size
 
@@ -1340,49 +1341,107 @@ FUNC pol_evaluate
     mov eax, V_DENY
     LEAVE
 
-; policy_check: the verdict on a call without asking anyone. The gate (policy_gate.asm) is
-; what runs a call; this is the answer for those that only want to know.
-; in  rdi = TOOLCALL*      out rax = 0 allowed, 1 ask the user, -E_MSG refused
-FUNC policy_check
-    ENTER
+; pol_hides: does a deny rule keep a file from being read or searched?  grep over a folder
+; asks this about each file it finds, because the call itself only names the folder.
+; in  rdi, rsi = absolute path      out eax = 1 / 0
+FUNC pol_hides
+    ENTER 32
     mov r12, rdi
+    mov r13, rsi
+    xor eax, eax
+    mov r14, [pol + POL.deny + BUF.ptr]
+    mov r15, [pol + POL.deny + BUF.len]
+    test r15, r15
+    jz .out
+    add r15, r14
     lea rdi, [arena_tmp]
     call arena_mark
-    mov r14, rax
-    mov r15, rdx
+    mov [L(0)], rax
+    mov [L(8)], rdx
     lea rdi, [pol_tmp]
     call arena_reset
-    mov rdi, [r12 + TOOLCALL.name + STR.ptr]
-    mov rsi, [r12 + TOOLCALL.name + STR.len]
-    mov rdx, [r12 + TOOLCALL.args]
-    mov ecx, 1
-    call pol_evaluate
+    lea rdi, [pol_tmp]
+    call json_new_obj
+    mov rbx, rax
+    lea rdi, [pol_tmp]
+    mov rsi, rbx
+    LSTR rdx, rcx, "path"
+    mov r8, r12
+    mov r9, r13
+    call json_set_str
+.rule:
+    cmp qword [r14 + PRULE.path + STR.ptr], 0
+    je .next
+    LSTR rsi, rdx, "read"
+    call .covers
+    jnz .done
+    LSTR rsi, rdx, "grep"
+    call .covers
+    jnz .done
+.next:
+    add r14, PRULE_size
+    xor eax, eax
+    cmp r14, r15
+    jb .rule
+.done:
     mov ebx, eax
-    xor r13d, r13d
-    cmp eax, V_ALLOW
-    je .out
-    mov r13d, 1
-    cmp eax, V_DENY
-    jne .out
-    ERRF "%s", qword [pol_said + STR.ptr], qword [pol_said + STR.len]
-    mov r13, rax
-.out:
     lea rdi, [arena_tmp]
-    mov rsi, r14
-    mov rdx, r15
+    mov rsi, [L(0)]
+    mov rdx, [L(8)]
     call arena_release
-    mov rax, r13
-    LEAVE
-
-; policy_allow: the user's yes.  in rdi = TOOLCALL*, esi = 1 once, 2 for the session,
-; 3 always (which the question of Typo does not offer)
-FUNC policy_allow
-    cmp esi, 1
-    je .out
-    mov rsi, [rdi + TOOLCALL.name + STR.len]
-    mov rdi, [rdi + TOOLCALL.name + STR.ptr]
-    jmp pol_session_add
+    mov eax, ebx
 .out:
+    LEAVE
+.covers:
+    sub rsp, 8
+    mov rdi, r14
+    mov rcx, rbx
+    xor r8d, r8d
+    call pol_rule_matches
+    add rsp, 8
+    test eax, eax
     ret
+
+; pol_serve_swap: exchange the rules in use with the others. typo mcp serve decides about its
+; own calls with the rules of its folder, while a session may have been opened elsewhere.
+FUNC pol_serve_swap
+    mov ecx, (POL_size + ARENA_size) / 8
+.next:
+    mov rax, [pol + rcx * 8 - 8]
+    xchg rax, [other + rcx * 8 - 8]
+    mov [pol + rcx * 8 - 8], rax
+    dec ecx
+    jnz .next
+    ret
+
+; pol_serve_load: the rules for the calls that typo mcp serve runs itself. A mode on the
+; command line replaces every other one (server.rs). They are in use when this returns.
+; in  rdi, rsi = folder, rdx, rcx = mode of the flag, or 0      out rax, rdx = mode
+FUNC pol_serve_load
+    ENTER
+    mov r12, rdx
+    mov r13, rcx
+    mov rbx, rdi
+    mov r14, rsi
+    call cfg_trusted
+    mov r8d, eax
+    mov rdi, rbx
+    mov rsi, r14
+    xor edx, edx
+    xor ecx, ecx
+    call pol_load
+    test r12, r12
+    jz .mode
+    mov qword [pol + POL.unreadable + STR.ptr], 0
+    mov rdi, r12
+    mov rsi, r13
+    call pol_parse_mode
+    mov [pol + POL.mode], rax
+.mode:
+    mov rax, [pol + POL.mode]
+    shl rax, 4
+    mov rdx, [mode_values + rax + 8]
+    mov rax, [mode_values + rax]
+    LEAVE
 
 section .text

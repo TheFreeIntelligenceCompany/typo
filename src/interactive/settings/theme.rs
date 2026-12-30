@@ -53,6 +53,20 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     names
 }
 
+/// The names and descriptions `/theme ` completes: those of the picker, the one in use first.
+pub(crate) fn completion_themes(agent: &Agent) -> Vec<(String, String)> {
+    let current = agent.extension_commands().active_theme().or_else(|| agent.settings.theme.clone());
+    let mut names = available_themes(agent);
+    names.sort_by_key(|name| current.as_deref() != Some(name.as_str()));
+    names
+        .into_iter()
+        .map(|name| {
+            let about = builtin_description(&name).unwrap_or("Custom theme").to_owned();
+            (name, about)
+        })
+        .collect()
+}
+
 /// One line per theme, the same on first run and in `/theme`.
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {

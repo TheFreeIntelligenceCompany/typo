@@ -44,6 +44,8 @@ pub fn attachments(files: &[String]) -> Result<(String, Vec<JsonValue>), Error> 
             .into());
         }
         if bytes.is_empty() {
+            // Pi skips it too. The person is told, so they do not think the path was wrong.
+            eprintln!("Warning: {} is empty and was not attached.", path.display());
             continue;
         }
         if let Some(mime) = image::mime(&bytes) {

@@ -599,7 +599,7 @@ impl WorkflowSpec {
             } else {
                 format!(" [{}]", meta.join(", "))
             };
-            let preview: String = s.prompt.lines().next().unwrap_or("").chars().take(72).collect();
+            let preview = shortened(&s.prompt, 72);
             out.push_str(&format!("\n    - {} ({deps}){meta_str}: {preview}", s.id));
         }
         out
@@ -702,12 +702,22 @@ impl WorkflowRun {
             if let Some(err) = &s.error {
                 out.push_str(&format!(" — error: {err}"));
             } else if !s.output.is_empty() {
-                let first: String = s.output.lines().next().unwrap_or("").chars().take(120).collect();
+                let first = shortened(&s.output, 120);
                 out.push_str(&format!(" — {first}"));
             }
         }
         out
     }
+}
+
+/// The first line, up to `max` characters, ending in `…` when anything was left out.
+fn shortened(text: &str, max: usize) -> String {
+    let text = text.trim();
+    let mut short: String = text.lines().next().unwrap_or("").chars().take(max).collect();
+    if short.len() < text.len() {
+        short.push('…');
+    }
+    short
 }
 
 const MAX_INTERPOLATED_STEP_CHARS: usize = 16_384;
@@ -728,9 +738,19 @@ fn placeholders(template: &str) -> impl Iterator<Item = &str> {
     template.split_inclusive("}}").filter_map(|part| part.strip_suffix("}}")?.rsplit_once("{{")).map(|(_, key)| key.trim())
 }
 
-/// The `key=value` words after `/workflow run`; `None` when one has no `=`.
-pub(crate) fn parse_inputs(words: &[String]) -> Option<BTreeMap<String, String>> {
-    words.iter().map(|w| w.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect()
+/// The `key=value` words after `/workflow run`. A word without `=` is refused by name, with the
+/// quoting that was probably meant; `key` is the input to suggest when none was typed.
+pub(crate) fn parse_inputs(words: &[String], key: &str) -> Result<BTreeMap<String, String>, String> {
+    let Some(at) = words.iter().position(|w| !w.contains('=')) else {
+        return Ok(words.iter().filter_map(|w| w.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect());
+    };
+    // The words before the first refused one all have a `=`: the last of them was cut at a space.
+    let (key, mut value) = match words[..at].last().and_then(|w| w.split_once('=')) {
+        Some((key, start)) => (key, vec![start]),
+        None => (key, vec![]),
+    };
+    value.extend(words[at..].iter().map(String::as_str).take_while(|w| !w.contains('=')));
+    Err(format!("\"{}\" is not key=value. Put quotes around a value with spaces: {key}=\"{}\"", words[at], value.join(" ")))
 }
 
 /// A mistyped input name would leave the default in place without a word.
@@ -2032,8 +2052,16 @@ mod tests {
         for known in ["word", "extra"] {
             assert!(prepare_run(&spec, &given(known), None, &dir).is_ok());
         }
-        assert_eq!(parse_inputs(&["hello".to_owned()]), None);
-        assert_eq!(parse_inputs(&["a=b=c".to_owned()]), Some(BTreeMap::from([("a".to_owned(), "b=c".to_owned())])));
+        let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(
+            parse_inputs(&words("topic=my cat"), "goal").unwrap_err(),
+            "\"cat\" is not key=value. Put quotes around a value with spaces: topic=\"my cat\""
+        );
+        assert!(parse_inputs(&words("add a page"), "goal").unwrap_err().ends_with("goal=\"add a page\""));
+        assert_eq!(parse_inputs(&words("a=b=c"), "goal"), Ok(BTreeMap::from([("a".to_owned(), "b=c".to_owned())])));
+        assert_eq!(shortened("short", 5), "short");
+        assert_eq!(shortened("longer", 5), "longe…");
+        assert_eq!(shortened("one\ntwo", 5), "one…");
         let _ = fs::remove_dir_all(&dir);
     }
 

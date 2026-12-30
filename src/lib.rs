@@ -797,10 +797,14 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         eprintln!("Warning: {message}");
     }
     if json_mode {
-        sink.emit(match &agent.session {
+        let header = sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
             None => session::memory_header(args.session_id.as_deref())?,
-        })?
+        });
+        if sink.reader_gone() {
+            return Ok(());
+        }
+        header?
     }
     let started = agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
@@ -948,6 +952,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             agent.close_claude();
             std::process::exit(128 + signal);
         }
+    }
+    // `--mode json | head -1`: the run stopped because nobody reads it, and it was cleaned up.
+    if sink.reader_gone() {
+        return Ok(());
     }
     result
 }

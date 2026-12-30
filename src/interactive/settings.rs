@@ -3,6 +3,7 @@
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
 //! The install telemetry preference is stored locally.
 mod theme;
+pub(crate) use theme::completion_themes;
 
 use super::{Agent, Error, Events};
 use crate::session_picker::{

@@ -272,6 +272,7 @@ pub struct Catalog {
     /// The provider in use: its model comes first when several share an id.
     provider: String,
     thinking: Vec<&'static str>,
+    themes: Vec<(String, String)>,
     agents: Vec<(String, String)>,
     coordinators: Vec<(String, String)>,
     models: std::cell::OnceCell<Vec<Value>>,
@@ -379,6 +380,8 @@ impl Catalog {
             cwd: agent.settings.shell.cwd.clone(),
             registry: Some(agent.prompt_resources.providers.clone()),
             thinking: crate::thinking::available(&agent.model_description()),
+            #[cfg(any(unix, windows))]
+            themes: crate::interactive::settings::completion_themes(agent),
             agents: agent
                 .prompt_resources
                 .agents
@@ -577,13 +580,10 @@ impl Catalog {
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
                 "theme" if !prefix.contains('/') => ranked(
-                    crate::canvas::CURATED_THEMES
-                        .iter()
-                        .map(|&(id, _, desc)| (id, desc))
-                        .chain([("dark", "Classic dark palette"), ("light", "Classic light palette")]),
+                    &self.themes,
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
-                    |(id, desc)| object! {value: id, label: id, description: desc},
+                    |(id, desc)| object! {value: id.as_str(), label: id.as_str(), description: desc.as_str()},
                 ),
                 "thinking" => ranked(
                     &self.thinking,
@@ -1458,6 +1458,14 @@ mod tests {
         // A built-in comes before a skill that also matches.
         menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
         assert_eq!(menu.result["items"][0]["value"], "theme");
+    }
+
+    #[test]
+    fn theme_completion_offers_the_loaded_themes_in_their_order() {
+        let theme = |name: &str| (name.to_owned(), "Custom theme".to_owned());
+        let catalog = Catalog { limit: 5, themes: vec![theme("projtheme"), theme("obsidian")], ..Catalog::default() };
+        assert_eq!(catalog.slash("/theme ")["items"][0]["value"], "projtheme");
+        assert_eq!(catalog.slash("/theme proj")["items"][0]["value"], "projtheme");
     }
 
     #[test]

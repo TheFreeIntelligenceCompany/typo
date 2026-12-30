@@ -551,6 +551,8 @@ impl Panel {
         let picked = &mut self.picked[self.section as usize];
         match items.iter().position(|i| i.id == *picked) {
             Some(i) => self.index = i,
+            // A page with no list keeps its place in the text.
+            None if items.is_empty() && picked.is_empty() => self.index = 0,
             None => {
                 self.index = if picked.is_empty() { 0 } else { self.index.min(items.len().saturating_sub(1)) };
                 // Its detail left with it.
@@ -1018,7 +1020,15 @@ pub(crate) fn type_into(text: &mut String, term: &mut Terminal, key: Key) -> Res
 
 #[cfg(test)]
 mod shared_keys {
-    use super::{Key, Step, pasted_message, step};
+    use super::{Key, Panel, Section, Step, pasted_message, step};
+
+    #[test]
+    fn a_page_with_no_list_stays_where_it_was_scrolled() {
+        let mut panel = Panel::new(Section::ALL[3], crate::interactive::tasks::TaskFilter::All);
+        panel.scroll = 4;
+        panel.follow(&[]);
+        assert_eq!(panel.scroll, 4);
+    }
 
     #[test]
     fn a_pasted_commit_message_keeps_its_lines() {

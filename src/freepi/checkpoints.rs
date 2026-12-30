@@ -1220,7 +1220,7 @@ fn roll_back(
 /// left as it is.
 fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>, blobs: &mut Blobs) -> Result<bool, Error> {
     let target = root.join(relative);
-    let place = |from: &Path| match move_to(from, &target) {
+    let place = |from: &Path| match crate::resources::rename_without_replacing(from, &target) {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
         Err(error) => Err(error),
@@ -1232,7 +1232,8 @@ fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>,
         return Ok(false);
     }
     let aside = target.with_file_name(temp_name(&blobs.token, TEMP_ID.fetch_add(1, Ordering::Relaxed)).replace(".tmp", ASIDE));
-    match move_to(&target, &aside) {
+    // Nobody else uses that name, so this one can be done in one step on every disk.
+    match fs::rename(&target, &aside) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         moved => moved?,
     }
@@ -1244,22 +1245,10 @@ fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>,
     if matches!(done, Ok(true)) {
         // Saved in the project's checkpoints, so nothing is lost with it.
         let _ = fs::remove_file(&aside);
-    } else if move_to(&aside, &target).is_err() {
+    } else if crate::resources::rename_without_replacing(&aside, &target).is_err() {
         return Err(format!("it changed meanwhile. The version from before that is now in {}", aside.display()).into());
     }
     done
-}
-
-/// Rename without replacing anything, also on a disk that cannot promise it.
-fn move_to(from: &Path, to: &Path) -> io::Result<()> {
-    use io::ErrorKind::{AlreadyExists, NotFound, PermissionDenied};
-    match crate::resources::rename_without_replacing(from, to) {
-        Err(error) if !matches!(error.kind(), AlreadyExists | NotFound | PermissionDenied) => match fs::symlink_metadata(to) {
-            Ok(_) => Err(AlreadyExists.into()),
-            Err(_) => fs::rename(from, to),
-        },
-        moved => moved,
-    }
 }
 
 /// `remove_dir` refuses a directory that still holds anything.

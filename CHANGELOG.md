@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: `/undo` never overwrites a file saved at the same moment,** also on Windows and on disks such as USB sticks and network drives.
+
 ## 0.1.57
 
 - **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.

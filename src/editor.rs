@@ -2290,6 +2290,7 @@ impl Editor {
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.paint,
         )?;
+        crate::interactive::transcript::BOX_ROWS.store(frame.rows(), std::sync::atomic::Ordering::Relaxed);
         if ad_seen {
             crate::freepi::ads::banner_drawn();
         }

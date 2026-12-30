@@ -77,6 +77,32 @@ struc TOOLSET
     .cancel      resq 1             ; cancel(rdi = handle)
 endstruc
 
+; One HTTP request through the system curl, for prov_curl. Zero it, then fill in.
+struc CURL
+    .arena       resq 1             ; ARENA* for the response header node
+    .url         resb STR_size
+    .headers     resq 1             ; BUF* of STR rows "Name: value", or 0
+    .body        resb STR_size      ; sent as it is; over 32 KiB through a 0600 file
+    .idle_ms     resq 1             ; longest silence, 0 = no limit
+    .headers_ms  resq 1             ; longest wait for the response headers, 0 = no limit
+    .total_ms    resq 1             ; longest request, 0 = no limit
+    .on_head     resq 1             ; (rdi = context, esi = status, rdx = headers object,
+                                    ;  rcx, r8 = reason), or 0
+    .on_data     resq 1             ; (rdi = context, rsi, rdx = bytes) out eax = 1: enough
+    .on_done     resq 1             ; (rdi = context, rsi = CURLRES*) exactly once, from
+                                    ; the loop, never before prov_curl returns
+    .ctx         resq 1
+endstruc
+struc CURLRES
+    .result      resq 1             ; 0 the transfer ran, -E_CANCELLED, or -E_MSG
+    .status      resq 1             ; HTTP status, 0 when no headers came
+    .exit        resq 1             ; curl's exit code (128 + signal when killed)
+    .received    resq 1             ; 1 when curl wrote anything
+    .stopped     resq 1             ; 1 when on_data asked to stop
+    .msg         resb STR_size      ; for -E_MSG
+    .stderr      resb STR_size      ; trimmed, credentials in URLs hidden
+endstruc
+
 ; ---- session (src/session.asm, wave 1) ----
 API session_main                 ; in rdi = ARGS* already checked by args_check; opens the
                                     ; session and runs the chosen mode. out eax = exit code
@@ -124,8 +150,19 @@ API prov_start                   ; in rdi = PROVREQ*, kept until the last event.
 API prov_message                 ; in rdi = handle. out rax = assistant message node
 API prov_cancel                  ; in rdi = handle: the last event is an error with
                                     ; stopReason "aborted"
-API prov_curl                    ; one HTTP request for any module. in rdi = CURL* (see
-                                    ; src/provider.asm). out rax = handle / error
+API prov_curl                    ; one HTTP request for any module. in rdi = CURL* (copied).
+                                    ; out rax = handle / error
+API prov_curl_cancel             ; in rdi = handle of prov_curl; .on_done still follows
+API prov_usage                   ; in rdi = handle. out rax = the usage node so far (for
+                                    ; message_update), valid until the next event
+API prov_history                 ; Pi messages -> the chat-shaped history the adapters send
+                                    ; (ids repaired, orphan results handled). in rdi = ARENA*,
+                                    ; rsi = messages array, rdx = model node. out rax = array
+; prov_start turns every failure into a final "error" event; it fails itself only when
+; memory is gone. A "start" event comes once the server accepted the request; a request
+; that fails earlier has none. A handle stays usable for prov_message until PROVREQ.arena
+; is reset. A handle of prov2_start must begin with two qwords: the functions that
+; prov_message and prov_cancel call (rdi = handle).
 
 ; ---- tools (src/tools.asm, wave 1) ----
 API tool_definitions             ; in rdi = ARENA*, rsi = array of STR names, rdx = count.

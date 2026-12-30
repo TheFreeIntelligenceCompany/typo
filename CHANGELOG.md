@@ -6,6 +6,7 @@
 - **Fixed: an `ask` rule now asks in Run freely (`unrestricted`) too.** That mode used to skip your `ask` rules. In `-p` and scheduled jobs, where nobody can answer, such a call is refused; change the rule to allow it.
 - **Fixed: in an editor (`typo acp`), the choice for the whole session names what it covers.** For `write` and `edit` it now reads "Allow all file changes for this session".
 - **Fixed: `/panel permissions` says that in Ask me first Typo may answer routine questions from its own agents for you.**
+- **Fixed: when `typo mcp serve` refuses a tool because nobody can approve it, it says how to allow it.** Start it with `--permission-mode unrestricted` or add a rule to `permissions.json`.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

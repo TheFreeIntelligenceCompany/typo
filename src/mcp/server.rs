@@ -21,7 +21,7 @@ use crate::{
     catalog,
     decision,
     events::Events,
-    permissions::{ClassifierVerdict, PermissionMode, PermissionPolicy, PolicyVerdict},
+    permissions::{AskCause, ClassifierVerdict, PermissionMode, PermissionPolicy, PolicyVerdict},
     provider::Cancellation,
     resources::Resources,
     session::Session,
@@ -687,9 +687,7 @@ impl McpServerState {
         match self.policy.evaluate_static(tool_name, args) {
             PolicyVerdict::Allow { .. } => Ok(()),
             PolicyVerdict::Deny { reason } => Err(reason),
-            PolicyVerdict::Ask { reason, .. } => Err(format!(
-                "Tool `{tool_name}` blocked in headless MCP mode: {reason}"
-            )),
+            PolicyVerdict::Ask { reason, cause } => Err(unanswerable(tool_name, &reason, cause)),
             PolicyVerdict::NeedsClassifier => {
                 let default_cls = self
                     .resources
@@ -706,9 +704,7 @@ impl McpServerState {
                     &self.cancel,
                 ) {
                     ClassifierVerdict::AutoApprove { .. } => Ok(()),
-                    ClassifierVerdict::EscalateToAsk { reason } => Err(format!(
-                        "Tool `{tool_name}` blocked in headless MCP mode (fail-closed): {reason}"
-                    )),
+                    ClassifierVerdict::EscalateToAsk { reason } => Err(unanswerable(tool_name, &reason, AskCause::Mode)),
                 }
             }
         }
@@ -1279,6 +1275,12 @@ fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Re
     g.flush()
 }
 
+/// A question no one can answer here, with how to allow the call.
+fn unanswerable(tool_name: &str, reason: &str, cause: AskCause) -> String {
+    let how = crate::permissions::how_to_allow(cause == AskCause::Rule, "start `typo mcp serve --permission-mode unrestricted`");
+    format!("Tool `{tool_name}` did not run: {}. Nobody can approve it here. To allow it, {how}.", reason.trim_end_matches('.'))
+}
+
 fn jsonrpc_result(id: Value, result: Value) -> Value {
     object! { jsonrpc: "2.0", id: id, result: result }
 }
@@ -1315,6 +1317,14 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn a_refusal_nobody_can_lift_says_how_to_allow_the_call() {
+        let by_mode = unanswerable("bash", "Typo asks before commands.", AskCause::Mode);
+        assert_eq!(by_mode, "Tool `bash` did not run: Typo asks before commands. Nobody can approve it here. To allow it, start `typo mcp serve --permission-mode unrestricted` or add a rule to permissions.json.");
+        // The mode does not lift an `ask` rule.
+        assert!(!unanswerable("bash", "x", AskCause::Rule).contains("unrestricted"));
     }
 
     #[test]

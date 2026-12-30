@@ -148,7 +148,12 @@ pub(crate) fn post_cancellable(
     if cancelled() {
         return Err("Login cancelled".into());
     }
-    let mut child = crate::process_env::command("curl")
+    let mut command = crate::process_env::command("curl");
+    // Closing the terminal, or Ctrl+C there, ends everything in Typo's own group: an answer with
+    // a new token must still arrive. It ends by its time limit.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    let mut child = command
         .args([
             "--disable",
             "--silent",

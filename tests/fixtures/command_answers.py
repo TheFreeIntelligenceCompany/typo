@@ -104,7 +104,7 @@ with tempfile.TemporaryDirectory() as folder:
         type_line("/import notes.txt")
         expect("Cannot import notes.txt: not a session file.")
         type_line("say hi")  # there is nothing to export before a message
-        expect("Could not reach")
+        expect("to send your message again")  # not while it still tries again: that would hold the next line
         type_line("/export /nonexistent_zz/a.html")
         expect("Could not save /nonexistent_zz/a.html.")
         assert b"os error" not in plain() and b"Could not export to" not in plain(), plain()

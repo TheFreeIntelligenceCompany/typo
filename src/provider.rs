@@ -1379,6 +1379,7 @@ fn complete_inner(
         let workspace = crate::codex_responses::account_id(&key)
             .ok_or("Failed to extract accountId from token")?;
         let account = socket_key(&workspace, crate::codex_responses::identity(&key), connection.accounts.get(crate::plan_usage::CODEX), &key);
+        stream.retry_after_ms = None;
         let ws = websocket::Options::new(connection, options.cache_session(), &headers, &account)?;
         if let Some(result) = websocket::complete(
             ws,
@@ -1389,6 +1390,7 @@ fn complete_inner(
             stream_hook,
             options.sdk_hooks,
             options.message_start,
+            &mut stream.retry_after_ms,
         )? {
             return Ok(result);
         }

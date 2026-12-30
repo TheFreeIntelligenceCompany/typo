@@ -168,6 +168,7 @@ fn summarize(
         let Some(retry) = retry.as_deref_mut() else {
             return Err(error.into());
         };
+        let error = retry.policy.with_wait(error, stream.retry_after_ms);
         let timp_unknown = stream.timp_unknown;
         let delay = (!cancel.aborted())
             .then(|| retry.policy.delay(attempt, &error))

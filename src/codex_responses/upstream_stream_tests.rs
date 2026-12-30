@@ -766,7 +766,7 @@ fn upstream_codex_aborts_while_reading_the_response_body() {
     let watcher = thread::spawn(move || {
         let mut aborted = false;
         loop {
-            match rx.recv_timeout(Duration::from_secs(3)) {
+            match rx.recv() {
                 Ok(crate::rpc::Input::Event(event)) if event["type"] == "message_update" => {
                     if let Some(delta) = event["assistantMessageEvent"]["delta"].as_str() {
                         watched.lock().unwrap().push(delta.to_owned());

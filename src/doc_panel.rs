@@ -113,6 +113,7 @@ struct Doc {
     /// `None` for text that did not come from a file.
     loaded: Option<Loaded>,
     edited: bool,
+    base: Option<String>,
 }
 
 impl Doc {
@@ -132,6 +133,8 @@ impl Doc {
 
 struct DocPanelState {
     loaded: Option<Loaded>,
+    /// The model's text that the person's edits were made to.
+    base: Option<String>,
     /// The current document holds an edit made by a comment.
     edited: bool,
     /// Every document with comments that something else took the place of, oldest first.
@@ -160,6 +163,7 @@ impl Default for DocPanelState {
     fn default() -> Self {
         Self {
             loaded: None,
+            base: None,
             edited: false,
             kept: Vec::new(),
             notice: None,
@@ -264,7 +268,7 @@ impl DocPanelManager {
         let unsent = set_aside(st);
         let blocks = parse_blocks(&content, &mut st.next_id);
         let shared = SharedDocument { title: title.trim().to_owned(), content, path };
-        show(st, Doc { shared, blocks, loaded: None, edited: false });
+        show(st, Doc { shared, blocks, loaded: None, edited: false, base: None });
         refresh_notice(st, unsent);
         drop(guard);
         self.mark_dirty();
@@ -273,32 +277,50 @@ impl DocPanelManager {
     pub fn update(&self, title: Option<String>, content: String, path: Option<PathBuf>) {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
+        // Text for another file is another document: nothing of the opened file's text, title
+        // or comments goes with it.
+        if let Some(loaded) = &st.loaded
+            && path.as_ref().or_else(|| st.active.as_ref()?.path.as_ref()) != Some(&loaded.path)
+        {
+            drop(guard);
+            let title = title.filter(|t| !t.trim().is_empty()).unwrap_or_else(|| {
+                let name = path.as_deref().and_then(Path::file_name).and_then(|n| n.to_str());
+                name.unwrap_or("Document").to_owned()
+            });
+            return self.open(title, content, path);
+        }
         let next_title = title
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty())
             .or_else(|| st.last.as_ref().map(|d| d.title.clone()))
             .unwrap_or_else(|| "Document".to_owned());
         let next_path = path.or_else(|| st.active.as_ref().and_then(|d| d.path.clone()));
+        let (mut content, mut said) = (content, None);
         if let Some(mut old) = current(st).filter(Doc::unsaved)
             && old.shared.content != content
             // The new text can be the edit and more: then nothing of it is lost.
             && !old.loaded.as_ref().is_some_and(|l| has_edit(&content, &l.disk, &old.shared.content))
         {
-            // A comment still being answered is about the new text.
-            for block in &mut old.blocks {
-                block.comments.retain(|c| c.status != CommentStatus::Replying);
+            if let Some(base) = &old.base
+                && next_path == old.shared.path
+                && let Some(both) = merged(base, &old.shared.content, &content)
+            {
+                st.base = Some(std::mem::replace(&mut content, both));
+                said = Some("Your edit was put into the new text.".to_owned());
+            } else {
+                // A comment still being answered is about the new text.
+                for block in &mut old.blocks {
+                    block.comments.retain(|c| c.status != CommentStatus::Replying);
+                }
+                st.kept.push(old);
+                st.edited = false;
             }
-            st.kept.push(old);
-            st.edited = false;
-        }
-        if st.loaded.as_ref().is_some_and(|l| next_path.as_ref() != Some(&l.path)) {
-            st.loaded = None;
         }
         rewrite(st, &content);
         let doc = SharedDocument { title: next_title, content, path: next_path };
         st.active = Some(doc.clone());
         st.last = Some(doc);
-        refresh_notice(st, None);
+        refresh_notice(st, said);
         drop(guard);
         self.mark_dirty();
     }
@@ -394,6 +416,10 @@ impl DocPanelManager {
     fn load(&self, title: String, content: String, path: PathBuf, cwd: &Path) {
         let mut guard = self.state.lock().unwrap();
         let st = &mut *guard;
+        // The model's new text of this file, which nobody saved yet, when the file changed on disk.
+        let theirs = current(st).filter(|doc| !doc.edited && doc.is_file(&path))
+            .and_then(|doc| merged(&doc.loaded?.disk, &doc.shared.content, &content))
+            .filter(|both| st.loaded.as_ref().is_some_and(|l| l.disk != content) && file_text(both, &content) != content);
         let mut said = set_aside(st);
         let found = st
             .kept
@@ -405,6 +431,21 @@ impl DocPanelManager {
         let doc = match found {
             Some(kept) if kept.unsaved() && kept.loaded.as_ref().is_some_and(|l| l.disk == content) => {
                 Doc { loaded: Some(loaded), ..kept }
+            }
+            Some(mut kept) if kept.unsaved()
+                && let Some(both) = kept.loaded.as_ref().and_then(|l| merged(&l.disk, &kept.shared.content, &content))
+                && file_text(&both, &content) != content =>
+            {
+                said = Some(format!("{} changed on disk. Your edit was put into the new version.", loaded.name));
+                kept.blocks = diff_blocks(kept.blocks, &both, &mut st.next_id);
+                kept.shared.content = both;
+                Doc { loaded: Some(loaded), base: Some(content), ..kept }
+            }
+            other if let Some(both) = theirs.filter(|_| !other.as_ref().is_some_and(Doc::unsaved)) => {
+                said = Some(format!("{} changed on disk. The new text here was put into the new version.", loaded.name));
+                let blocks = diff_blocks(other.map(|k| k.blocks).unwrap_or_default(), &both, &mut st.next_id);
+                let shared = SharedDocument { title: title.trim().to_owned(), content: both, path: Some(path) };
+                Doc { shared, blocks, loaded: Some(loaded), edited: false, base: None }
             }
             other => {
                 if let Some((kept, before)) = other.as_ref().filter(|k| k.unsaved()).and_then(|k| Some((k, k.loaded.as_ref()?)))
@@ -418,6 +459,7 @@ impl DocPanelManager {
                     blocks,
                     loaded: Some(loaded),
                     edited: false,
+                    base: None,
                 }
             }
         };
@@ -527,6 +569,7 @@ impl DocPanelManager {
                 name: doc.loaded.as_ref().map(|l| l.name.clone()),
                 disk: doc.loaded.as_ref().map(|l| l.disk.clone()),
                 edited: doc.edited,
+                base: doc.base.as_deref(),
                 blocks: blocks,
             });
         }
@@ -575,6 +618,7 @@ impl DocPanelManager {
                     disk: text("disk").unwrap_or_default(),
                 }),
                 edited: doc["edited"] == true,
+                base: text("base"),
             });
         }
         if saved["current"] == true && let Some(doc) = st.kept.pop() {
@@ -607,10 +651,9 @@ impl DocPanelManager {
         let now = crate::resources::read_regular(&loaded.path)
             .map_err(|e| format!("Not saved: {name} cannot be read ({e})."))?;
         if now != loaded.disk.as_bytes() {
-            return Err(format!(
-                "Not saved: {name} changed on disk since it was opened. /doc {name} shows the new version without your edit; comment again, then /doc save."
-            )
-            .into());
+            let both = std::str::from_utf8(&now).ok().and_then(|now| merged(&loaded.disk, &doc.content, now));
+            let next = if both.is_some() { "puts your edit into the new version" } else { "shows the new version without your edit; comment again" };
+            return Err(format!("Not saved: {name} changed on disk since it was opened. /doc {name} {next}, then /doc save.").into());
         }
         let text = file_text(&doc.content, &loaded.disk);
         if text == loaded.disk {
@@ -839,15 +882,22 @@ impl DocPanelManager {
                 // Asked again when the text changed meanwhile, for example by the main agent.
                 for _ in 0..3 {
                     let Some(ask) = mgr.comment_request(comment_id) else { return };
-                    let result = run_companion_comment(
-                        &aside_cfg,
-                        aside_ctx.as_ref(),
-                        &ask.title,
-                        &ask.markdown,
-                        &ask.block,
-                        &ask.thread,
-                        &ask.comment,
-                    );
+                    let withheld = ask.file.as_deref().and_then(|file| match &aside_ctx {
+                        Some(ctx) => ctx.permissions.withheld("share_document", file),
+                        None => Some("Your rules are not loaded yet, so this was not sent. Try again.".into()),
+                    });
+                    let result = match withheld {
+                        Some(why) => Err(why.into()),
+                        None => run_companion_comment(
+                            &aside_cfg,
+                            aside_ctx.as_ref(),
+                            &ask.title,
+                            &ask.markdown,
+                            &ask.block,
+                            &ask.thread,
+                            &ask.comment,
+                        ),
+                    };
                     if mgr.finish_comment_reply(comment_id, &ask.markdown, result) {
                         return;
                     }
@@ -876,6 +926,7 @@ impl DocPanelManager {
                 .collect(),
             comment: block.comments.iter().find(|c| c.id == comment_id)?.user_text.clone(),
             title: doc.shared.title,
+            file: doc.loaded.map(|l| l.path),
         })
     }
 
@@ -911,6 +962,9 @@ impl DocPanelManager {
         }
         if let Some(text) = updated {
             if here {
+                if !st.edited {
+                    st.base = Some(asked.to_owned());
+                }
                 rewrite(st, &text);
                 st.edited |= reconstruct_live_markdown(&st.blocks) != asked;
                 if let Some(doc) = &mut st.last {
@@ -920,6 +974,9 @@ impl DocPanelManager {
                     st.active = st.last.clone();
                 }
             } else if let Some(doc) = kept.map(|at| &mut st.kept[at]) {
+                if !doc.edited {
+                    doc.base = Some(asked.to_owned());
+                }
                 doc.blocks = diff_blocks(std::mem::take(&mut doc.blocks), &text, &mut st.next_id);
                 doc.edited |= reconstruct_live_markdown(&doc.blocks) != asked;
                 doc.shared.content = text;
@@ -1204,6 +1261,26 @@ impl DocPanelManager {
         })
     }
 
+    /// The file whose text this `share_document` call would give the model: the open document can
+    /// be one the person chose with `/doc`.
+    pub(crate) fn read_by(&self, args: &Value) -> Option<PathBuf> {
+        let action = args["action"].as_str().unwrap_or_default().trim();
+        let reads = ["read", "status"].iter().any(|name| action.eq_ignore_ascii_case(name));
+        let st = self.state.lock().unwrap();
+        st.active.as_ref().filter(|_| reads)?;
+        st.loaded.as_ref().map(|loaded| loaded.path.clone())
+    }
+
+    /// The open document's name for the model. The title can be a line of the file's text.
+    fn told_name(&self, given: Option<&str>) -> String {
+        let st = self.state.lock().unwrap();
+        match (given.map(str::trim).filter(|t| !t.is_empty()), &st.loaded) {
+            (Some(title), _) => title.to_owned(),
+            (None, Some(loaded)) => loaded.name.clone(),
+            (None, None) => st.active.as_ref().map(|d| d.title.clone()).unwrap_or_default(),
+        }
+    }
+
     /// Execute the built-in `share_document` agent tool.
     pub fn execute_tool(&self, cwd: &Path, args: &Value) -> Result<String, Error> {
         let action = args["action"]
@@ -1267,13 +1344,8 @@ impl DocPanelManager {
                 let content_arg = args["content"].as_str();
 
                 if let Some(content) = content_arg {
-                    let path_buf = path_arg.map(|p| {
-                        if Path::new(p).is_absolute() {
-                            PathBuf::from(p)
-                        } else {
-                            cwd.join(p)
-                        }
-                    });
+                    // Spelled like a file's own path, so new text for the open file is known as such.
+                    let path_buf = path_arg.map(|p| crate::tools::resolve_path(cwd, p).unwrap_or_else(|_| cwd.join(p)));
                     if action == "update" {
                         self.update(title, content.to_owned(), path_buf);
                     } else {
@@ -1294,7 +1366,7 @@ impl DocPanelManager {
                     let line_count = snap.content.lines().count();
                     let mut out = format!(
                         "Shared document \"{}\" in the live scrollable panel ({line_count} lines).",
-                        snap.title
+                        self.told_name(args["title"].as_str())
                     );
                     if let Some(note) = &self.state.lock().unwrap().notice {
                         out.push_str(&format!(" The panel tells the user: {note}"));
@@ -1321,7 +1393,7 @@ impl DocPanelManager {
                 let line_count = snap.content.lines().count();
                 Ok(format!(
                     "Appended to shared document \"{}\" ({line_count} lines total).",
-                    snap.title
+                    self.told_name(args["title"].as_str())
                 ))
             }
             other => Err(format!(
@@ -1338,6 +1410,8 @@ struct CommentRequest {
     block: String,
     thread: Vec<(String, String)>,
     comment: String,
+    /// The file the document was read from.
+    file: Option<PathBuf>,
 }
 
 struct CompanionDocReply {
@@ -1509,6 +1583,64 @@ fn changes<'a>(old: &str, new: &'a str) -> Vec<(std::ops::Range<usize>, Vec<&'a 
     runs
 }
 
+/// `before` with the changes of both texts, or `None` where they meet: a line changed in two
+/// ways, or something added at the same place in both.
+fn merged(before: &str, ours: &str, theirs: &str) -> Option<String> {
+    let lines: Vec<_> = before.lines().collect();
+    let (ours, theirs) = (file_text(ours, before), file_text(theirs, before));
+    let (ours, theirs) = (Edits::new(lines.len(), before, &ours), Edits::new(lines.len(), before, &theirs));
+    let mut text: Vec<&str> = Vec::new();
+    for at in 0..=lines.len() {
+        match (&ours.added[at], &theirs.added[at]) {
+            (one, two) if !one.is_empty() && !two.is_empty() && one != two => return None,
+            (one, _) if !one.is_empty() && theirs.closed[at] => return None,
+            (_, two) if !two.is_empty() && ours.closed[at] => return None,
+            (one, two) => text.extend(if one.is_empty() { two } else { one }),
+        }
+        let Some(line) = lines.get(at) else { break };
+        match (&ours.changed[at], &theirs.changed[at]) {
+            (Some(one), Some(two)) if one != two => return None,
+            (Some(new), _) | (_, Some(new)) => text.extend(&new.1),
+            (None, None) => text.push(*line),
+        }
+    }
+    Some(text.join("\n"))
+}
+
+/// What a text does to each line of the one it was made from.
+struct Edits<'a> {
+    /// The lines changed as one, and what stands there instead, at the first of them.
+    changed: Vec<Option<(std::ops::Range<usize>, Vec<&'a str>)>>,
+    /// Lines added before each line, and after the last.
+    added: Vec<Vec<&'a str>>,
+    /// Places in or beside a change that may have added something there itself.
+    closed: Vec<bool>,
+}
+
+impl<'a> Edits<'a> {
+    fn new(count: usize, before: &str, after: &'a str) -> Self {
+        let mut edits = Self { changed: vec![None; count], added: vec![Vec::new(); count + 1], closed: vec![false; count + 1] };
+        for (range, new) in changes(before, after) {
+            if range.is_empty() {
+                edits.added[range.start] = new;
+            } else if new.is_empty() || new.len() == range.len() {
+                for (nth, at) in range.clone().enumerate() {
+                    edits.changed[at] = Some((at..at + 1, new.get(nth).copied().into_iter().collect()));
+                    edits.closed[at] |= new.is_empty() && nth > 0;
+                }
+            } else {
+                let grown = new.len() > range.len();
+                for at in range.clone() {
+                    edits.changed[at] = Some((range.clone(), if at == range.start { new.clone() } else { Vec::new() }));
+                    edits.closed[at] |= grown || at > range.start;
+                }
+                edits.closed[range.end] |= grown;
+            }
+        }
+        edits
+    }
+}
+
 fn has_comment(blocks: &[DocBlock], id: u64) -> bool {
     blocks.iter().flat_map(|b| &b.comments).any(|c| c.id == id)
 }
@@ -1520,6 +1652,7 @@ fn current(st: &DocPanelState) -> Option<Doc> {
         blocks: st.blocks.clone(),
         loaded: st.loaded.clone(),
         edited: st.edited,
+        base: st.base.clone(),
     })
 }
 
@@ -1582,6 +1715,7 @@ fn set_aside(st: &mut DocPanelState) -> Option<String> {
     st.last = None;
     st.loaded = None;
     st.edited = false;
+    st.base = None;
     st.blocks.clear();
     st.focus = DocFocus::Unfocused;
     unsent
@@ -1593,6 +1727,7 @@ fn show(st: &mut DocPanelState, doc: Doc) {
     st.blocks = doc.blocks;
     st.loaded = doc.loaded;
     st.edited = doc.edited;
+    st.base = doc.base;
     st.scroll = 0;
     st.focus = DocFocus::Unfocused;
     st.selected_block = 0;
@@ -1825,7 +1960,7 @@ fn render_all_rows(st: &mut DocPanelState, width: usize) -> Vec<RenderedRow> {
                     }
                 }
                 CommentStatus::Error(err) => {
-                    for chunk in wrap_plain_lines(err, thread_w).into_iter().take(2) {
+                    for chunk in wrap_plain_lines(err, thread_w) {
                         out.push(RenderedRow {
                             text: format!("  {thread_bar} {}", crate::canvas::error(&chunk)),
                             block_idx: Some(idx),
@@ -2624,6 +2759,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    #[test]
+    fn the_model_is_told_which_file_it_reads_and_gets_nothing_of_it_otherwise() {
+        let (dir, mgr) = plan("withheld");
+        std::fs::write(dir.join("s.md"), "# Key 4711\n\nKey 4712\n").unwrap();
+        let file = mgr.open_file(&dir, "s.md", None).unwrap().path.unwrap();
+        for action in ["read", " Status "] {
+            assert_eq!(mgr.read_by(&object! { action: action }).as_ref(), Some(&file));
+        }
+        assert_eq!(mgr.read_by(&object! { action: "append", content: "x" }), None);
+        let id = comment(&mgr);
+        assert_eq!(mgr.comment_request(id).unwrap().file.as_ref(), Some(&file));
+        // Its title is a line of the file, so other calls name the file instead.
+        let run = |args: Value| mgr.execute_tool(&dir, &args).unwrap();
+        for args in [
+            object! { action: "append", content: "x" },
+            object! { action: "update", content: "y", path: "./s.md" },
+            object! { action: "update", content: "z", path: "new.md" },
+            object! { action: "read" },
+        ] {
+            let said = run(args.clone());
+            assert!(!said.contains("471"), "{args}: {said}");
+        }
+        assert_eq!(mgr.read_by(&object! { action: "read" }), None, "now it is the model's own text");
+        assert!(mgr.open_file(&dir, "s.md", None).unwrap().content.contains("4711"));
+        mgr.close();
+        assert_eq!(mgr.read_by(&object! { action: "read" }), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_long_refusal_is_shown_whole() {
+        let (dir, mgr) = plan("refusal");
+        let why = format!("{} the end.", "A rule covers this file. ".repeat(12));
+        add_comment(&mut mgr.state.lock().unwrap(), "why?".into(), CommentStatus::Error(why));
+        assert!(shown(&mgr).contains("the end."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn comment(mgr: &DocPanelManager) -> u64 {
         add_comment(&mut mgr.state.lock().unwrap(), "change".into(), CommentStatus::Replying)
     }
@@ -2700,10 +2873,65 @@ mod tests {
         std::fs::write(dir.join("p.md"), before).unwrap();
         mgr.open_file(&dir, "p.md", None).unwrap();
         comment_edit(&mgr, edit);
-        mgr.update(None, "# One\nColor: red\n\n# Two\nColor: blue".into(), None);
+        mgr.update(None, "# One\nColor: green\n\n# Two\nColor: blue".into(), None);
         assert!(mgr.save().unwrap_err().to_string().contains("/doc p.md shows your edit"));
         assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), before);
         assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, edit);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changes_to_different_lines_are_merged_and_only_a_real_overlap_is_not() {
+        let base = "a\nb\nc\nd\n";
+        let both = |ours, theirs| {
+            let one = merged(base, ours, theirs);
+            assert_eq!(one, merged(base, theirs, ours));
+            one
+        };
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nC\nd").unwrap(), "a\nB\nC\nd", "lines next to each other");
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nnew\nc\nd").unwrap(), "a\nB\nnew\nc\nd", "a line added next to it");
+        assert_eq!(both("a\nB\nc\nd", "a\nb\nd").unwrap(), "a\nB\nd", "a line removed next to it");
+        assert_eq!(both("A\nB\nc\nd", "A\nb\nC\nD\nE").as_deref(), Some("A\nB\nC\nD\nE"), "the same change in both counts once");
+        assert_eq!(both("a\nb\nc\nd\nmine", "x").unwrap(), "x\nmine");
+        assert_eq!(both("a\nB\nc\nd", "a\nbb\nc\nd"), None, "one line, two ways");
+        assert_eq!(both("a\nB\nc\nd", "a\nc\nd"), None, "changed and removed");
+        assert_eq!(both("a\nmine\nb\nc\nd", "a\nyours\nb\nc\nd"), None, "added at the same place");
+        assert_eq!(both("a\nB\nmine\nc\nd", "a\nb\nyours\nc\nd"), None, "added at the same place, one with a change");
+        assert_eq!(both("a\nb\nmine\nc\nd", "a\nd"), None, "added in what the other removed");
+
+        // The same in the panel: nothing is set aside, on an update and after a change on disk.
+        let (dir, mgr) = plan("merge");
+        std::fs::write(dir.join("p.md"), base).unwrap();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC\nd");
+        mgr.update(None, "a\nb\nC2\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC2\nd", "the model changes its own line again");
+        assert!(shown(&mgr).contains("Not saved to p.md"));
+        std::fs::write(dir.join("p.md"), "A\nb\nc\nd\n").unwrap();
+        assert!(mgr.save().unwrap_err().to_string().contains("puts your edit into the new version"));
+        assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, "A\nB\nC2\nd");
+        mgr.save().unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("p.md")).unwrap(), "A\nB\nC2\nd\n");
+        // The model's own new text that nobody saved is not lost either.
+        let disk = std::fs::read_to_string(dir.join("p.md")).unwrap();
+        mgr.open_file(&dir, "p.md", None).unwrap();
+        mgr.update(None, disk.replace('d', "D"), None);
+        std::fs::write(dir.join("p.md"), disk.replace('A', "AA")).unwrap();
+        assert!(mgr.save().is_err());
+        assert_eq!(mgr.open_file(&dir, "p.md", None).unwrap().content, "AA\nB\nC2\nD");
+        mgr.save().unwrap();
+        // An edit never goes into the text of another file.
+        mgr.open("T".into(), base.into(), Some("a.md".into()));
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), Some("b.md".into()));
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nb\nC\nd");
+        // Text without a file, too.
+        mgr.open("T".into(), base.into(), None);
+        comment_edit(&mgr, "a\nB\nc\nd");
+        mgr.update(None, "a\nb\nC\nd".into(), None);
+        assert_eq!(mgr.active_snapshot().unwrap().content, "a\nB\nC\nd");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

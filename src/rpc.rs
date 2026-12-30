@@ -3175,7 +3175,7 @@ pub fn run(args: Args, mut agent: Agent) -> Result<(), Error> {
             signals.close();
             drop(stdout_flags);
             crate::background_shells::manager().stop_all_reporting();
-            std::process::exit(128 + signal);
+            crate::exit(128 + signal);
         }
         signals.close();
     }

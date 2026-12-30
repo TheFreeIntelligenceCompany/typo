@@ -466,6 +466,31 @@ pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = St
     errors.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"))
 }
 
+/// Wait, within limits, for what must not be cut in half. Every way out of the process comes here.
+/// Hold the answer until the process ends.
+#[must_use]
+pub(crate) fn finish_before_exit() -> impl Drop {
+    #[cfg(any(unix, windows))]
+    interactive::panel::finish_commit_before_exit();
+    oauth_http::finish_renewals()
+}
+
+/// `std::process::exit`, after `finish_before_exit`.
+pub(crate) fn exit(code: i32) -> ! {
+    let _ending = finish_before_exit();
+    std::process::exit(code)
+}
+
+/// `exit` for a second signal: whatever still runs is killed, but only after what must not be cut
+/// in half, which may need one of those commands.
+#[cfg(unix)]
+pub(crate) fn exit_now(code: i32) -> ! {
+    let _ending = finish_before_exit();
+    proc::kill_running();
+    background_shells::manager().stop_all_reporting();
+    std::process::exit(code)
+}
+
 /// How long a signalled server waits for a client that takes none of its output.
 #[cfg(unix)]
 pub(crate) const CLIENT_STALL: std::time::Duration = std::time::Duration::from_secs(3);
@@ -479,14 +504,13 @@ pub(crate) fn stop_on_signals(
     kinds: &[i32],
     mut first: impl FnMut(i32) -> bool + Send + 'static,
 ) -> io::Result<signal_hook::iterator::Handle> {
+    oauth_http::signals::handle(kinds);
     let mut signals = signal_hook::iterator::Signals::new(kinds)?;
     let handle = signals.handle();
     std::thread::Builder::new().name(name.into()).spawn(move || {
         for signal in signals.forever() {
             if !first(signal) {
-                proc::kill_running();
-                background_shells::manager().stop_all_reporting();
-                std::process::exit(128 + signal);
+                exit_now(128 + signal);
             }
         }
     })?;
@@ -522,7 +546,7 @@ fn unless_signalled<T: Send + 'static>(
         if terminal::process_signal() != 0 {
             agent.shutdown_mcp();
             background_shells::manager().stop_all_reporting();
-            std::process::exit(128 + terminal::process_signal());
+            exit(128 + terminal::process_signal());
         }
     }
 }
@@ -766,6 +790,12 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     }
     // An @file may be a pipe that nothing has written to yet.
     let files = args.file_args.clone();
+    for file in &files {
+        if let Some(why) = agent.permissions.withheld("read", std::path::Path::new(file)) {
+            agent.shutdown_mcp();
+            return Err(format!("Error: {why} Nothing was sent.").into());
+        }
+    }
     let (file_text, mut images) = unless_signalled(&mut agent, None, move || {
         input::attachments(&files).map_err(|error| error.to_string())
     })??;
@@ -951,7 +981,7 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         if signal != 0 {
             background_shells::manager().stop_all_reporting();
             agent.close_claude();
-            std::process::exit(128 + signal);
+            exit(128 + signal);
         }
     }
     // `--mode json | head -1`: the run stopped because nobody reads it, and it was cleaned up.
@@ -990,11 +1020,11 @@ fn quiet_closed_pipes() {
             Some(cause) if std::thread::current().name() == Some("main") => {
                 background_shells::manager().stop_all();
                 if cause.contains("Broken pipe") {
-                    std::process::exit(0);
+                    exit(0);
                 }
                 // `eprintln!` would panic again where that is what cannot be written.
                 let _ = io::Write::write_fmt(&mut io::stderr(), format_args!("Error: could not write the output: {cause}\n"));
-                std::process::exit(1);
+                exit(1);
             }
             Some(cause) if cause.contains("Broken pipe") => {}
             _ => report(info),
@@ -1136,14 +1166,8 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // end with this process.
     background_shells::manager().stop_all_reporting();
     timp_proxy::stop();
-    // So do commands still being waited for, such as a `!command` key that `/provider` looked
-    // up in the background.
-    #[cfg(unix)]
-    {
-        interactive::panel::finish_commit_before_exit();
-        proc::end_running();
-    }
-    match result {
+    // Said before anything is held: `eprintln!` ends the process itself when nobody reads it.
+    let code = match result {
         Ok(code) => code,
         // Ctrl+C at a first-start question: leave without a message.
         Err(_) if modal::quit_requested() => ExitCode::SUCCESS,
@@ -1156,7 +1180,13 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
                 ExitCode::FAILURE
             }
         }
-    }
+    };
+    // Commands still being waited for end too, such as a `!command` key that `/provider` looked
+    // up in the background.
+    let _ending = finish_before_exit();
+    #[cfg(unix)]
+    proc::end_running();
+    code
 }
 
 /// Said when a reply used its whole output limit and holds no answer.

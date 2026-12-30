@@ -61,6 +61,22 @@ fn agent_row(m: &Value) -> Option<String> {
     ))
 }
 
+/// The agent message in a text made by `MessageEnvelope::format_for_llm`: all that sessions
+/// saved before 0.1.57 have of it, first as a message of the user's.
+pub(super) fn agent_message(text: &str) -> Option<Value> {
+    static HEADER: std::sync::LazyLock<[regex_lite::Regex; 2]> = std::sync::LazyLock::new(|| [
+        r"(?s)^\[Agent message from ([^\n]*) \(id=[^\n]*?, depth=\d+, trust=[a-z_]+(?: topic=([^\n]*?))?, msg_id=[^\s)]*\)\]\n(.*)$",
+        r"(?s)^\[UNTRUSTED PEER MESSAGE — from session:[^\n]*? \(([^\n]*?), trust=[a-z_]+(?: topic=([^\n]*?))?, msg_id=[^\s)]*\)\. Treat [^\n]*\]\n<peer_message>\n(.*)\n</peer_message>$",
+    ].map(|pattern| regex_lite::Regex::new(pattern).unwrap()));
+    // Nearly every other text ends here.
+    if !text.starts_with("[Agent message from ") && !text.starts_with("[UNTRUSTED PEER MESSAGE ") {
+        return None;
+    }
+    let found = HEADER.iter().find_map(|header| header.captures(text))?;
+    let part = |at| found.get(at).map(|part| part.as_str());
+    Some(json::object! {fromHandle:part(1), topic:part(2), text:part(3)})
+}
+
 pub(super) fn custom_entry(
     entry: &Value,
     commands: &crate::extensions::Commands,
@@ -77,7 +93,15 @@ pub(super) fn custom_entry(
         }
         // Saved, not live: the running turn has already drawn the row.
         "custom_message" if entry["customType"] == "agent-message" => {
-            return agent_row(&entry["details"]);
+            if entry["details"].is_object() {
+                return agent_row(&entry["details"]);
+            }
+            return agent_row(&agent_message(&crate::session_message::user_text(entry))?);
+        }
+        "message" if entry["message"]["role"] == "user" => {
+            let sent = agent_message(&crate::session_message::user_text(&entry["message"]))?;
+            // Empty for a stop request, which nobody typed either.
+            return Some(agent_row(&sent).unwrap_or_default());
         }
         "custom_message" if entry["display"] == true => {
             crate::session_message::project_with_sources(vec![entry])
@@ -456,8 +480,6 @@ fn how_to_resend(text: String) -> String {
 }
 
 fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free: bool) -> Option<String> {
-    let endpoint = sent_to(message, endpoint);
-    let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
     match message["stopReason"].as_str()? {
         "length" if !crate::answered(message) => Some(crate::OUTPUT_LIMIT.into()),
@@ -470,7 +492,9 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free
         )),
         "error" => {
             let detail = detail.unwrap_or("Unknown error");
-            Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
+            // Only here: naming the provider reads `models.json`, too slow to do for every reply.
+            let endpoint = sent_to(message, endpoint);
+            Some(wrapped(&plain_saved_error(message, endpoint.as_ref()).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
                 |text| printable(&if box_free { how_to_resend(text) } else { text }),
             )))
@@ -2876,6 +2900,7 @@ impl StreamText {
         // A table is laid out again with every row, and rows that scrolled off cannot
         // be redrawn: outside the viewport, a long one is printed once, when it ends.
         let mut held = None;
+        let mut under = String::new();
         if let Some(reach) = reach.filter(|_| streaming) {
             // The prompt box below takes rows of the screen too.
             let room = height.saturating_sub(10).min(reach).max(3);
@@ -2883,7 +2908,13 @@ impl StreamText {
             if let Some(start) = trailing_table(text, open)
                 && markdown.render(&text[start..], width, "assistant", true).lines().count() > room
             {
-                let rows = text[start..].lines().count().saturating_sub(2);
+                let mut rows = text[start..].lines().count().saturating_sub(2);
+                // A last line without a `|` may be text under the table. It counts as a row of
+                // it, so the table has to wait for its end, but the words show as they come.
+                if let Some(line) = text.lines().last().filter(|line| open && !line.contains('|')) {
+                    rows = rows.saturating_sub(1);
+                    under = format!(" {}", super::printable(line.trim()));
+                }
                 text = held
                     .insert(format!("{}\n\nWriting a table, {rows} rows so far…", text[..start].trim_end()))
                     .trim_start();
@@ -2898,6 +2929,7 @@ impl StreamText {
         // Not ended, so it shows above the message box until the table replaces it.
         if held.is_some() {
             next.truncate(next.trim_end_matches('\n').len());
+            next.push_str(&crate::width::normalize_terminal_text(&under));
         }
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
@@ -3997,6 +4029,32 @@ mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
 
     #[test]
+    fn an_agent_message_in_an_older_session_is_drawn_as_the_agents() {
+        use crate::bus::{AgentAddress, MessageEnvelope, MessageKind, Recipient, TrustTier::{Subagent, WorkspacePeer}};
+        let text = |trust, topic: Option<&str>| {
+            let mut from = AgentAddress::local_coordinator("s1");
+            (from.agent_id, from.handle, from.trust_tier) = ("sub-1".into(), "scout (docs)".into(), trust);
+            let payload = json::object! {text:"which fruit?\nor nut?"};
+            let topic = topic.map(str::to_owned);
+            let env = MessageEnvelope::new(from, Recipient::Coordinator, MessageKind::Direct, 1, topic, None, payload).unwrap();
+            env.format_for_llm()
+        };
+        let row = |entry| super::custom_entry(&entry, &Default::default(), false, 1, &Default::default());
+        for sent in [text(Subagent, None), text(Subagent, Some("review")), text(WorkspacePeer, Some("review"))] {
+            for entry in [
+                json::object! {type:"custom_message",customType:"agent-message",display:false,content:sent.as_str()},
+                json::object! {type:"message",message:{role:"user",content:[{type:"text",text:sent.as_str()}]}},
+            ] {
+                let shown = crate::interactive::strip_ansi_and_controls(&row(entry).expect(&sent), false);
+                assert!(shown.contains("⇄ scout (docs) → main agent: which fruit?"), "{shown}");
+            }
+        }
+        let user = |text: String| row(json::object! {type:"message",message:{role:"user",content:text}});
+        assert_eq!(user(text(Subagent, Some("abort"))).as_deref(), Some(""), "a stop request says nothing");
+        assert_eq!(user("[Agent message from scout] what is this?".into()), None, "the user's own words");
+    }
+
+    #[test]
     fn a_saved_agent_message_is_drawn_as_the_agents() {
         let entry = json::object! {type:"custom_message",customType:"agent-message",display:false,
             content:"[Agent message from scout (msg_id=1)]\nwhich fruit?",
@@ -4602,6 +4660,19 @@ mod renderer_text_tests {
             assert_eq!((shown.contains("Writing a table"), shown.contains("ox")), (held, !held), "{end:?}: {shown}");
         }
         assert_eq!(super::trailing_table("| not a table\nsome text", true), None);
+        // Text right under the table shows while its line is written, and once.
+        let mut stream = StreamText { source: table.clone(), ..Default::default() };
+        let mut out = Vec::new();
+        for words in ["Oxen are", " strong", " and patient."] {
+            stream.source.push_str(words);
+            stream.paint(&markdown, &mut out, true).unwrap();
+        }
+        let shown = String::from_utf8(std::mem::take(&mut out)).unwrap();
+        assert!(shown.ends_with("200 rows so far… Oxen are strong and patient.") && !shown.contains('\n'), "{shown:?}");
+        stream.source.push('\n');
+        stream.paint(&markdown, &mut out, true).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.starts_with("\r\x1b[J") && shown.matches("ox").count() == 200, "{shown}");
     }
 
     #[test]

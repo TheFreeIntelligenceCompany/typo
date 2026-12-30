@@ -539,7 +539,6 @@ impl DiffPane {
         let raw_lines: Vec<String> = if let Some(out) = git_diff {
             String::from_utf8_lossy(&out.stdout)
                 .lines()
-                .take(1500)
                 .map(|l| crate::interactive::strip_ansi_and_controls(l, false))
                 .collect()
         } else if is_tracked {
@@ -549,7 +548,7 @@ impl DiffPane {
                 vec![format!("(No uncommitted changes in {})", path.display())]
             }
         } else if let Ok(meta) = std::fs::metadata(&path)
-            && meta.len() > 256 * 1024
+            && meta.len() > 16 << 20
         {
             vec![format!(
                 "(New file {} is {} KiB — too large for inline diff preview)",
@@ -558,7 +557,7 @@ impl DiffPane {
             )]
         } else if let Ok(content) = std::fs::read_to_string(&path) {
             let mut v = vec![format!("@@ new file: {} @@", path.display())];
-            for (idx, line) in content.lines().take(1500).enumerate() {
+            for (idx, line) in content.lines().enumerate() {
                 v.push(format!(
                     "+{:>4} {}",
                     idx + 1,

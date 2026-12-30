@@ -718,6 +718,7 @@ pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
     struct Back(&'static AtomicBool);
     impl Drop for Back {
         fn drop(&mut self) {
+            crate::oauth_http::signals::spare_typo(false);
             self.0.store(true, Ordering::SeqCst);
         }
     }
@@ -726,6 +727,7 @@ pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
         let _ = signal_hook::flag::register_conditional_default(signal_hook::consts::SIGINT, flag.clone());
         flag
     });
+    crate::oauth_http::signals::spare_typo(true);
     ends_typo.store(false, Ordering::SeqCst);
     let _back = Back(ends_typo);
     run()
@@ -1348,6 +1350,8 @@ pub struct Editor {
     scroll: usize,
     /// The message box's text as last drawn.
     drawn_draft: String,
+    /// When the window was last resized, outside the viewport, see `box_width`.
+    resized: Option<std::time::Instant>,
     border_color: Option<(String, String)>,
     autocomplete_provider:
         Option<std::sync::Arc<dyn crate::editor_completion::AutocompleteProvider>>,
@@ -1589,6 +1593,7 @@ impl Editor {
             held_lines: Vec::new(),
             scroll: 0,
             drawn_draft: String::new(),
+            resized: None,
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
@@ -1667,6 +1672,7 @@ impl Editor {
             held_lines: Vec::new(),
             scroll: 0,
             drawn_draft: String::new(),
+            resized: None,
             border_color: None,
             autocomplete_provider: None,
             subagents: None,
@@ -2147,9 +2153,10 @@ impl Editor {
             frame.narrowed(self.term.width);
             frame.clear(&mut self.paint)?;
         }
+        let from = self.paint.len();
         self.apply_turn_output(&turn, false);
         if !viewing {
-            *frame = crate::editor_layout::Frame::default();
+            *frame = frame.after_output(&self.paint[from..]);
         }
         Ok(viewing)
     }
@@ -2261,7 +2268,7 @@ impl Editor {
                 *frame = crate::editor_layout::Frame::default();
             }
         }
-        let (extra, doc_hit) = self.turn_rows_with_doc_hit(self.term.width, self.term.height);
+        let (extra, doc_hit) = self.turn_rows_with_doc_hit(self.box_width(), self.term.height);
         self.doc_panel_hit = doc_hit;
         // An ad counts as seen only when at least half of its card fits on screen.
         let ad_seen = widgets.is_none() && self.freepi_ad_rows.as_ref().is_some_and(|rows| {
@@ -2278,16 +2285,18 @@ impl Editor {
         let frame_border = self.frame_border(text);
         // The prompt draw erases from the cursor down itself.
         self.erase_pending = false;
+        frame.narrowed(self.term.width);
         crate::editor_layout::Layout::new(text, cursor, width, pastes).draw(
             text,
             cursor,
-            self.term.width,
+            self.box_width(),
             self.term.height,
             widgets,
             self.padding_x,
             frame,
             &mut self.scroll,
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
+            self.viewport.is_some(),
             &mut self.paint,
         )?;
         crate::interactive::transcript::BOX_ROWS.store(frame.rows(), std::sync::atomic::Ordering::Relaxed);
@@ -2605,7 +2614,17 @@ impl Editor {
     }
 
     fn layout_width(&self) -> usize {
-        crate::editor_layout::metrics(self.term.width, self.padding_x).2
+        crate::editor_layout::metrics(self.box_width(), self.padding_x).2
+    }
+
+    /// The width the message box and the rows around it are drawn for. While the window is
+    /// being dragged smaller, the terminal wraps every row wider than the window onto a second
+    /// one before Typo hears of it, and that pushes rows into the scrollback with each step.
+    /// Rows of half the width stay whole; the full width comes back when the size is settled.
+    fn box_width(&self) -> usize {
+        let width = self.term.width;
+        // An extension lays its own message box out for the whole width.
+        if self.resized.is_some() && self.viewport.is_none() && self.widgets.editor.is_none() { (width / 2).max(width.min(20)) } else { width }
     }
 
     pub fn scrolled_transcript(&self) -> Option<Vec<String>> {
@@ -2684,7 +2703,7 @@ impl Editor {
     fn default_footer(&self) -> Vec<String> {
         match (&self.footer, &self.markdown) {
             (Some(footer), Some(theme)) => footer.render_padded(
-                self.term.width,
+                self.box_width(),
                 self.padding_x,
                 theme,
                 self.widget_data["status"].as_str(),
@@ -2696,11 +2715,11 @@ impl Editor {
     fn rebuild_widgets(&mut self) {
         let footer = self.default_footer();
         let mut widgets =
-            crate::editor_layout::Widgets::new(&self.widget_data, self.term.width, &footer);
+            crate::editor_layout::Widgets::new(&self.widget_data, self.box_width(), &footer);
         widgets.title = self.footer.as_ref().and_then(crate::footer::Footer::title);
         if self.footer.as_ref().is_some_and(|f| f.is_freepi()) {
             let (freepi_rows, ad_range) = crate::freepi::ads::render_above_editor_widget(
-                self.term.width,
+                self.box_width(),
                 self.freepi_ad_hovered,
             );
             self.freepi_ad_rows = ad_range;
@@ -3115,6 +3134,11 @@ impl Editor {
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
                 }
+                if editor.resized.is_some_and(|at| at.elapsed() >= Duration::from_secs(1)) {
+                    editor.resized = None;
+                    editor.rebuild_widgets();
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
+                }
                 if editor.hide_viewport_scrollbar_if_due() {
                     return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
@@ -3345,6 +3369,7 @@ impl Editor {
                 let interval = if editor.completion_pending {
                     Duration::from_millis(20)
                 } else if editor.turn.is_some()
+                    || editor.resized.is_some()
                     || editor.widget_host.is_some()
                     || warming
                     || idle_subagent_active
@@ -4106,6 +4131,8 @@ impl Editor {
                         if let Some(viewport) = &mut self.viewport {
                             viewport.keep_notes = false;
                         }
+                    } else if self.dialog.is_none() && frame.width() != self.term.width {
+                        self.resized = Some(std::time::Instant::now());
                     }
                     if let Some(host) = &self.widget_host {
                         host.resize_widgets(self.term.width, self.term.height)?;

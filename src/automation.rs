@@ -412,8 +412,11 @@ mod interrupt {
                     for group in &groups {
                         let _ = kill_process_group(*group, Signal::TERM);
                     }
-                    let grace = Instant::now() + Duration::from_secs(10);
-                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()) && Instant::now() < grace {
+                    let asked = Instant::now();
+                    let grace = Duration::from_secs(10);
+                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()
+                        && (asked.elapsed() < grace || crate::oauth_http::still_renewing(g.as_raw_nonzero().get() as u32, asked)))
+                    {
                         thread::sleep(Duration::from_millis(50));
                     }
                     for group in &groups {
@@ -497,10 +500,15 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
                     use rustix::process::{Pid, Signal, kill_process_group};
                     let _ = kill_process_group(Pid::from_child(&child), Signal::TERM);
                 }
-                #[cfg(not(unix))]
-                let _ = child.kill();
-                let grace = Instant::now() + Duration::from_secs(10);
-                while child.try_wait()?.is_none() && Instant::now() < grace {
+                #[cfg(windows)]
+                {
+                    crate::oauth_http::let_renew(child.id());
+                    let _ = child.kill();
+                }
+                let asked = Instant::now();
+                while child.try_wait()?.is_none()
+                    && (asked.elapsed() < Duration::from_secs(10) || crate::oauth_http::still_renewing(child.id(), asked))
+                {
                     thread::sleep(Duration::from_millis(100));
                 }
                 #[cfg(unix)]
@@ -757,7 +765,7 @@ fn unlisted_model(found: &crate::model_scope::CliModel) -> Option<String> {
     // TIMP's list is known to be incomplete: `--model` says nothing there either.
     (found.fallback_template.is_some() && found.provider != crate::timp::ID).then(|| {
         format!(
-            "Typo's model list for {0} does not have \"{1}\". The job will ask {0} for it as typed. Check the name with: typo --list-models {0}",
+            "Typo's model list for {0} does not have \"{1}\". The runs will ask {0} for it as typed. Check the name with: typo --list-models {0}",
             found.provider, found.id
         )
     })
@@ -765,7 +773,7 @@ fn unlisted_model(found: &crate::model_scope::CliModel) -> Option<String> {
 
 /// Refuse a model the job's own runs would refuse, found the way `--model` finds it there.
 /// One they only warn about, as a provider can have newer models than the list, is said here.
-fn check_model(model: &str, cwd: &Path) -> Result<Option<String>, Error> {
+pub(crate) fn check_model(model: &str, cwd: &Path) -> Result<Option<String>, Error> {
     let args = crate::Args::default();
     let mut resources = crate::resources::Resources::for_session(cwd, &args)?;
     crate::extensions::Extensions::prepare_providers(&mut resources, &args)?;

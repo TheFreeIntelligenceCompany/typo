@@ -237,7 +237,7 @@ pub(crate) fn serve_stdio<R: BufRead + Send + 'static>(
     let signal = crate::terminal::process_signal();
     if signal != 0 {
         crate::background_shells::manager().stop_all_reporting();
-        std::process::exit(128 + signal);
+        crate::exit(128 + signal);
     }
     Ok(())
 }
@@ -1292,6 +1292,9 @@ fn write_frame(out: &Arc<Mutex<Box<dyn Write + Send>>>, frame: &Value) -> io::Re
 /// A question no one can answer here, with how to allow the call.
 fn unanswerable(tool_name: &str, reason: &str, cause: AskCause) -> String {
     // An `ask` rule comes before an `allow` rule, so adding one would not help.
+    if cause == AskCause::KeyScript {
+        return format!("Tool `{tool_name}` did not run: {}. Nobody can approve it here. An `allow` rule with this `command` in permissions.json allows it.", reason.trim_end_matches('.'));
+    }
     let rules = if cause == AskCause::Rule { "change the `ask` rule that matched in" } else { "add a rule to" };
     format!("Tool `{tool_name}` did not run: {}. Nobody can approve it here. To allow it, start `typo mcp serve --permission-mode unrestricted` or {rules} permissions.json.", reason.trim_end_matches('.'))
 }

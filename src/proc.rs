@@ -133,7 +133,13 @@ pub(crate) fn listed(id: u32, on: bool) {
 /// outlive this process.
 #[cfg(unix)]
 pub(crate) fn end_running() {
-    end(&running());
+    end(&running(), rustix::process::Signal::KILL);
+}
+
+/// Ask those commands to end, so that they can clean up after themselves.
+#[cfg(unix)]
+pub(crate) fn ask_running_to_end() {
+    end(&running(), rustix::process::Signal::TERM);
 }
 
 /// `end_running` for a forced exit: the list stays locked, so nothing else starts or is
@@ -141,15 +147,15 @@ pub(crate) fn end_running() {
 #[cfg(unix)]
 pub(crate) fn kill_running() {
     let pids = running();
-    end(&pids);
+    end(&pids, rustix::process::Signal::KILL);
     std::mem::forget(pids);
 }
 
 #[cfg(unix)]
-fn end(pids: &[u32]) {
+fn end(pids: &[u32], signal: rustix::process::Signal) {
     for &id in pids {
         if let Some(group) = i32::try_from(id).ok().and_then(rustix::process::Pid::from_raw) {
-            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            let _ = rustix::process::kill_process_group(group, signal);
         }
     }
 }

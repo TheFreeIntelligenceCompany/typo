@@ -309,6 +309,15 @@ fn a_new_trigger_never_takes_over_another_triggers_token() {
 }
 
 #[test]
+fn a_model_from_no_provider_is_refused_before_anything_is_saved() {
+    let env = Env::new("model");
+    let out = env.run(&["trigger", "add", "deploy", "p", "--model", "nobody-has-this/model"]);
+    let said = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(!out.status.success() && said.contains("nobody-has-this"), "{said}");
+    assert!(!env.dir.join("agent/triggers.json").exists());
+}
+
+#[test]
 fn a_refused_client_cannot_keep_its_connection_by_trickling_bytes() {
     let env = Env::new("trickle");
     let (_server, port) = env.serve();

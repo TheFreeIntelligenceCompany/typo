@@ -223,6 +223,13 @@ enum BetweenTurns {
     Clearing,
 }
 
+/// The session is about to change or reload: what the inline chat shows is cleared once it has.
+pub(crate) fn session_changes(sink: &Events) {
+    if sink.mode() == "tui" && !sink.fullscreen() && BETWEEN_TURNS.get() == BetweenTurns::Yes {
+        BETWEEN_TURNS.set(BetweenTurns::Clearing);
+    }
+}
+
 /// Between turns the full screen is painted again (at start, when a command ends, when the
 /// session changes, on the way out), which would wipe what a hook or an extension just said.
 fn keep_notice_between_turns(fullscreen: bool, text: &str) {
@@ -303,14 +310,11 @@ fn run_extension<T>(_: &str, _: &crate::provider::Cancellation, work: impl FnOnc
 }
 
 /// Change sessions with a working line, so slow session hooks do not look like a freeze.
-/// Esc stops a SessionStart hook; SessionEnd hooks always run to the end.
+/// Esc ends the wait for them; the session changes all the same.
 /// Returns whether leaving the session stopped agents that were still working.
 fn replace_shown(agent: &mut Agent, next: Agent, reason: &str, sink: &Events) -> Result<bool, Error> {
     let stopped = agent.subagents.has_running() || agent.subagents.take_stopped_for_session_reset();
-    if !sink.fullscreen() {
-        BETWEEN_TURNS.set(BetweenTurns::Clearing);
-    }
-    run_extension("Changing sessions · Esc stops a SessionStart hook", &sink.cancel, || {
+    run_extension("Changing sessions · Esc to stop waiting", &sink.cancel, || {
         agent.replace_session(next, reason, sink)
     })?;
     Ok(stopped)
@@ -569,6 +573,20 @@ fn flush_notices(editor: &mut crate::editor::Editor) {
     for notice in notices {
         editor.show_status(&notice);
     }
+}
+
+/// The new session's header clears the inline chat: draw it first, then what was said.
+#[cfg(any(unix, windows))]
+fn show_kept_notices(editor: &mut crate::editor::Editor, agent: &Agent, fullscreen: bool) -> Result<(), Error> {
+    if BETWEEN_TURNS.replace(BetweenTurns::Yes) == BetweenTurns::Clearing {
+        editor.set_widget_host(agent.extension_commands().widget_host());
+        editor.sync_header();
+        editor.update_header(viewport_messages(agent, fullscreen))?;
+        // Drawn as the new session draws: no second redraw, which would drop what is said next.
+        editor.sync_display();
+    }
+    flush_notices(editor);
+    Ok(())
 }
 
 fn script_preview(out: &mut impl Write, text: &str, limit: usize, width: usize) -> io::Result<()> {
@@ -2049,6 +2067,22 @@ fn wait_in_turn(editor: &mut crate::editor::Editor, pending: &mut std::collectio
     editor.waiting_lines = pending.drain(..).collect();
 }
 
+/// A message was not sent or its reply failed: what waits behind it, also the prompts of the
+/// command line, does not run by itself. It is named, and ↑ finds it.
+#[cfg(any(unix, windows))]
+fn hold_waiting(editor: &mut crate::editor::Editor, fullscreen: bool, waiting: impl Iterator<Item = String>) {
+    let lines: Vec<String> = waiting.collect();
+    if lines.is_empty() {
+        return;
+    }
+    lines.iter().for_each(|line| editor.recall_next(line));
+    let named: Vec<_> = lines.iter().map(|line| crate::turn_input::one_line(line)).collect();
+    emit_notice(fullscreen, printable(&format!(
+        "Not sent or run, because the message before did not go through: {}. Press ↑ in an empty message box to find it again.",
+        named.join(" · ")
+    )));
+}
+
 /// The working line of a command that takes long and runs like a turn: the message box stays
 /// live, lines entered meanwhile are queued, and Esc stops it.
 pub(crate) fn long_command(line: &str) -> Option<&'static str> {
@@ -2364,7 +2398,8 @@ fn mcp_edit(agent: &mut Agent, args: &Args, arg: &str, fullscreen: bool, sink: &
         (Some("add"), ..) => return Err("Usage: /mcp add <name> <command or URL>".into()),
         _ => return Err("Usage: /mcp remove <name>".into()),
     };
-    agent.reload(args, sink)?;
+    run_extension("Reloading · Esc to stop", &sink.cancel, || agent.reload(args, sink))
+        .map_err(|error| format!("{message}\n{error}"))?;
     agent.settle_mcp(sink)?;
     let mut message = message;
     // Whether it works is the next thing to know.
@@ -3405,18 +3440,8 @@ fn command(
                 });
                 return Ok(true);
             }
-            // Loading extensions can take up to 30 seconds with the keyboard not read.
-            #[cfg(any(unix, windows))]
-            let before = crate::working_indicator::swap_message("Reloading…");
-            #[cfg(any(unix, windows))]
-            crate::working_indicator::active(true)?;
-            let reloaded = agent.reload(args, sink);
-            #[cfg(any(unix, windows))]
-            {
-                crate::working_indicator::active(false)?;
-                crate::working_indicator::swap_message(&before);
-            }
-            reloaded.map_err(|error| -> Error {
+            // Loading extensions can take up to 30 seconds.
+            run_extension("Reloading · Esc to stop", &sink.cancel, || agent.reload(args, sink)).map_err(|error| -> Error {
                 let error = error.to_string();
                 if error.contains("Failed to load extension") {
                     let error = error.replace("\": Failed to load extension: ", "\": ");
@@ -3429,7 +3454,7 @@ fn command(
             // Fullscreen prints the notice (including any models.json error) into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
-                println!(" {}", reload_notice(agent));
+                emit_notice(false, reload_notice(agent));
             }
         }
         "/compact" => {
@@ -4853,6 +4878,9 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
                 // The panel's own footer already lists the shortcuts.
                 crate::canvas::success(&format!("Opened \"{}\".", doc.title)),
             );
+            if let Some(why) = doc.path.as_deref().and_then(|file| agent.permissions.withheld("share_document", file)) {
+                emit_notice(fullscreen, crate::canvas::warning(&format!("Only you can see it. {why}")));
+            }
         }
     }
     Ok(())
@@ -5572,6 +5600,15 @@ fn show_history(agent: &Agent, fullscreen: bool) {
     }
 }
 
+/// What the drawn conversation depends on while a list such as `/tree` is open: the session,
+/// the place in it and the window. When none of it changed, the rows drawn before still hold,
+/// and laying out a long conversation again would only take time.
+#[cfg(any(unix, windows))]
+fn drawn_state(agent: &Agent) -> (Option<(Value, Value, usize)>, (usize, usize)) {
+    let session = agent.session.as_ref().map(|s| (s.header["id"].clone(), s.leaf_id().clone(), s.transcript.len()));
+    (session, terminal_dimensions())
+}
+
 #[cfg(any(unix, windows))]
 fn populate_history(editor: &mut crate::editor::Editor, agent: &Agent) {
     if let Some(session) = &agent.session {
@@ -5579,9 +5616,10 @@ fn populate_history(editor: &mut crate::editor::Editor, agent: &Agent) {
         path.reverse();
         for entry in crate::session_message::context_entries(path) {
             if entry["type"] == "message" && entry["message"]["role"] == "user" {
-                editor.add_history(&printable(&crate::session_message::user_text(
-                    &entry["message"],
-                )));
+                let text = crate::session_message::user_text(&entry["message"]);
+                if transcript::agent_message(&text).is_none() {
+                    editor.add_history(&printable(&text));
+                }
             }
         }
     }
@@ -6031,16 +6069,9 @@ pub fn run(
         std::sync::Arc::new(std::sync::Mutex::new(None));
     crate::modal::first_start_over();
     while !sink.shutdown_requested() && crate::terminal::process_signal() == 0 && !crate::modal::quit_requested() {
-        // The new session's header clears the inline chat: draw it first, then what was said.
-        #[cfg(any(unix, windows))]
-        if BETWEEN_TURNS.replace(BetweenTurns::Yes) == BetweenTurns::Clearing {
-            editor.set_widget_host(agent.extension_commands().widget_host());
-            editor.sync_header();
-            editor.update_header(viewport_messages(&agent, fullscreen))?;
-        }
         // Also what the start hooks, or a hook on a message that was not sent, said.
         #[cfg(any(unix, windows))]
-        flush_notices(&mut editor);
+        show_kept_notices(&mut editor, &agent, fullscreen)?;
         if let Ok(mut slot) = journal_bg_notice.lock()
             && let Some((path, msg)) = slot.take()
             && agent.session.as_ref().is_some_and(|s| s.path == path)
@@ -6335,6 +6366,7 @@ pub fn run(
                                 };
                                 let previous_id =
                                     agent.session.as_ref().map(|s| s.header["id"].clone());
+                                let drawn_before = drawn_state(&agent);
                                 let result = if name == "/tree" {
                                     let cursor = sink.editor_context();
                                     let has_draft = ["before", "after"].iter().any(|k| {
@@ -6351,6 +6383,13 @@ pub fn run(
                                         &sink,
                                     )
                                 };
+                                if sink.cancel.aborted() {
+                                    sink.cancel = Default::default();
+                                    #[cfg(unix)]
+                                    {
+                                        *signal_cancel.lock().unwrap() = sink.cancel.clone();
+                                    }
+                                }
                                 if let Err(error) = result {
                                     if fullscreen {
                                         let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
@@ -6359,7 +6398,11 @@ pub fn run(
                                         eprintln!("{}", printable(&error.to_string()));
                                     }
                                 } else if fullscreen {
-                                    let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    if matches!(name, "/resume" | "/tree") && drawn_state(&agent) == drawn_before {
+                                        editor.mark_viewport_dirty();
+                                    } else {
+                                        let _ = editor.redraw_transcript(viewport_messages(&agent, fullscreen));
+                                    }
                                     flush_notices(editor);
                                 }
                                 if agent.session.as_ref().map(|s| &s.header["id"])
@@ -6369,6 +6412,7 @@ pub fn run(
                                     editor
                                         .set_widget_host(agent.extension_commands().widget_host());
                                     editor.set_shortcuts(&agent.extension_commands().shortcuts);
+                                    let _ = show_kept_notices(editor, &agent, fullscreen);
                                 }
                             }
                             crate::terminal::EditorEvent::ToggleThinking
@@ -6488,7 +6532,7 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshTranscript => {
-                                if let Err(e) = editor.redraw_transcript(viewport_messages(&agent, fullscreen))
+                                if let Err(e) = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))
                                 {
                                     editor.print_error(&printable(&e.to_string()));
                                 }
@@ -6666,6 +6710,8 @@ pub fn run(
                 #[cfg(any(unix, windows))]
                 let session_id = agent.session.as_ref().map(|s| s.header["id"].clone());
                 #[cfg(any(unix, windows))]
+                let drawn_before = drawn_state(&agent);
+                #[cfg(any(unix, windows))]
                 let theme_before = agent.settings.theme.clone();
                 #[cfg(any(unix, windows))]
                 let dialogs_before = crate::modal::DRAWS.load(std::sync::atomic::Ordering::Relaxed);
@@ -6823,7 +6869,9 @@ pub fn run(
                                     cmd_name,
                                     "/resume" | "/tree" | "/fork" | "/clone" | "/import" | "/trust"
                                 ) && agent.session.as_ref().map(|s| &s.header["id"]) == session_id.as_ref();
-                                if !same_transcript {
+                                if matches!(cmd_name, "/resume" | "/tree") && drawn_state(&agent) == drawn_before {
+                                    editor.mark_viewport_dirty();
+                                } else if !same_transcript {
                                     editor.redraw_transcript(viewport_messages(&agent, fullscreen))?;
                                 } else if theme_before == agent.settings.theme {
                                     editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))?;
@@ -6831,7 +6879,7 @@ pub fn run(
                                     editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
                                 }
                                 flush_notices(&mut editor);
-                            } else if fullscreen {
+                            } else if fullscreen && line.trim() != "/reload" {
                                 flush_notices(&mut editor);
                             }
                         }
@@ -6995,6 +7043,8 @@ pub fn run(
                             // What was typed after it stays in the box to be corrected.
                             if trimmed != cmd_word {
                                 sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                                #[cfg(any(unix, windows))]
+                                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                             }
                             let mut msg = suggestion.unwrap_or_else(|| {
                                 format!("Unknown command \"{cmd_word}\". Type /help to see commands.")
@@ -7023,6 +7073,7 @@ pub fn run(
                         {
                             unsent_path = Some(line.to_owned());
                             sink.edit_draft(crate::events::EditorChange::Set(line.to_owned()));
+                            hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                             let warning = crate::canvas::warning(&notice_block(&format!(
                                 "No file at {}. Fix the path, or press Enter again to send it as plain text.",
                                 printable(&path)
@@ -7103,6 +7154,7 @@ pub fn run(
                 let kept = without_typed_command(&line, kept_message.as_deref()).to_owned();
                 sink.edit_draft(crate::events::EditorChange::Set(kept.clone()));
                 kept_message = Some(kept);
+                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                 match connected {
                     // Saving a server without a model leaves nothing to send to yet.
                     Ok(true) if agent.connection.is_none() => emit_notice(fullscreen, "Your message is still in the box. It needs a model first: clear the box (Ctrl+C) and load one in /provider."),
@@ -7124,6 +7176,7 @@ pub fn run(
                 && io::IsTerminal::is_terminal(&io::stdin()) && io::IsTerminal::is_terminal(&io::stdout()) =>
             {
                 sink.edit_draft(crate::events::EditorChange::Set(line));
+                hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                 emit_notice(fullscreen, "Your message is still in the box. Choose a model with Ctrl+L, then press Enter.");
                 if fullscreen {
                     let _ = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen));
@@ -7200,6 +7253,8 @@ pub fn run(
                 if let Some(h) = &herdr { h.unblocked(); }
                 if matches!(decision, Ok(None)) {
                     images.clear();
+                    hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
+                    flush_notices(&mut editor);
                     continue;
                 }
                 if !matches!(decision, Ok(Some(true))) {
@@ -7214,6 +7269,7 @@ pub fn run(
                         emit_notice(fullscreen, "The goal has not started. Press Enter to try again.");
                     }
                     sink.edit_draft(crate::events::EditorChange::Set(unstarted.unwrap_or(line)));
+                    hold_waiting(&mut editor, fullscreen, pending_commands.drain(..).chain(initial.by_ref()));
                     if let Err(error) = decision {
                         emit_notice(fullscreen, strip_ansi_and_controls(&error.to_string(), true));
                     }
@@ -7246,7 +7302,10 @@ pub fn run(
                 if let Some(line) = unsent
                     && turn.as_ref().is_ok_and(|turn| turn.result.is_err())
                 {
-                    sink.edit_draft(crate::events::EditorChange::Set(line));
+                    // In front of what waited behind it, which is there already.
+                    let draft = sink.editor_context();
+                    let draft = format!("{}{}", draft["before"].as_str().unwrap_or(""), draft["after"].as_str().unwrap_or(""));
+                    sink.edit_draft(crate::events::EditorChange::Set(crate::turn_input::restored_editor_text(line, &draft)));
                 }
                 if let Some(h) = &herdr { h.settled(); }
                 turn.and_then(
@@ -7301,6 +7360,9 @@ pub fn run(
             } else {
                 None
             };
+            if result.is_err() || sink.cancel.aborted() {
+                hold_waiting(&mut editor, fullscreen, initial.by_ref());
+            }
             // Fullscreen queues notices; show them now, not after the next command.
             flush_notices(&mut editor);
         }
@@ -7591,6 +7653,12 @@ mod help_layout_tests {
         };
         assert_eq!(kept(BetweenTurns::Yes, true), ["hook failed"]);
         assert_eq!(kept(BetweenTurns::Clearing, false), ["hook failed"]);
+        // Whoever changes the session, also an extension; only the inline chat is cleared.
+        for (sink, state) in [(Events::terminal(false, false, false), BetweenTurns::Clearing), (Events::terminal(true, false, false), BetweenTurns::Yes)] {
+            BETWEEN_TURNS.set(BetweenTurns::Yes);
+            session_changes(&sink);
+            assert!(BETWEEN_TURNS.get() == state);
+        }
         // Already in the chat: the inline one, or the thread of a turn.
         assert!(kept(BetweenTurns::Yes, false).is_empty() && kept(BetweenTurns::No, true).is_empty());
     }

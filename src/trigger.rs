@@ -684,6 +684,12 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
     if crate::permissions::PermissionMode::parse(&mode).is_none() {
         return Err(format!("Invalid --permission-mode `{mode}` (unrestricted, ask, auto or read-only)").into());
     }
+    let cwd = std::path::absolute(cwd.map_or_else(std::env::current_dir, Ok)?)?;
+    if !cwd.is_dir() {
+        return Err(format!("{} is not a directory", cwd.display()).into());
+    }
+    // The runs have nowhere to say that their model is unknown, so it is found out here.
+    let unlisted = model.as_deref().map(|model| crate::automation::check_model(model, &cwd)).transpose()?.flatten();
     for secret in [&token_secret, &hmac_secret].into_iter().flatten() {
         if !crate::secret_command::valid_name(secret) {
             return Err(format!("`{secret}` is not a secret name (letters, digits and underscores)").into());
@@ -716,15 +722,14 @@ fn add(args: &[String]) -> Result<ExitCode, Error> {
             }
         }
     }
-    let cwd = std::path::absolute(cwd.map_or_else(std::env::current_dir, Ok)?)?;
-    if !cwd.is_dir() {
-        return Err(format!("{} is not a directory", cwd.display()).into());
-    }
     let trigger = Trigger { name: name.clone(), prompt, token_secret, hmac_secret, cwd, model, permission_mode: mode, tools, timeout_secs: timeout };
     all.retain(|t| t.name != trigger.name);
     all.push(trigger);
     all.sort_by(|a, b| a.name.cmp(&b.name));
     save(&all)?;
+    if let Some(said) = unlisted {
+        eprintln!("Warning: {said}");
+    }
     match (prior.is_some(), kept) {
         (true, true) => println!("Updated trigger `{name}`: POST /trigger/{name} (kept its existing credentials)"),
         (true, false) => println!("Updated trigger `{name}`: POST /trigger/{name}"),

@@ -68,6 +68,10 @@ pub(crate) struct State {
     /// Why the last commit was refused, until the dialog has shown it.
     pub refused: Option<String>,
     pending: usize,
+    /// How many of those change the repository.
+    changing: usize,
+    /// The last change ended, and `refused` or `notice` says how.
+    finished: bool,
     pub notice: Option<Line>,
 }
 
@@ -79,41 +83,81 @@ pub(crate) enum Job {
     Commit(String, bool),
 }
 
-static WORKER: Mutex<Option<(PathBuf, Git)>> = Mutex::new(None);
+impl Job {
+    fn changes(&self) -> bool {
+        matches!(self, Job::Stage(..) | Job::Commit(..))
+    }
+}
+
+/// One for each folder that the panel showed.
+static WORKERS: Mutex<Vec<(PathBuf, Git)>> = Mutex::new(Vec::new());
 /// How long leaving waits for a commit that is still running.
 const EXIT_WAIT: Duration = Duration::from_secs(30);
+/// The same when the terminal was closed or the system ends Typo: it soon ends it for good.
+const SIGNAL_WAIT: Duration = Duration::from_secs(10);
 
-/// Leaving ends every command. A commit still running gets a while to finish first,
-/// and the person is told what became of it.
+/// A commit is still staging everything, see `finish`.
+static STAGING_ALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Leaving ends every command. A commit still running gets a while to finish first, also when a
+/// signal ends Typo, and the person is told what became of it.
 pub(crate) fn finish_commit_before_exit() {
-    let git = WORKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, git)| git.clone());
-    let Some(git) = git else { return };
-    let running = || git.state().working == Some(COMMITTING);
-    // A signal means leave now: a stuck hook must not keep Typo open.
-    if !running() || crate::terminal::process_signal() != 0 {
-        return;
+    let workers: Vec<Git> = WORKERS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(_, git)| git.clone()).collect();
+    if workers.iter().any(Git::changing) {
+        // Ctrl+C now stops the commit, not Typo in the middle of it.
+        crate::editor::sparing_typo(|| finish(&workers, if crate::terminal::process_signal() == 0 { EXIT_WAIT } else { SIGNAL_WAIT }));
     }
-    eprintln!("A commit is still running. Waiting up to {} seconds for it; Ctrl+C stops it.", EXIT_WAIT.as_secs());
-    let wait = |limit: Duration| {
+}
+
+fn finish(workers: &[Git], limit: Duration) {
+    // The terminal may be gone, where `eprintln!` would panic.
+    let say = |text: &str| drop(std::io::Write::write_all(&mut std::io::stderr(), format!("{text}\n").as_bytes()));
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    #[cfg(unix)]
+    let registered = [signal_hook::consts::SIGINT, signal_hook::consts::SIGTERM].map(|signal| signal_hook::flag::register(signal, stop.clone()));
+    let running = || workers.iter().any(Git::changing);
+    let wait = |limit: Duration, stop: &dyn Fn() -> bool| {
         let started = Instant::now();
-        while running() && started.elapsed() < limit && crate::terminal::process_signal() == 0 {
-            std::thread::sleep(Duration::from_millis(100));
+        while running() && started.elapsed() < limit && !stop() {
+            std::thread::sleep(Duration::from_millis(50));
         }
     };
-    wait(EXIT_WAIT);
-    let stopped = running();
-    if stopped {
-        // Ending the commit lets the worker unstage what it staged for it.
-        #[cfg(unix)]
-        crate::proc::end_running();
-        wait(Duration::from_secs(5));
+    let (a, the) = if workers.iter().any(|git| git.state().working == Some(COMMITTING)) { ("A commit", "The commit") } else { ("Staging", "Staging") };
+    say(&format!("{a} is still running. Waiting up to {} seconds for it; Ctrl+C stops it.", limit.as_secs()));
+    let asked = || stop.load(std::sync::atomic::Ordering::SeqCst);
+    wait(limit, &asked);
+    // On Windows Git goes on without Typo, but only Typo makes the commit once all is staged.
+    if cfg!(windows) && STAGING_ALL.load(std::sync::atomic::Ordering::SeqCst) {
+        say("The files are still being staged. Waiting until the commit itself has begun.");
+        wait(COMMIT_TIMEOUT, &|| asked() || !STAGING_ALL.load(std::sync::atomic::Ordering::SeqCst));
+        wait(limit, &asked);
     }
-    let state = git.state();
-    match (&state.refused, &state.notice) {
-        _ if stopped => eprintln!("The commit was stopped before it finished. Run `git status` to see what is committed or staged."),
-        (Some(why), _) => eprintln!("{}", crate::interactive::strip_ansi_and_controls(why, true)),
-        (None, Some((_, said))) => eprintln!("{said}"),
-        _ => {}
+    let stopped = running();
+    #[cfg(unix)]
+    if stopped {
+        // Git asked to end removes its lock, and then the worker unstages what it staged.
+        crate::proc::ask_running_to_end();
+        wait(Duration::from_secs(5), &|| false);
+        if running() {
+            crate::proc::end_running();
+            wait(Duration::from_secs(1), &|| false);
+        }
+    }
+    #[cfg(unix)]
+    for id in registered.into_iter().flatten() {
+        signal_hook::low_level::unregister(id);
+    }
+    if stopped && cfg!(unix) {
+        say(&format!("{the} was stopped before it finished. Run `git status` to see what is committed or staged."));
+    } else if stopped {
+        say(&format!("{the} goes on without Typo. Run `git status` later to see how it ended."));
+    } else if let Some(git) = workers.iter().find(|git| git.state().finished) {
+        let state = git.state();
+        match (&state.refused, &state.notice) {
+            (Some(why), _) => say(&crate::interactive::strip_ansi_and_controls(why, true)),
+            (None, Some((_, said))) => say(said),
+            _ => {}
+        }
     }
 }
 
@@ -133,22 +177,32 @@ impl Git {
     /// The worker for this folder. It outlives the panel, so a commit whose hooks are
     /// still running reports its result when the panel is opened again.
     pub(crate) fn of(cwd: &Path) -> Self {
-        let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
-        match &*worker {
-            Some((folder, git)) if folder == cwd => git.clone(),
-            _ => worker.insert((cwd.to_owned(), Self::start(cwd.to_owned()))).1.clone(),
+        let mut workers = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, git)) = workers.iter().find(|(folder, _)| folder == cwd) {
+            return git.clone();
         }
+        // Another folder's stays, so that leaving can wait for its commit.
+        let git = Self::start(cwd.to_owned());
+        workers.push((cwd.to_owned(), git.clone()));
+        git
+    }
+
+    fn changing(&self) -> bool {
+        self.state().changing > 0
     }
 
     fn start(cwd: PathBuf) -> Self {
         let (jobs, inbox) = mpsc::channel::<Job>();
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
-        // It ends when another folder takes its place and the sender is dropped.
         std::thread::spawn(move || {
             for job in inbox {
+                let changes = usize::from(job.changes());
                 run(job, &cwd, &shared);
-                lock(&shared).pending -= 1;
+                let mut state = lock(&shared);
+                state.pending -= 1;
+                state.changing -= changes;
+                state.finished |= changes > 0;
             }
         });
         Self { jobs, state }
@@ -159,9 +213,17 @@ impl Git {
     }
 
     pub(crate) fn ask(&self, job: Job) {
-        lock(&self.state).pending += 1;
+        let changes = usize::from(job.changes());
+        {
+            let mut state = self.state();
+            state.pending += 1;
+            state.changing += changes;
+            state.finished &= changes == 0;
+        }
         if self.jobs.send(job).is_err() {
-            lock(&self.state).pending -= 1;
+            let mut state = self.state();
+            state.pending -= 1;
+            state.changing -= changes;
         }
     }
 
@@ -497,7 +559,10 @@ fn commit(cwd: &Path, message: &str, staged_only: bool) -> Result<String, Error>
         return Err("The staged files changed. Check the list and commit again".into());
     }
     if all {
-        change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT)?;
+        STAGING_ALL.store(true, std::sync::atomic::Ordering::SeqCst);
+        let added = change(cwd, &["add", "--all"], &[], "", COMMIT_TIMEOUT);
+        STAGING_ALL.store(false, std::sync::atomic::Ordering::SeqCst);
+        added?;
     }
     if let Err(e) = change(cwd, &["commit", "--quiet", "--file=-"], &[], message, COMMIT_TIMEOUT) {
         if all {
@@ -530,6 +595,50 @@ mod tests {
         assert!(refused_notice("Resolve the conflicts first, then mark each file resolved").contains("Resolve the conflicts"));
         assert!(refused_notice("hook failed").contains("C shows why"));
         assert_eq!(parse_status("## solo\0").branch, "solo");
+    }
+
+    /// In a process of its own: ending a commit ends every command of the process.
+    #[cfg(unix)]
+    #[test]
+    fn leaving_waits_for_a_commit_and_never_cuts_it_in_half() {
+        const CHILD: &str = "TYPO_TEST_LEAVE_COMMIT";
+        if std::env::var_os(CHILD).is_none() {
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "interactive::panel::git::tests::leaving_waits_for_a_commit_and_never_cuts_it_in_half"])
+                .env(CHILD, "1")
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let dir = scratch("leave");
+        git_in(&dir, &["init", "-q"]);
+        git_in(&dir, &["config", "user.name", "A"]);
+        git_in(&dir, &["config", "user.email", "a@example.com"]);
+        let commit = |hook: &str, limit: Duration| {
+            let path = dir.join(".git/hooks/pre-commit");
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, format!("#!/bin/sh\ntouch .git/begun\n{hook}\n")).unwrap();
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            let git = Git::of(&dir);
+            git.ask(Job::Commit("message".into(), false));
+            while !dir.join(".git/begun").exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::fs::remove_file(dir.join(".git/begun")).unwrap();
+            finish(&[git.clone()], limit);
+            assert!(!git.changing() && !dir.join(".git/index.lock").exists());
+        };
+        std::fs::write(dir.join("a"), "a").unwrap();
+        commit("sleep 1", Duration::from_secs(30));
+        assert_eq!(read_status(&dir).unwrap().commits.len(), 1);
+        assert!(read_status(&dir).unwrap().files.is_empty());
+        // One that never ends: nothing is committed, and nothing stays staged.
+        std::fs::write(dir.join("b"), "b").unwrap();
+        commit("sleep 60", Duration::from_millis(300));
+        let status = read_status(&dir).unwrap();
+        assert_eq!((status.commits.len(), status.files[0].index), (1, '?'));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+## 0.1.58
+
+- **Fixed: `/undo` never overwrites a file saved at the same moment,** also on Windows and on disks such as USB sticks and network drives.
+- **Fixed: a copy that `/undo` cannot remove because another program has it open** is named, and removed at a later start or `/undo`. This can happen on Windows.
+- **Fixed: `/undo back` checks every file when the record of a cut-off undo is damaged or from an older Typo,** before it calls that undo settled.
+- **Fixed: closing the terminal or stopping Typo no longer cuts a commit from `/panel` in half.** Typo waits up to 10 seconds for it (30 when you quit). A commit that takes longer is ended cleanly: no `index.lock` stays, and nothing stays staged that was not.
+- **Fixed: a sign-in is no longer lost when Typo or an agent is stopped just while it renews it.** Typo first saves the new token, also when the terminal is closed or a scheduled run reaches its time limit. This covers subscriptions and MCP servers.
+- **Fixed: Typo no longer asks you to sign in again when another Typo has just renewed that sign-in.**
+- **Fixed: `typo trigger add --model` checks the model,** as `typo cron add` does. An unknown provider is refused, and a model that is not in Typo's list gives a warning.
+- **Fixed: `/compact`, Bedrock and Codex over a WebSocket wait as long as the provider asks** before they try again, up to `retry.maxAgentDelayMs`. The working line shows the retry, and Esc ends the wait.
+- **Fixed: one `Esc` ends the wait when sessions change** (`/new`, `/resume`), for the `SessionEnd` hooks, the `SessionStart` hooks after them, your extensions and MCP servers. The new session opens, and Typo says what did not run. A server that is still closing is closed before Typo ends.
+- **Fixed: `Esc` stops `/reload` while it waits.** Before everything is loaded nothing changes; after that Typo goes on without waiting for your extensions, and says so.
+- **Fixed: messages from hooks and extensions stay on screen when an extension changes the session,** in the full screen and in the inline chat, and after `/reload`.
+- **Fixed: what waits during a reply or a command goes in the order you entered it.** `!` lines and commands no longer run before messages entered earlier, and a later message waits behind them.
+- **Fixed: after a failed reply nothing that waited runs by itself.** Messages go back to the message box, waiting commands, `!` lines and further command-line prompts are named and `↑` finds them, and Typo says so. An unsent `!` line in the box is kept apart from returned messages, so it is never sent to the model.
+- **Fixed: a message that a hook refuses also holds what waited behind it.**
+- **Fixed: an error that cannot be printed because nobody reads the output no longer keeps Typo from ending.**
+- **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
+- **Fixed: in regular mode, text right under a long table shows while it is written,** not only when its line is finished.
+- **Fixed: in `/doc`, your edit is no longer set aside when the model changes a line next to it.** Changes to different lines are put together, also when the file changed on disk. Only the same line changed in two ways, or text added at the same place by both, still sets your edit aside.
+- **Fixed: the preview in a question scrolls through every row of a change.** Over 5000 rows, the middle was left out. Home and End go to its ends, replacing a file of up to 16 MB shows what is removed, and the full-screen view of a changed file no longer stops at 1500 lines.
+- **Fixed: `/resume` and `/tree` close at once in a long conversation,** and opening a long session is faster. Every reply read `models.json` again when the conversation was drawn.
+- **Fixed: after resuming a session from an older Typo, messages from agents show as the agents',** as they did live. They were missing, or looked typed by you.
+- **Fixed: more commands that would read Typo's saved keys are refused:** code for `python -c`, `node -e`, `perl -e` and other interpreters that names the folder, `fd -x`, `xargs` after `fd`, `ls` or `echo`, `ln` and `mv` on the folder, and PowerShell's `Copy-Item -Recurse`.
+- **Fixed: a command that runs a script which reads Typo's saved keys, or lists or copies their folder, is asked about in every mode.** A script that only names the folder is not. An `allow` rule with that `command` in `permissions.json` answers it for good.
+- **Fixed: a `deny` rule for `read` also covers files you attach with `@file` or open with `/doc`.** An attached file is not sent, and Typo names the rule and how to allow it. `/doc` still shows you the file, but the model cannot read it and comments on it are not sent; the panel shows the whole reason. With an `ask` rule, you are asked when the model reads the open document.
+- **Fixed: a `deny` or `ask` rule for writing a path covers every tool of Typo that saves a file there,** such as `agent_drive_get`, `create_artifact` and `generate_image`. It used to cover `write` or `edit` only.
+- **Fixed: "Allow all" for `agent_drive_get` no longer lets it replace Typo's own settings.** That is asked about each time.
+- **Fixed: a call in a Code Mode script that a `PreToolUse` hook changed is shown as it ran.** The finished line used to show the script's own arguments, and the hook's note was mixed into the value the script got. The note now stands at the end of the script's output, also when a rule refuses the call. A call that an extension changed is shown as it ran too.
+
 ## 0.1.57
 
 - **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.

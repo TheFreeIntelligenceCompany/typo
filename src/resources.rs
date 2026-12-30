@@ -2,7 +2,7 @@ use crate::Error;
 use json::JsonValue as Value;
 use std::{
     env, fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -266,22 +266,140 @@ pub(crate) fn deprecated_extension_directories() -> Vec<String> {
     warnings
 }
 
+/// Give `source` the name `destination`, or fail with `AlreadyExists` when anything has it, also
+/// something that took the name a moment ago.
 pub(crate) fn rename_without_replacing(source: &Path, destination: &Path) -> std::io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
-    return rustix::fs::renameat_with(
+    match rustix::fs::renameat_with(
         rustix::fs::CWD,
         source,
         rustix::fs::CWD,
         destination,
         rustix::fs::RenameFlags::NOREPLACE,
     )
-    .map_err(std::io::Error::from);
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    .map_err(std::io::Error::from)
     {
-        if destination.exists() {
-            return Err(std::io::ErrorKind::AlreadyExists.into());
+        // Not every disk can do this in one step.
+        Err(error) if !matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound | ErrorKind::PermissionDenied) => {}
+        moved => return moved,
+    }
+    move_to_free_name(source, destination)
+}
+
+/// `rename_without_replacing` in steps, each of which fails when the name is taken. An ordinary
+/// rename replaces a file, so files are never renamed here.
+fn move_to_free_name(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let kind = fs::symlink_metadata(source)?.file_type();
+    #[cfg(windows)]
+    let folder = kind.is_dir() || std::os::windows::fs::FileTypeExt::is_symlink_dir(&kind);
+    #[cfg(not(windows))]
+    let folder = kind.is_dir();
+    if folder {
+        // The name is taken with an empty folder: the only thing that a folder can replace.
+        fs::create_dir(destination)?;
+        return fs::rename(source, destination).or_else(|error| {
+            fs::remove_dir(destination).map_err(|_| std::io::Error::from(ErrorKind::AlreadyExists))?;
+            // Some Windows disks replace no folder at all, and then no file with a folder either.
+            if cfg!(windows) { fs::rename(source, destination) } else { Err(error) }
+        });
+    }
+    // Fails while another program keeps the file from being removed, before it gets a second name,
+    // and no program can start to do so until the first name is gone.
+    #[cfg(windows)]
+    let _removable = {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE: u32 = 0x0001_0000;
+        const OPEN_LINK_ITSELF: u32 = 0x0020_0000;
+        fs::OpenOptions::new().access_mode(DELETE).custom_flags(OPEN_LINK_ITSELF).open(source)?
+    };
+    match fs::hard_link(source, destination) {
+        Ok(()) => {}
+        Err(error) if matches!(error.kind(), ErrorKind::AlreadyExists | ErrorKind::NotFound) => return Err(error),
+        // A disk without links says so in many ways, also as "permission denied".
+        Err(_) if kind.is_file() => copy_to_free_name(source, destination)?,
+        Err(error) => return Err(error),
+    }
+    remove_first_name(source, destination).inspect_err(|_| {
+        // The file did not move, so it must not have two names. Only if the second is still ours.
+        if fs::read(source).ok().is_some_and(|was| fs::read(destination).is_ok_and(|now| now == was)) {
+            let _ = fs::remove_file(destination);
         }
-        fs::rename(source, destination)
+    })
+}
+
+#[cfg(not(windows))]
+fn remove_first_name(source: &Path, _destination: &Path) -> std::io::Result<()> {
+    fs::remove_file(source)
+}
+
+/// Older Windows removes no name of a read-only file. That belongs to the file, not to the name,
+/// so the file gets it back at its new name.
+#[cfg(windows)]
+fn remove_first_name(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let Err(error) = fs::remove_file(source) else { return Ok(()) };
+    let read_only = fs::symlink_metadata(source)?.permissions();
+    if !read_only.readonly() {
+        return Err(error);
+    }
+    let mut writable = read_only.clone();
+    writable.set_readonly(false);
+    fs::set_permissions(source, writable)?;
+    let removed = fs::remove_file(source);
+    let _ = fs::set_permissions(destination, read_only);
+    removed
+}
+
+/// For a disk without links. The copy is made in a new file and only ever added to its end, so
+/// nothing that another program saves under that name meanwhile is overwritten.
+fn copy_to_free_name(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Seek};
+    let mut from = fs::File::open(source)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).append(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    // Nobody else can open it until it is whole.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::share_mode(&mut options, 0);
+    let mut to = options.open(destination).map_err(|error| match fs::symlink_metadata(destination) {
+        // Windows says "permission denied" when a folder has the name.
+        Ok(_) if error.kind() == ErrorKind::PermissionDenied => ErrorKind::AlreadyExists.into(),
+        _ => error,
+    })?;
+    let copied = (|| {
+        std::io::copy(&mut from, &mut to)?;
+        let meta = from.metadata()?;
+        // A disk may know no permissions, times or flush.
+        let _ = meta.modified().and_then(|at| to.set_modified(at));
+        let _ = to.set_permissions(meta.permissions());
+        let _ = to.sync_all();
+        from.rewind()?;
+        to.rewind()?;
+        let (mut from, mut to) = (BufReader::new(&from), BufReader::new(&to));
+        loop {
+            let (was, now) = (from.fill_buf()?, to.fill_buf()?);
+            let count = was.len().min(now.len());
+            if was[..count] != now[..count] || count == 0 && was.len() != now.len() {
+                return Ok(false);
+            }
+            if count == 0 {
+                return Ok(true);
+            }
+            from.consume(count);
+            to.consume(count);
+        }
+    })();
+    // On Windows nobody can have taken its place.
+    let ours = cfg!(windows) || crate::permissions::same_open_file(&to, destination);
+    drop(to);
+    match copied {
+        Ok(true) if ours => Ok(()),
+        Err(error) if ours => {
+            let _ = fs::remove_file(destination);
+            Err(error)
+        }
+        // Another program saved a file there, or into this one.
+        _ => Err(ErrorKind::AlreadyExists.into()),
     }
 }
 
@@ -993,6 +1111,13 @@ pub(crate) fn update_json_with_indent_locked(
             crate::model_config::keep_comments(path, name == "models.json")?;
         }
         fs::rename(&temp, &path)?;
+        // Also after a power loss: the token that was replaced may be used up.
+        #[cfg(unix)]
+        if name.ends_with("auth.json")
+            && let Some(folder) = path.parent()
+        {
+            let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+        }
         Ok(())
     })();
     if result.is_err() {
@@ -1274,6 +1399,8 @@ pub struct Resources {
     pub(crate) extension_sources: Vec<String>,
     /// A `/reload` keeps going when an `-e` path has since disappeared.
     pub(crate) reloading: bool,
+    /// Ends the wait for extensions that are loading.
+    pub(crate) cancel: crate::provider::Cancellation,
     no_extensions: bool,
     pub(crate) unavailable_packages:
         std::collections::HashMap<&'static str, std::collections::HashSet<String>>,
@@ -1304,6 +1431,7 @@ impl Resources {
             runtime_key: None,
             extension_sources,
             reloading: false,
+            cancel: Default::default(),
             no_extensions: false,
             unavailable_packages: std::collections::HashMap::new(),
             bootstrap_host: None,
@@ -1557,6 +1685,7 @@ impl Resources {
         let mut resources = Self {
             runtime_key: None,
             reloading: false,
+            cancel: Default::default(),
             no_extensions: args.is_some_and(|a| a.no_extensions),
             extension_sources: args.map(|a| a.extension.clone()).unwrap_or_default(),
             cwd,
@@ -1861,6 +1990,93 @@ mod tests {
 
     use super::*;
     use json::object;
+
+    /// Both ways for a disk that cannot rename without replacing: with a second name, and by copying.
+    #[test]
+    fn moving_in_steps_never_replaces_what_has_the_name() {
+        let dir = std::env::temp_dir().join(format!("typo-free-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("empty")).unwrap();
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        let by_copy = |from: &Path, to: &Path| copy_to_free_name(from, to).and_then(|()| remove_first_name(from, to));
+        for (way, moves) in [("steps", &move_to_free_name as &dyn Fn(&Path, &Path) -> std::io::Result<()>), ("copy", &by_copy)] {
+            fs::write(&from, vec![7; 100_000]).unwrap();
+            let set = |path: &Path, read_only: bool| {
+                let mut permissions = fs::metadata(path).unwrap().permissions();
+                permissions.set_readonly(read_only);
+                fs::set_permissions(path, permissions).unwrap();
+            };
+            set(&from, true);
+            moves(&from, &to).unwrap();
+            assert!(!from.exists() && fs::metadata(&to).unwrap().permissions().readonly(), "{way}");
+            assert_eq!(fs::read(&to).unwrap(), vec![7; 100_000], "{way}");
+            set(&to, false);
+            fs::write(&from, "mine").unwrap();
+            for taken in [&to, &dir.join("empty")] {
+                assert_eq!(moves(&from, taken).unwrap_err().kind(), ErrorKind::AlreadyExists, "{way}");
+            }
+            assert_eq!((fs::read(&from).unwrap(), fs::read(&to).unwrap().len()), (b"mine".to_vec(), 100_000), "{way}");
+            fs::remove_file(&to).unwrap();
+
+            // Two at once: one gets the name, and the other's file stays where it was.
+            for round in 0..50 {
+                let start = std::sync::Barrier::new(2);
+                let won: Vec<bool> = std::thread::scope(|scope| {
+                    let move_one = |mine: PathBuf| {
+                        fs::write(&mine, mine.as_os_str().as_encoded_bytes()).unwrap();
+                        start.wait();
+                        move_or_taken(way, &mine, &dir.join("place"))
+                    };
+                    let all = ["one", "two"].map(|name| dir.join(name)).map(|mine| scope.spawn(move || move_one(mine)));
+                    all.into_iter().map(|thread| thread.join().unwrap()).collect()
+                });
+                assert_ne!(won[0], won[1], "{way} {round}");
+                let (winner, loser) = if won[0] { ("one", "two") } else { ("two", "one") };
+                assert_eq!(fs::read(dir.join("place")).unwrap(), dir.join(winner).as_os_str().as_encoded_bytes());
+                assert!(!dir.join(winner).exists() && dir.join(loser).exists(), "{way} {round}");
+                fs::remove_file(dir.join("place")).unwrap();
+            }
+        }
+        // Folders, with what is in them.
+        fs::create_dir(dir.join("old")).unwrap();
+        fs::write(dir.join("old/file"), "x").unwrap();
+        assert_eq!(move_to_free_name(&dir.join("old"), &dir.join("empty")).unwrap_err().kind(), ErrorKind::AlreadyExists);
+        move_to_free_name(&dir.join("old"), &dir.join("new")).unwrap();
+        assert!(dir.join("new/file").exists() && !dir.join("old").exists());
+        assert_eq!(move_to_free_name(&dir.join("gone"), &dir.join("other")).unwrap_err().kind(), ErrorKind::NotFound);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn move_or_taken(way: &str, from: &Path, to: &Path) -> bool {
+        let moved = match way {
+            "steps" => move_to_free_name(from, to),
+            _ => copy_to_free_name(from, to).and_then(|()| remove_first_name(from, to)),
+        };
+        match moved {
+            Ok(()) => true,
+            // On Windows, the other one may be opening the name at this moment.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists || cfg!(windows) => false,
+            Err(error) => panic!("{way}: {error}"),
+        }
+    }
+
+    /// A program that has the file open without letting it be removed: it keeps its one name.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_that_cannot_be_removed_gets_no_second_name() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("typo-held-name-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        fs::write(&from, "x").unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(3).open(&from).unwrap();
+        assert!(rename_without_replacing(&from, &to).is_err());
+        assert!(from.exists() && !to.exists());
+        drop(held);
+        rename_without_replacing(&from, &to).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_project_with_only_saved_scripts_or_workflows_still_needs_trust() {

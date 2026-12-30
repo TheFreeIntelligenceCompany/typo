@@ -395,41 +395,27 @@ fn change(line: &str, diff: bool) -> Option<bool> {
     }
 }
 
-/// The preview as dialog rows for `width` columns, indented two, indentation kept.
+/// The preview as dialog rows for `width` columns, indented two, indentation kept. Every row
+/// of it: what the person is asked to allow is never left out.
 ///
 /// `text` already shows control characters as text, so the only escapes in a row
 /// are the colours added here.
 fn preview_rows(text: &str, diff: bool, width: usize) -> Vec<String> {
-    // Every draw wraps again, so the work has a bound.
-    const MOST: usize = 5000;
     let max = width.saturating_sub(2).max(6);
-    let wrapped = |line: &str| {
-        // Every wrapped row of a changed line keeps its colour.
-        let paint: fn(&str) -> String = match change(line, diff) {
-            Some(false) => crate::canvas::error,
-            Some(true) => crate::canvas::success,
-            None => str::to_owned,
-        };
-        // Wrapped, never clipped: a cut tail could hide anything.
-        crate::wrap::wrap_text_with_ansi(line, max)
-            .into_iter()
-            .map(move |row| format!("  {}", paint(&clipped_ellipsis(&row, max))))
-    };
-    let mut rows: Vec<String> = text.lines().flat_map(wrapped).take(MOST + 1).collect();
-    if rows.len() > MOST {
-        // Both ends are kept: a change lists what it adds after all it removes.
-        let mut end: Vec<String> = text
-            .lines()
-            .rev()
-            .flat_map(|line| wrapped(line).collect::<Vec<_>>().into_iter().rev())
-            .take(MOST / 2)
-            .collect();
-        end.reverse();
-        rows.truncate(MOST / 2);
-        rows.push("  … the middle is too long to show".to_owned());
-        rows.append(&mut end);
-    }
-    rows
+    text.lines()
+        .flat_map(|line| {
+            // Every wrapped row of a changed line keeps its colour.
+            let paint: fn(&str) -> String = match change(line, diff) {
+                Some(false) => crate::canvas::error,
+                Some(true) => crate::canvas::success,
+                None => str::to_owned,
+            };
+            // Wrapped, never clipped: a cut tail could hide anything.
+            crate::wrap::wrap_text_with_ansi(line, max)
+                .into_iter()
+                .map(move |row| format!("  {}", paint(&clipped_ellipsis(&row, max))))
+        })
+        .collect()
 }
 
 /// The first preview row to show and how many, when `total` rows have `room` rows.
@@ -469,6 +455,9 @@ pub struct ExtensionSelector {
     /// The first row of a long preview or message in view, and how many rows PgUp and PgDn move by.
     scroll: usize,
     page: usize,
+    /// The rows of an approval's preview and the width they were wrapped for. A long file is
+    /// not wrapped again for every key.
+    preview: Option<(usize, Vec<String>)>,
     /// Enter came too soon after the question opened to be an answer to it.
     early: bool,
     /// When the dialog opened, and whether it has been repainted since: a
@@ -516,6 +505,7 @@ impl ExtensionSelector {
             typing,
             unpicked: typing,
             rows_at: Vec::new(),
+            preview: None,
             order: Vec::new(),
             deadline: request["timeout"]
                 .as_u64()
@@ -656,7 +646,11 @@ impl ExtensionSelector {
         } else if self.approval {
             // What is being approved stands out; why it needs approval is secondary.
             let text = self.request["preview"].as_str().unwrap_or("");
-            let mut rows = preview_rows(text, self.request["previewDiff"] == true, w);
+            let rows = match self.preview.take() {
+                Some((width, rows)) if width == w => rows,
+                _ => preview_rows(text, self.request["previewDiff"] == true, w),
+            };
+            let mut after = Vec::new();
             let mut reason = modal::text(&message, w, crate::canvas::muted);
             if !rows.is_empty() && !reason.is_empty() {
                 reason.insert(0, String::new());
@@ -666,13 +660,14 @@ impl ExtensionSelector {
             let room = if left >= reason.len() + rows.len().min(4) {
                 left - reason.len()
             } else {
-                rows.append(&mut reason);
+                after.append(&mut reason);
                 left
             };
-            let (start, shown) = preview_window(rows.len(), room, self.scroll);
-            (self.scroll, self.page) = (start, if shown < rows.len() { shown } else { 0 });
-            let total = rows.len();
-            modal.rows.extend(rows.into_iter().skip(start).take(shown).map(|row| plain(&row)));
+            let total = rows.len() + after.len();
+            let (start, shown) = preview_window(total, room, self.scroll);
+            (self.scroll, self.page) = (start, if shown < total { shown } else { 0 });
+            modal.rows.extend(rows.iter().chain(&after).skip(start).take(shown).map(|row| plain(row)));
+            self.preview = Some((w, rows));
             if shown < total {
                 let below = total - start - shown;
                 let mut more = match (start, below) {
@@ -682,6 +677,11 @@ impl ExtensionSelector {
                     (_, 0) => "The end. PgUp goes back up.".to_owned(),
                     _ => format!("… {below} more rows, {start} above. PgUp, PgDn."),
                 };
+                // Many pages: say how to get to either end.
+                let ends = format!("{} {}", more.trim_end_matches('.'), "· Home, End.");
+                if start.max(below) > 3 * shown && ends.width() <= w {
+                    more = ends;
+                }
                 // With no preview, what is out of sight is what is being asked about.
                 cut = self.request["previewRuns"] == true || self.request["preview"].is_null() || self.request["cutDefault"].is_null();
                 // Why the safe choice is selected.
@@ -744,7 +744,8 @@ impl ExtensionSelector {
         if key == Key::Cancel && self.request["canStop"] == true && self.term.matches_binding(&raw, "app.clear") {
             return Ok(Some(Key::Interrupt));
         }
-        if !is_draft_key(key) {
+        // In a preview that scrolls, Home and End go to its ends.
+        if !is_draft_key(key) || self.page > 0 && matches!(key, Key::Home | Key::End) {
             return Ok(Some(key));
         }
         let wrote = !raw.is_empty() && writes_text(key);
@@ -825,6 +826,8 @@ impl ExtensionSelector {
                 Key::PageUp => -(self.page as isize),
                 Key::PageDown => self.page as isize,
                 Key::Mouse(mouse) => mouse.wheel().map_or(0, isize::from),
+                Key::Home => isize::MIN,
+                Key::End => isize::MAX,
                 _ => 0,
             };
             if step != 0 {
@@ -3218,10 +3221,10 @@ mod tests {
     }
 
     #[test]
-    fn a_long_preview_keeps_what_it_adds_at_the_end() {
-        let text = format!("{}+ hi", "- old\n".repeat(20_000));
-        let rows = preview_rows(&text, true, 40);
-        assert!(rows.len() == 5001 && rows[5000].contains("+ hi") && rows[2500].contains("middle"));
+    fn a_long_preview_has_every_row() {
+        let text: String = (0..20_000).map(|n| format!("- old {n}\n")).collect();
+        let rows = preview_rows(&format!("{text}+ hi"), true, 40);
+        assert!(rows.len() == 20_001 && rows[20_000].contains("+ hi") && rows[10_000].contains("old 10000"));
     }
 
     #[test]
@@ -3779,6 +3782,7 @@ mod approval_typing_tests {
             cut: false,
             hidden: false,
             scroll: 0,
+            preview: None,
             page: 1,
             early: false,
             opened: std::time::Instant::now() - std::time::Duration::from_secs(5),

@@ -130,6 +130,14 @@ struct ExtensionNestedReply {
 }
 
 impl NestedReply {
+    /// A PreToolUse hook changed the call. A script gets the plain result as a value it may parse,
+    /// so its output tells the model instead. False when the result must say it.
+    fn changed(&mut self, input: &Value, note: &str) -> bool {
+        let Self::CodeMode(reply) = self else { return false };
+        reply.changed = Some((input.clone(), note.to_owned()));
+        true
+    }
+
     fn finish(self, result: Result<Value, String>) {
         match self {
             Self::CodeMode(reply) => reply.finish(result),
@@ -238,6 +246,11 @@ pub struct Agent {
     search_tools_allowed: Vec<&'static str>,
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
+    /// The file behind the open document when `share_document` was last checked.
+    document_checked: Option<std::path::PathBuf>,
+    /// What a hook made of the call just prepared, and in words what a PreToolUse hook changed.
+    /// The words are empty when only an extension changed it.
+    hook_changed: Option<(Value, String)>,
     /// Set while a run works in the session.
     working: std::sync::Weak<session::Working>,
     definitions: Value,
@@ -1194,6 +1207,34 @@ fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
         || provider == crate::freepi::PROVIDER_ID && crate::freepi::catalog::alias_target(id).is_some_and(has))
 }
 
+/// MCP servers that go on closing after Esc ended the wait for them.
+static CLOSING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// How long Typo waits at most for servers to close. One that ignores its closed input is killed
+/// well before that; only a connection stuck behind another Typo's lock takes longer.
+const CLOSING_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Close the servers of a session that is left. After Esc a slow one goes on closing by itself.
+fn close_until_stopped(cancel: &crate::provider::Cancellation, close: impl FnOnce() + Send + 'static) {
+    let (already, started) = (cancel.aborted(), std::time::Instant::now());
+    let closing = std::thread::spawn(close);
+    while !closing.is_finished() && if already { started.elapsed() < CLOSING_LIMIT } else { !cancel.aborted() } {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    CLOSING.lock().unwrap().push(closing);
+}
+
+/// Before the process ends or is replaced: a server that ignores its closed input is only killed
+/// by the thread that closes it.
+pub(crate) fn finish_closing() {
+    let closing = std::mem::take(&mut *CLOSING.lock().unwrap());
+    let started = std::time::Instant::now();
+    while closing.iter().any(|thread| !thread.is_finished()) && started.elapsed() < CLOSING_LIMIT {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+const RELOAD_STOPPED: &str = "Stopped. Nothing was reloaded: the settings, extensions, skills and MCP servers from before are still in use. /reload tries again.";
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1645,6 +1686,8 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
+            document_checked: None,
+            hook_changed: None,
             working: Default::default(),
             definitions,
             missing_extensions: Vec::new(),
@@ -2181,6 +2224,7 @@ impl Agent {
             idle_transcript_tail,
             idle_token_summary,
             main_model_label,
+            permissions: self.permissions.clone(),
         }
     }
 
@@ -2690,10 +2734,21 @@ impl Agent {
     }
 
     pub fn session_event(&mut self, event: Value, sink: &Events) -> Result<(), Error> {
+        self.session_event_unless_stopped(event, false, sink)
+    }
+
+    /// `stopped`: Esc already ended the wait for the session that was left, so its successor's
+    /// hooks are not waited for either.
+    fn session_event_unless_stopped(&mut self, event: Value, stopped: bool, sink: &Events) -> Result<(), Error> {
         // A reload re-fires both events; hooks should see the session begin and end once.
         if event["reason"] != "reload" {
             let reason = event["reason"].as_str().unwrap_or("startup").to_owned();
             match event["type"].as_str() {
+                Some("session_start") if stopped => {
+                    if self.prompt_resources.hooks.has(crate::hooks::Event::SessionStart) {
+                        Self::warn_user(sink, "You pressed Esc, so the SessionStart hooks did not run for this session. /new starts one with them.");
+                    }
+                }
                 Some("session_start") => {
                     let outcome = self.run_config_hooks(
                         crate::hooks::Event::SessionStart,
@@ -2716,7 +2771,14 @@ impl Agent {
         }
         if event["type"] == "session_shutdown" {
             self.cache_warmer.cancel("inactive");
-            self.mcp.shutdown();
+            if event["reason"] == "quit" {
+                let mut old = std::mem::take(&mut self.mcp);
+                CLOSING.lock().unwrap().push(std::thread::spawn(move || old.shutdown()));
+                finish_closing();
+            } else {
+                let mut old = std::mem::take(&mut self.mcp);
+                close_until_stopped(&sink.cancel, move || old.shutdown());
+            }
             if event["reason"] != "reload"
                 && let Some(id) = self
                     .session
@@ -2757,9 +2819,18 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
+        // Esc ends the wait, not the change itself: what is left goes on without that handler.
+        let unfinished = result.is_err() && sink.cancel.aborted();
+        if unfinished && event["reason"] != "quit" {
+            Self::warn_user(sink, if event["type"] == "session_shutdown" {
+                "You pressed Esc, so Typo did not wait until your extensions had finished with the old session."
+            } else {
+                "You pressed Esc, so Typo did not wait until your extensions had started. If one does not work, run /reload."
+            });
+        }
         // A host that exits while it is told to shut down has done just that.
-        if event["type"] != "session_shutdown"
-            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string()))
+        if !unfinished && (event["type"] != "session_shutdown"
+            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string())))
         {
             result?;
         }
@@ -2772,7 +2843,12 @@ impl Agent {
             if sink.mode() == "tui" && let Some(notice) = self.mcp_discovery_notice(None)? {
                 sink.emit(notice)?;
             }
-            self.discover_resources(reason, sink)?;
+            let found = self.discover_resources(reason, sink);
+            if !sink.cancel.aborted() {
+                found?;
+            } else if found.is_err() && !unfinished {
+                Self::warn_user(sink, "You pressed Esc, so skills and prompts from your extensions are missing. /reload loads them.");
+            }
         }
         Ok(())
     }
@@ -2984,8 +3060,12 @@ impl Agent {
             crate::freepi::rooms::stop();
             crate::freepi::video_notify::stop();
         }
+        #[cfg(any(unix, windows))]
+        crate::interactive::session_changes(sink);
         let (shutdown, start) = self.replacement_events(next.session.as_ref(), reason);
+        let already = sink.cancel.aborted();
         self.session_event(shutdown, sink)?;
+        let stopped = !already && sink.cancel.aborted();
         self.publish_cache_warms(sink)?;
         let expanded = self.settings.transcript_display.lock().unwrap().expanded;
         // The host installs these once at startup; the next session is loaded fresh and
@@ -3033,7 +3113,7 @@ impl Agent {
             let _ = self.set_freehand(true);
         }
         self.set_tools_expanded(expanded)?;
-        self.session_event(start, sink)
+        self.session_event_unless_stopped(start, stopped, sink)
     }
 
     /// Enable or disable minimal-harness Freehand mode (`/freehand` / `--freehand`).
@@ -3089,7 +3169,18 @@ impl Agent {
         (shutdown, start)
     }
 
+    /// Esc before everything is loaded leaves the session as it was. After that it only ends the
+    /// wait for the extensions' own handlers.
     pub fn reload(&mut self, args: &Args, sink: &Events) -> Result<(), Error> {
+        let cancel = if sink.cancel.aborted() { Default::default() } else { sink.cancel.clone() };
+        let mut loaded = false;
+        let result = self.reload_until(args, &cancel, &mut loaded, sink);
+        if result.is_err() && !loaded && cancel.aborted() {
+            return Err(RELOAD_STOPPED.into());
+        }
+        result
+    }
+    fn reload_until(&mut self, args: &Args, cancel: &crate::provider::Cancellation, loaded: &mut bool, sink: &Events) -> Result<(), Error> {
         let previous = self.extension_commands().settings_snapshot();
         let mut resources = resources::Resources::session_settings(
             &self.settings.shell.cwd,
@@ -3115,6 +3206,7 @@ impl Agent {
             resources.register_inline_provider(&conn.provider, config);
         }
         resources.reloading = true;
+        resources.cancel = cancel.clone();
         crate::extensions::Extensions::prepare_providers(&mut resources, args)?;
         let scope = Self::model_scope(args, &resources)?;
         let configured = resources.initial_tool_names(args);
@@ -3154,6 +3246,15 @@ impl Agent {
             self.session.as_ref(),
             resources.effective_settings(),
         )?;
+        if cancel.aborted() {
+            return Err(RELOAD_STOPPED.into());
+        }
+        *loaded = true;
+        // The inline chat is drawn again only for extensions, which may show in it.
+        #[cfg(any(unix, windows))]
+        if extensions.commands.widget_host().is_some() {
+            crate::interactive::session_changes(sink);
+        }
         self.session_event(object! {"type":"session_shutdown",reason:"reload"}, sink)?;
         let tools_expanded = self.settings.transcript_display.lock().unwrap().expanded;
         self.mcp = mcp;
@@ -5754,7 +5855,8 @@ impl Agent {
                         }
                         let index = next_nested_index;
                         next_nested_index += 1;
-                        let preparation = self.prepare_parallel_nested(
+                        self.hook_changed = None;
+                        let mut preparation = self.prepare_parallel_nested(
                             &name,
                             &parent_id,
                             &request,
@@ -5762,6 +5864,22 @@ impl Agent {
                             is_builtin,
                             sink,
                         );
+                        if let Some((mut input, note)) = self.hook_changed.take() {
+                            if let Ok(PreparedToolCall::Ready { input: ready, .. }) = &preparation {
+                                input.clone_from(ready);
+                            }
+                            self.nested.change(request.id.as_str().unwrap_or_default(), record, &input);
+                            let told = request.reply.changed(&input, &note);
+                            match &mut preparation {
+                                Ok(PreparedToolCall::Ready { result_event: Some(event), .. }) if told => {
+                                    event.remove("rewritten");
+                                }
+                                Ok(PreparedToolCall::Blocked(refusal)) if !told && !note.is_empty() => {
+                                    Self::add_hook_note(refusal, &format!("[PreToolUse hook changed the input to]\n{note}"));
+                                }
+                                _ => {}
+                            }
+                        }
                         let (input, result_event) = match preparation {
                             Ok(PreparedToolCall::Ready {
                                 input,
@@ -6680,6 +6798,16 @@ impl Agent {
             let text = self
                 .doc_panel
                 .execute_tool(&self.settings.shell.cwd, &arguments)?;
+            // The person can open another file between the check and this.
+            if let Some(file) = self.document_read(name, &arguments)
+                && self.document_checked.as_ref() != Some(&file)
+                && !matches!(
+                    self.permissions.evaluate_static(name, &object! {path: file.to_string_lossy().as_ref()}),
+                    crate::permissions::PolicyVerdict::Allow { .. }
+                )
+            {
+                return Err("The user opened another document meanwhile. Call share_document again to read it.".into());
+            }
             return Ok(object! {
                 isError: false,
                 content: [{ "type": "text", text: text.as_str() }],
@@ -7896,6 +8024,11 @@ impl Agent {
         room: Option<crate::freepi::room_policy::RoomTrust>,
         sink: &Events,
     ) -> Result<Option<String>, Error> {
+        // Reading the open document is reading the file the person put there with `/doc`.
+        let read = self.document_read(tool_name, arguments);
+        self.document_checked.clone_from(&read);
+        let of_file = read.map(|file| object! {action: "read", path: file.to_string_lossy().as_ref()});
+        let arguments = of_file.as_ref().unwrap_or(arguments);
         let said = self.unasked_agents(tool_name, arguments);
         let mut asked = false;
         let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked, sink)?;
@@ -7903,6 +8036,12 @@ impl Agent {
             self.unasked_notice = said;
         }
         Ok(blocked)
+    }
+
+    fn document_read(&self, tool_name: &str, arguments: &Value) -> Option<std::path::PathBuf> {
+        (crate::doc_panel::is_doc_panel_tool(tool_name) && !self.is_foreign_tool(tool_name))
+            .then(|| self.doc_panel.read_by(arguments))
+            .flatten()
     }
 
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
@@ -8007,7 +8146,8 @@ impl Agent {
             self.permissions.evaluate_static(tool_name, arguments)
         };
         // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
-        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
+        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule | AskCause::KeyScript, .. });
+        let key_script = matches!(policy, PolicyVerdict::Ask { cause: AskCause::KeyScript, .. });
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -8069,6 +8209,12 @@ impl Agent {
             crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
+            if key_script {
+                eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. An `allow` rule with this `command` in permissions.json allows it.");
+                return Ok(Some(format!(
+                    "Tool `{tool_name}` blocked in non-interactive mode: {reason}. Nobody can approve it in this run. Say that it did not run, and that an `allow` rule with this `command` in `~/.typo/agent/permissions.json` allows it."
+                )));
+            }
             if !std::mem::replace(&mut self.refusal_told, true) {
                 eprintln!("Typo did not run `{tool_name}`: {reason}. Nobody can answer in this run. To allow it, use --permission-mode unrestricted or add a rule to permissions.json.");
             }
@@ -8139,6 +8285,7 @@ impl Agent {
                 let offered = Self::hook_tool_input(&arguments);
                 if let Some(changed) = crate::hooks::changed_input(&offered, &updated, 300) {
                     Self::warn_user(sink, &format!("A PreToolUse hook changed this {} call. It now uses:\n{changed}", call.name));
+                    self.hook_changed = Some((updated.clone(), changed));
                 }
                 rewritten = crate::hooks::changed_input(&offered, &updated, 4000)
                     .map(|changed| format!("[PreToolUse hook changed the input to]\n{changed}"));
@@ -8147,7 +8294,8 @@ impl Agent {
             hook_permission = outcome.permission;
         }
         let refused = |reason: &str| {
-            let note = rewritten.iter().map(|note| format!("\n\n{note}")).collect::<String>();
+            // A nested call's caller says it: a script gets the error as a value.
+            let note = rewritten.iter().filter(|_| call.nested.is_none()).map(|note| format!("\n\n{note}")).collect::<String>();
             PreparedToolCall::Blocked(failed_tool(format!("{reason}{note}")))
         };
         // Preserve the room state used for approval even if a hook disconnects it.
@@ -8213,6 +8361,10 @@ impl Agent {
                 return Ok(PreparedToolCall::Blocked(failed_tool(
                     "An extension changed the tool input after the shared session check. Request a new call.",
                 )));
+            }
+            if updated != input {
+                let note = self.hook_changed.take().map(|(_, note)| note).unwrap_or_default();
+                self.hook_changed = Some((updated.clone(), note));
             }
             // The rules and the user's answer were about the input before the change.
             if updated != input
@@ -8332,6 +8484,8 @@ impl Agent {
         if !hooks.has(event) {
             return Default::default();
         }
+        // Closing Typo waits for them: a signal to stop is what ends it.
+        let quitting = event == crate::hooks::Event::SessionEnd && fields["reason"] == "quit";
         let session_id = self
             .session
             .as_ref()
@@ -8349,7 +8503,7 @@ impl Agent {
             project_dir: &project,
             target,
             fields,
-            cancel: Some(&sink.cancel),
+            cancel: (!quitting).then_some(&sink.cancel),
         });
         for notice in &outcome.notices {
             Self::warn_user(sink, notice);
@@ -12075,11 +12229,8 @@ impl Agent {
                         }
                         None => error.into(),
                     };
-                    if let Some(ms) = asked_wait_ms.filter(|ms| *ms >= 1000.)
-                        && let Some(said) = assistant["errorMessage"].as_str().filter(|said| crate::retry::retryable(said))
-                    {
-                        assistant["errorMessage"] = format!("{said}\n{}", self.settings.retry.wait_line(ms)).into();
-                    }
+                    let said = assistant["errorMessage"].take_string().unwrap_or_default();
+                    assistant["errorMessage"] = self.settings.retry.with_wait(said, asked_wait_ms).into();
                     Value::Null
                 }
             };
@@ -13387,6 +13538,92 @@ mod replacement_permission_tests {
         assert!(fixes_accounts(&[custom(), user()]));
         assert!(!fixes_accounts(&[custom()]), "an extension's message keeps the turn's");
         assert!(!fixes_accounts(&[]));
+    }
+
+    /// Esc after `delay`, as pressed while `work` waits.
+    #[cfg(unix)]
+    fn with_esc(delay: u64, work: impl FnOnce(&crate::events::Events)) -> std::time::Duration {
+        let sink = crate::events::Events::new(false);
+        let started = std::time::Instant::now();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                sink.cancel.abort();
+            });
+            work(&sink);
+        });
+        started.elapsed()
+    }
+
+    #[test]
+    fn a_server_still_closing_after_esc_is_closed_before_typo_ends() {
+        let closed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done = closed.clone();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let cancel = crate::provider::Cancellation::default();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                cancel.abort();
+            });
+            close_until_stopped(&cancel, move || {
+                let _ = wait.recv();
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                done.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+        });
+        assert!(!closed.load(std::sync::atomic::Ordering::SeqCst));
+        go.send(()).unwrap();
+        finish_closing();
+        assert!(closed.load(std::sync::atomic::Ordering::SeqCst));
+        // One that never ends holds up neither a session change after Esc nor the exit.
+        let (_never, wait) = std::sync::mpsc::channel::<()>();
+        let started = std::time::Instant::now();
+        close_until_stopped(&cancel, move || drop(wait.recv()));
+        finish_closing();
+        assert!(started.elapsed() < 3 * CLOSING_LIMIT);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_esc_ends_the_wait_for_the_old_and_the_new_sessions_hooks() {
+        let root = std::env::temp_dir().join(format!("typo-replace-esc-{}", std::process::id()));
+        std::fs::create_dir_all(root.join(".pi")).unwrap();
+        let hooks = r#"{"hooks":{"SessionEnd":[{"hooks":[{"command":"sleep 20"}]}],"SessionStart":[{"hooks":[{"command":"touch started; sleep 20"}]}]}}"#;
+        std::fs::write(root.join(".pi/settings.json"), hooks).unwrap();
+        let mut agent = load(&root);
+        let next = load(&root);
+        let id = next.session.as_ref().unwrap().header["id"].clone();
+        let took = with_esc(500, |sink| agent.replace_session(next, "new", sink).unwrap());
+        assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+        assert_eq!(agent.session.as_ref().unwrap().header["id"], id);
+        assert!(!root.join("started").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn esc_while_an_extension_loads_leaves_everything_as_it_was() {
+        let root = std::env::temp_dir().join(format!("typo-reload-esc-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("slow.js"), "export default async () => { await new Promise(done => setTimeout(done, 25000)); };\n").unwrap();
+        let mut agent = load(&root);
+        let args = Args {
+            offline: true,
+            no_context_files: true,
+            no_extensions: true,
+            extension: vec![root.join("slow.js").to_string_lossy().into_owned()],
+            project_trust_override: Some(true),
+            ..Args::default()
+        };
+        let before = agent.definitions.dump();
+        let took = with_esc(1500, |sink| {
+            let error = agent.reload(&args, sink).unwrap_err().to_string();
+            assert_eq!(error, RELOAD_STOPPED);
+        });
+        assert!(took < std::time::Duration::from_secs(15), "{took:?}");
+        assert_eq!(agent.definitions.dump(), before);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

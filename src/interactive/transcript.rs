@@ -2876,6 +2876,7 @@ impl StreamText {
         // A table is laid out again with every row, and rows that scrolled off cannot
         // be redrawn: outside the viewport, a long one is printed once, when it ends.
         let mut held = None;
+        let mut under = String::new();
         if let Some(reach) = reach.filter(|_| streaming) {
             // The prompt box below takes rows of the screen too.
             let room = height.saturating_sub(10).min(reach).max(3);
@@ -2883,7 +2884,13 @@ impl StreamText {
             if let Some(start) = trailing_table(text, open)
                 && markdown.render(&text[start..], width, "assistant", true).lines().count() > room
             {
-                let rows = text[start..].lines().count().saturating_sub(2);
+                let mut rows = text[start..].lines().count().saturating_sub(2);
+                // A last line without a `|` may be text under the table. It counts as a row of
+                // it, so the table has to wait for its end, but the words show as they come.
+                if let Some(line) = text.lines().last().filter(|line| open && !line.contains('|')) {
+                    rows = rows.saturating_sub(1);
+                    under = format!(" {}", super::printable(line.trim()));
+                }
                 text = held
                     .insert(format!("{}\n\nWriting a table, {rows} rows so far…", text[..start].trim_end()))
                     .trim_start();
@@ -2898,6 +2905,7 @@ impl StreamText {
         // Not ended, so it shows above the message box until the table replaces it.
         if held.is_some() {
             next.truncate(next.trim_end_matches('\n').len());
+            next.push_str(&crate::width::normalize_terminal_text(&under));
         }
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
@@ -4602,6 +4610,19 @@ mod renderer_text_tests {
             assert_eq!((shown.contains("Writing a table"), shown.contains("ox")), (held, !held), "{end:?}: {shown}");
         }
         assert_eq!(super::trailing_table("| not a table\nsome text", true), None);
+        // Text right under the table shows while its line is written, and once.
+        let mut stream = StreamText { source: table.clone(), ..Default::default() };
+        let mut out = Vec::new();
+        for words in ["Oxen are", " strong", " and patient."] {
+            stream.source.push_str(words);
+            stream.paint(&markdown, &mut out, true).unwrap();
+        }
+        let shown = String::from_utf8(std::mem::take(&mut out)).unwrap();
+        assert!(shown.ends_with("200 rows so far… Oxen are strong and patient.") && !shown.contains('\n'), "{shown:?}");
+        stream.source.push('\n');
+        stream.paint(&markdown, &mut out, true).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.starts_with("\r\x1b[J") && shown.matches("ox").count() == 200, "{shown}");
     }
 
     #[test]

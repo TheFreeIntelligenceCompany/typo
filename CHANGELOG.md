@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Fixed: in regular mode, dragging a short window narrower no longer leaves rows of the message box in the scrollback.** The box is drawn at half the width until the size is settled.
+- **Fixed: in regular mode, text right under a long table shows while it is written,** not only when its line is finished.
 
 ## 0.1.57
 

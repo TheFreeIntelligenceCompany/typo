@@ -19,6 +19,10 @@
 - **Fixed: `/doc up`, `down`, `top` and `bottom` say when no document is open.**
 - **Fixed: `/panel changes` says "detached HEAD"** instead of "on not on a branch".
 - **Fixed: a commit refused because of conflicts tells you to resolve them** instead of pointing to a key that is not there.
+- **Fixed: a `deny` or `ask` rule on reading a file now holds for every Typo tool that opens it,** such as `share_document`, `look_at_image` and `agent_drive_save`, and for the files `create_website` would publish. Only `read` and `grep` followed it before.
+- **Fixed: in an editor (`typo acp`), the choice for the whole session names what it covers.** For `write` and `edit` it now reads "Allow all file changes for this session".
+- **Fixed: `/panel permissions` says that in Ask me first Typo may answer routine questions from its own agents for you.**
+- **Fixed: when `typo mcp serve` refuses a tool because nobody can approve it, it says how to allow it.** Start it with `--permission-mode unrestricted` or add a rule to `permissions.json`.
 - **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
 - **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
 - **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.

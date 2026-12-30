@@ -3,8 +3,8 @@
 A new install asks once in the terminal: `Ask me first` (`ask`) or `Run freely` (`unrestricted`). Esc asks before changes for that run and asks the question again next start.
 
 Modes (`permissionMode` in `settings.json`, or `mode` in `~/.typo/agent/permissions.json`):
-- `unrestricted` (Run freely): run everything
-- `ask` (Ask me first): ask before writes, shell commands and other changes
+- `unrestricted` (Run freely): run everything that no `deny` rule covers; `ask` rules do not apply
+- `ask` (Ask me first): ask before writes, shell commands and other changes; Typo may answer routine questions from its own agents for you (`typo guide subagents`)
 - `auto` (Ask when risky): allow what a classifier calls safe, ask otherwise; with no classifier connected (`typo classify --list`), it asks each time
 - `read-only` (Look only): refuse anything that changes state; adds `grep`, `find` and `ls` to look around, unless you chose the tools
 
@@ -15,6 +15,8 @@ In a session, `/panel permissions` changes the mode, lists the rules, and takes 
 `permissions.json` can hold `allow`, `ask` and `deny` rules. A project's `.pi/permissions.json` can only tighten what the global file allows. `ask` and `deny` rules match a tool's name in any case (`Bash` is `bash`); `allow` rules need the exact name. When an `ask` rule raises the question, it offers only `Allow once` and `Deny`, because the rule asks again next time.
 
 A rule's `path` is matched after the path is resolved (relative to the working folder, `..` collapsed, symlinks followed), so `deny` covers `./x`, `d/../x`, symlinks to `x` (dangling ones too) and the alternate spellings `read` falls back to. An `allow` path rule (even a bare `*`) never covers a path containing `..`, a symlink that leads outside it, or a symlinked folder's target by its direct path. `command` rules are plain text globs and are easy to get around (`/bin/rm` instead of `rm`); they are not a security boundary.
+
+A `deny` or `ask` rule for `read` covers every Typo tool that opens the file and passes on its content: `share_document`, `look_at_image`, `image_to_svg`, `preview_media`, `preview_3d_model`, `capture_screenshot`, `create_video`, `agent_drive_save`, `mobile_device` and the files `create_website` would publish. With a `path` it also covers `edit` and `grep`; a `grep` over a folder leaves such files out of its results. An `allow` rule for `read` allows only `read`. A `read` rule does not stop shell commands such as `cat`: add a rule for `bash`, or use a mode that asks.
 
 In `ask`, `auto` and `read-only` a hard safety floor always applies: no destructive `rm` on root or home, no piping a download into a shell, no raw disk writes, and no access to credential files (`auth.json`, `secrets.json`, SSH private keys), `typo secret get`, or `typo auth print-api-key`, `print-bearer-token` and `check --credentials`. Those commands, and access to `auth.json` and `secrets.json` (and their symlink targets and hard links), are refused in `unrestricted` mode too. `grep` leaves those two files out of its results. For shell commands the check is best effort: it follows quoting, relative paths, `cd`, symlinks, globs and brace lists, but a command that builds the path at run time (a script, `eval`, an interpreter, a variable set earlier) can get past it, and a very large command is refused only if it mentions credentials.
 

@@ -4867,6 +4867,7 @@ impl Agent {
         let mut contextual = self.settings.shell.clone();
         let session = self.session.as_ref();
         contextual.deny = self.permissions.deny.clone();
+        contextual.ask = self.permissions.ask_in_force();
         contextual.shared_session = session.and_then(crate::freepi::room_policy::trust_for_session).is_some();
         contextual.session_env = vec![
             (

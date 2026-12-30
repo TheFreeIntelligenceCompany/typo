@@ -400,6 +400,13 @@ fn keep_newest(excerpt: &mut Vec<String>, used: &mut usize, mut session: Vec<Str
     excerpt.extend(session.drain(start..));
 }
 
+/// A saved `/undo` or `/workflow run` as an excerpt line: what it did to the files.
+fn command_line(entry: &Value) -> Option<String> {
+    matches!(entry["customType"].as_str(), Some("undo" | "workflow")).then(|| {
+        format!("USER COMMAND: {}", short_text(&extract_content_text(&entry["content"]), 1000))
+    })
+}
+
 fn collect_from_files(
     paths: Vec<PathBuf>,
     window_ms: Option<u64>,
@@ -475,7 +482,14 @@ fn collect_from_files(
                 pending_user = (!trimmed.is_empty()).then(|| short_text(trimmed, 240));
                 continue;
             }
-            if only_provider.is_some_and(|wanted| current_provider.as_deref() != Some(wanted)) {
+            let other = only_provider.is_some_and(|wanted| current_provider.as_deref() != Some(wanted));
+            // An undo holds only file names, and may take back what any provider's model did.
+            if let Some(line) = command_line(&entry).filter(|_| !other || entry["customType"] == "undo") {
+                session_had_activity = true;
+                session_lines.push(line);
+                continue;
+            }
+            if other {
                 if role == "assistant" {
                     pending_user = None;
                 }
@@ -699,6 +713,7 @@ fn summarize_with_model(
   \"waiting_on_user\": [\"Anything blocked on the user: decisions, approvals, credentials, or clarifications (max 3)\"],\n\
   \"notable_decisions\": [\"Any unexpected or non-obvious decisions, assumptions, shortcuts, workarounds, or scope choices the model made on its own that the user should review (max 4)\"]\n\
 }\n\
+The transcript is an excerpt: a line that ends in … was shortened by the journal, not by the model, so never report it as cut off. USER COMMAND lines say what the user's own /undo or /workflow did to files. Work a later /undo took back is gone: say that it was undone, and do not list it as completed, pending or to be committed.\n\
 Be factual, plain-English, specific about files/features, and concise. Use empty arrays when a section has nothing to report.";
 
     let user_prompt = format!(
@@ -1337,6 +1352,24 @@ mod tests {
             assert_eq!(top, bottom, "{card}");
             assert!(top <= terminal - 2, "{card}");
         }
+    }
+
+    #[test]
+    fn an_undo_is_in_the_excerpt_whichever_model_made_the_change() {
+        let dir = std::env::temp_dir().join(format!("typo-journal-undo-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let entries = [
+            object! {"type":"message","message":{"role":"assistant","provider":"openai","content":"Added power()."}},
+            object! {"type":"model_change","provider":"free-pi","modelId":"m"},
+            object! {"type":"custom_message","customType":"undo","content":"The user ran /undo.\nRestored: src/calc.py"},
+            object! {"type":"custom_message","customType":"workflow","content":"The user ran `/workflow run build`."},
+        ];
+        fs::write(&path, entries.iter().map(Value::dump).collect::<Vec<_>>().join("\n")).unwrap();
+        let said = |only| collect_from_files(vec![path.clone()], None, only).transcript_excerpt;
+        assert_eq!(said(Some("openai")), "ASSISTANT: Added power().\nUSER COMMAND: The user ran /undo. Restored: src/calc.py");
+        assert!(said(None).ends_with("USER COMMAND: The user ran `/workflow run build`."));
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

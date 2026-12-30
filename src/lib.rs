@@ -976,22 +976,35 @@ pub fn run_cli() -> ExitCode {
 }
 
 /// `println!` panics when the reader has gone (`typo cron list | head -1`). That ends the
-/// program quietly with success, as `--list-models` does; every other panic is unchanged.
+/// program quietly with success, as `--list-models` does. Output that cannot be written for
+/// another reason, such as a full disk, is an error on one line. Every other panic is unchanged.
 fn quiet_closed_pipes() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // ponytail: matches the standard library's message and the Unix "Broken pipe" text;
         // another platform's wording keeps the ordinary panic.
-        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
-            text.starts_with("failed printing to std") && text.contains("Broken pipe")
-        });
-        if !closed {
-            report(info);
-        } else if std::thread::current().name() == Some("main") {
-            background_shells::manager().stop_all();
-            std::process::exit(0);
+        // On a terminal the ordinary panic goes on, which puts the terminal's settings back.
+        let unwritten = info.payload().downcast_ref::<String>().and_then(|text| unwritten(text))
+            .filter(|cause| cause.contains("Broken pipe") || !io::stdout().is_terminal());
+        match unwritten {
+            Some(cause) if std::thread::current().name() == Some("main") => {
+                background_shells::manager().stop_all();
+                if cause.contains("Broken pipe") {
+                    std::process::exit(0);
+                }
+                // `eprintln!` would panic again where that is what cannot be written.
+                let _ = io::Write::write_fmt(&mut io::stderr(), format_args!("Error: could not write the output: {cause}\n"));
+                std::process::exit(1);
+            }
+            Some(cause) if cause.contains("Broken pipe") => {}
+            _ => report(info),
         }
     }));
+}
+
+/// Why `println!` or `eprintln!` failed, from its panic message.
+fn unwritten(panic: &str) -> Option<&str> {
+    panic.strip_prefix("failed printing to std")?.split_once(": ").map(|(_, cause)| cause)
 }
 
 /// The arguments as strings, or an error naming the first bad one by position only: echoing it
@@ -2054,6 +2067,15 @@ mod argument_tests {
         let error = super::utf8_arguments(["-p".into(), bad]).unwrap_err();
         assert_eq!(error, "Error: argument 2 is not valid UTF-8");
         assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
+    }
+
+    #[test]
+    fn a_failed_print_is_told_from_other_panics() {
+        assert_eq!(
+            super::unwritten("failed printing to stdout: No space left on device (os error 28)"),
+            Some("No space left on device (os error 28)")
+        );
+        assert_eq!(super::unwritten("index out of bounds: the len is 0"), None);
     }
 }
 

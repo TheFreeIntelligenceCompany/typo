@@ -1716,7 +1716,9 @@ impl Session {
         let mut entry = message.clone();
         entry.remove("role");
         entry["type"] = "custom_message".into();
-        self.with_writer(|writer| writer.stage_entry(entry, writer.size > 0))
+        // The user's own `/workflow run` is work done, like a message: it starts the file.
+        let starts = entry["customType"] == "workflow";
+        self.with_writer(|writer| writer.stage_entry(entry, starts || writer.size > 0))
     }
     pub(crate) fn append_extension_entry(&mut self, mut entry: Value) -> Result<(), Error> {
         // A late `appendEntry` names the session the extension saw: never write it

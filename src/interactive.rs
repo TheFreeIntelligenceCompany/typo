@@ -2065,7 +2065,7 @@ pub(crate) fn run_long_command(agent: &mut Agent, line: &str, sink: &Events) -> 
     let line = line.trim();
     let (name, arg) = line.split_once(' ').unwrap_or((line, ""));
     if name != "/compact" {
-        return Ok(workflow_command(agent, arg, &sink.cancel));
+        return Ok(workflow_command(agent, arg, sink));
     }
     sink.set_terminal_progress(true)?;
     let compacted = agent.compact((!arg.trim().is_empty()).then(|| arg.trim()), sink);
@@ -2869,7 +2869,7 @@ fn command(
         }
         "/workflow" | "/wf" => {
             // `run` and `resume` come here only where there is no live message box.
-            let msg = workflow_command(agent, arg, &sink.cancel);
+            let msg = workflow_command(agent, arg, sink);
             emit_notice(fullscreen, printable(&msg));
         }
         "/extensions" if arg.trim().is_empty() => {
@@ -3800,8 +3800,8 @@ fn history_text(agent: &Agent, fullscreen: bool) -> impl Iterator<Item = (bool, 
             output.push((false, text));
             continue;
         }
-        // What /undo said, so a resumed session does not show replies about files that are gone.
-        if let Some(said) = entry["details"]["said"].as_str().filter(|_| entry["customType"] == "undo") {
+        // What /undo and /workflow said, so a resumed session tells what became of the files.
+        if let Some(said) = entry["details"]["said"].as_str().filter(|_| matches!(entry["customType"].as_str(), Some("undo" | "workflow"))) {
             output.push((false, notice_text(&markdown, &strip_ansi_and_controls(said, true))));
             continue;
         }
@@ -4042,11 +4042,27 @@ fn card_row(inner: usize, content: &str) -> String {
     )
 }
 
-fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancellation) -> String {
+/// Save a finished, failed or stopped `/workflow run` in the conversation: the model and a resumed
+/// session know of it, as they do of a run the model started. Returns what is left to say.
+fn workflow_ran(agent: &mut Agent, arg: &str, said: String, report: &str, fullscreen: bool) -> String {
+    let command = format!("/workflow {}", arg.trim());
+    let note = json::object! {customType: "workflow", display: false,
+        content: format!("The user ran `{command}` in the terminal. Its agents may have changed files: read them again before relying on what you read earlier. How it ended:\n\n{report}"),
+        details: json::object! {said: format!("{command}\n{said}")}};
+    match agent.receive_custom_message(note, &json::object! {}, false) {
+        // Full screen draws the conversation again, which has it.
+        Ok(_) if fullscreen => String::new(),
+        Ok(_) => said,
+        Err(error) => format!("{said}\nThe model was not told: {error}"),
+    }
+}
+
+fn workflow_command(agent: &mut Agent, arg: &str, sink: &Events) -> String {
+    let cancel = &sink.cancel;
     let Ok(agent_dir) = crate::resources::agent_dir() else {
         return "Could not resolve Typo agent directory.".to_owned();
     };
-    let cwd = &agent.settings.shell.cwd;
+    let cwd = &agent.settings.shell.cwd.clone();
     let trusted = agent.prompt_resources.trusted;
     let parts = crate::workflows::split_shell_words(arg);
     let sub = parts.first().map(String::as_str).unwrap_or("list");
@@ -4123,14 +4139,19 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 let goal = crate::workflows::parse_inputs(&parts[2..], "goal")
                     .map_err(crate::Error::from)
                     .and_then(|inputs| crate::workflows::build_goal(&inputs));
-                let run = goal.and_then(|goal| {
-                    agent.run_build(&goal, cancel)
-                });
-                return match run {
-                    Ok(result) => transcript::build_report(&result["details"], terminal_width()),
-                    Err(_) if cancel.aborted() => "Workflow stopped.".to_owned(),
-                    Err(e) => format!("Workflow error: {e}"),
+                let goal = match goal {
+                    Ok(goal) => goal,
+                    Err(e) => return format!("Workflow error: {e}"),
                 };
+                let (said, report) = match agent.run_build(&goal, cancel) {
+                    Ok(result) => (
+                        transcript::build_report(&result["details"], terminal_width()),
+                        result["content"].members().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n\n"),
+                    ),
+                    Err(_) if cancel.aborted() => ("Workflow stopped.".to_owned(), "The user stopped it before any agent had finished.".to_owned()),
+                    Err(e) => (format!("Workflow error: {e}"), format!("It failed: {e}")),
+                };
+                return workflow_ran(agent, arg, said, &report, sink.fullscreen());
             }
             let (wf_name, resume_id, kv_slice) = if is_resume {
                 match crate::workflows::load_run(&agent_dir, target) {
@@ -4155,14 +4176,18 @@ fn workflow_command(agent: &Agent, arg: &str, cancel: &crate::provider::Cancella
                 Err(refused) => return format!("Workflow error: {refused}"),
             };
             let said: String = agent.unasked_in_workflow(&saved.spec).iter().map(|s| format!("{s}\n")).collect();
-            match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
-                Ok(run) => format!(
-                    "{said}{}\n  Tip: run `/workflow status {}` for full step outputs.",
-                    run.format_report(),
-                    run.run_id
+            let (said, report) = match agent.run_workflow_spec(&saved.spec, &inputs, resume_id, cancel) {
+                Ok(run) => (
+                    format!(
+                        "{said}{}\n  Tip: run `/workflow status {}` for full step outputs.",
+                        run.format_report(),
+                        run.run_id
+                    ),
+                    format!("{}\n\nThe workflow tool's status action with this run id has the full step outputs.", run.format_report()),
                 ),
-                Err(e) => format!("{said}Workflow error: {e}"),
-            }
+                Err(e) => (format!("{said}Workflow error: {e}"), format!("It failed: {e}")),
+            };
+            workflow_ran(agent, arg, said, &report, sink.fullscreen())
         }
         _ => "Usage: /workflow [list|show <name>|run <name> [k=v ...]|runs|status <run-id>|resume <run-id>|delete <name>]".to_owned(),
     }
@@ -5988,6 +6013,8 @@ pub fn run(
         #[cfg(not(any(unix, windows)))]
         println!(" {notice}");
     }
+    #[cfg(any(unix, windows))]
+    freepi::tell_cut_off(&agent, fullscreen);
     #[cfg(any(unix, windows))]
     let mut dream_tips = crate::freepi::dream::Suggestions::default();
     let mut last_journal_tick = std::time::Instant::now();

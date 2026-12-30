@@ -198,6 +198,100 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
     }))
 }
 
+/// Holds a line for each undo from before its first change until its last, under a lock that ends
+/// with the process however it ends. Lines nobody locks are an undo that was cut off. The file is
+/// emptied, never removed, so that all processes lock the same one.
+const UNDO_LOG: &str = "typo-undo";
+
+/// The log of `root`, locked, and what it holds; `None` while another Typo is changing files.
+fn undo_log(root: &Path, create: bool) -> Result<Option<(fs::File, String)>, Error> {
+    let path = match private_dir(root) {
+        Some(dir) => dir,
+        // Without asking Git: this runs at every start.
+        None if root.join(".git").is_dir() => root.join(".git"),
+        None => {
+            let link = fs::read_to_string(root.join(".git"))?;
+            root.join(link.strip_prefix("gitdir:").ok_or("Git returned an invalid directory")?.trim())
+        }
+    }
+    .join(UNDO_LOG);
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(create);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // A disk without locks is no reason to refuse an undo.
+    if let Err(fs::TryLockError::WouldBlock) = file.try_lock() {
+        return Ok(None);
+    }
+    let mut lines = Vec::new();
+    file.read_to_end(&mut lines)?;
+    Ok(Some((file, String::from_utf8_lossy(&lines).into_owned())))
+}
+
+/// Everything written so far is on the disk, also after a power loss.
+fn flush(log: &fs::File) -> Result<(), Error> {
+    #[cfg(unix)]
+    rustix::fs::sync();
+    Ok(log.sync_all()?)
+}
+
+/// What the files were before the undo that was cut off: the first one, when taking it back was
+/// cut off too.
+fn cut_off_ref(root: &Path, lines: &str) -> Option<String> {
+    lines
+        .lines()
+        .filter_map(|line| Some(json::parse(line).ok()?["before"].as_str()?.to_owned()))
+        .find(|reference| resolve_ref(root, reference).is_ok())
+}
+
+fn unfinished(root: &Path) -> Option<String> {
+    let (_locked, lines) = undo_log(root, false).ok()??;
+    cut_off_ref(root, &lines)
+}
+
+/// Whether an undo in this folder was cut off, by a kill or a power loss, and not yet settled.
+/// Removes the half-written copies it left.
+pub(crate) fn cut_off(cwd: &Path) -> bool {
+    let Ok(root) = cwd.canonicalize() else { return false };
+    // `git init` came after the folder's private copies were made: they are still what counts.
+    if private_dir(&root).is_none()
+        && private_path(&root).is_ok_and(|dir| fs::metadata(dir.join(UNDO_LOG)).is_ok_and(|log| log.len() > 0))
+        && open_private(&root).is_err()
+    {
+        return false;
+    }
+    let Ok(Some((_locked, lines))) = undo_log(&root, false) else { return false };
+    for line in lines.lines().filter_map(|line| json::parse(line).ok()) {
+        let Some(process) = line["process"].as_u32() else { continue };
+        for folder in line["folders"].members().filter_map(|folder| folder.as_str()) {
+            for entry in fs::read_dir(root.join(folder)).into_iter().flatten().flatten() {
+                if entry.file_name().to_str().is_some_and(|name| is_temp_of(name, process)) {
+                    let _ = remove_regular_file(&root, &Path::new(folder).join(entry.file_name()));
+                }
+            }
+        }
+    }
+    cut_off_ref(&root, &lines).is_some()
+}
+
+/// Go on with the files as they are now after an undo was cut off.
+pub(crate) fn keep_files(cwd: &Path) -> Result<(), Error> {
+    if let Some((log, _)) = undo_log(&repo_root(cwd)?, false)? {
+        log.set_len(0)?;
+    }
+    Ok(())
+}
+
+fn temp_name(process: u32, number: u64) -> String {
+    format!(".typo-restore-{process}-{number}.tmp")
+}
+
+fn is_temp_of(name: &str, process: u32) -> bool {
+    let name = name.replacen("-backup-", "-", 1);
+    name.rsplit(['-', '.']).nth(1).and_then(|n| n.parse().ok()).is_some_and(|n| name == temp_name(process, n))
+}
+
 /// Size and times of a converted file, to see that it is the one already saved.
 type Stamp = (u64, Option<SystemTime>, i64);
 /// Objects already holding the bytes of a file, so a clean converted file is read once a run and
@@ -392,9 +486,11 @@ fn readable(cwd: &Path, session_id: &str) -> Result<(Vec<Checkpoint>, u32), Erro
 /// The number that stands for the files the last undo replaced; the one before it is this plus one, and so on.
 pub(crate) const BEFORE_LAST_UNDO: u32 = 1 << 31;
 
-/// What each undo replaced, newest first, saved by `restore` under `pre-undo-*`.
+/// What each undo replaced, newest first, saved by `restore` under `pre-undo-*`. One that was cut
+/// off comes before all, also when another session made it.
 pub(crate) fn recoveries(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>, Error> {
     let root = repo_root(cwd)?;
+    let cut_off = unfinished(&root);
     let output = run_git(
         &root,
         &[
@@ -402,17 +498,25 @@ pub(crate) fn recoveries(cwd: &Path, session_id: &str) -> Result<Vec<Checkpoint>
             "--sort=-refname".into(),
             "--format=%(refname) %(objectname) %(tree) %(committerdate:unix)".into(),
             format!("{PREFIX}/{}/pre-undo-*", safe_session(session_id)).into(),
-        ],
+        ]
+        .into_iter()
+        .chain(cut_off.clone())
+        .collect::<Vec<_>>(),
         &[],
         None,
         Duration::from_secs(2),
     )?;
-    Ok(String::from_utf8_lossy(&output)
+    let output = String::from_utf8_lossy(&output);
+    let mut found: Vec<_> = output
         .lines()
         .filter_map(|line| match line.split_whitespace().collect::<Vec<_>>()[..] {
             [reference, commit, tree, time] if valid_oid(commit) && valid_oid(tree) => Some((reference, commit, tree, time)),
             _ => None,
         })
+        .collect();
+    found.sort_by_key(|(reference, ..)| Some(*reference) != cut_off.as_deref());
+    Ok(found
+        .into_iter()
         .zip(BEFORE_LAST_UNDO..)
         .map(|((reference, commit, tree, time), seq)| Checkpoint {
             seq,
@@ -444,6 +548,12 @@ pub(crate) fn preview(
     // The user asked and is waiting: a large turn must not time out here.
     let current = snapshot_against(&root, RESTORE_SNAPSHOT_TIMEOUT, &checkpoint, false, watch)?;
     let plan = plan(&root, &checkpoint, &current)?;
+    if plan.writes.is_empty() && plan.removals.is_empty() && plan.blocked.is_empty()
+        && unfinished(&root).as_ref() == Some(&checkpoint.reference)
+    {
+        // It was cut off before its first change, or the files were put back by hand.
+        keep_files(&root)?;
+    }
     if plan.writes.is_empty() && plan.removals.is_empty() && plan.not_covered.is_empty() && plan.blocked.is_empty() {
         return Ok(None);
     }
@@ -733,6 +843,10 @@ pub(crate) fn restore(
         }
         Ok(())
     })?;
+    let Some((mut log, _)) = undo_log(&root, true)? else {
+        return Err("Another Typo is undoing changes in this folder. Try again when it is done.".into());
+    };
+    let earlier = log.metadata()?.len();
     // Saved only once nothing stands in the way: the newest such ref is what
     // `/undo back` restores, and a refused undo must not take that over.
     current.record.created = plan.writes.keys().filter(|path| !plan.expected.contains_key(*path)).cloned().collect();
@@ -750,6 +864,15 @@ pub(crate) fn restore(
         .filter_map(|path| Some((path.clone(), file_mode(&root.join(path))?)))
         .collect();
     let folders = folders_now(&root, &plan);
+    let parents: BTreeSet<_> = plan.writes.keys().chain(&plan.removals).map(|path| path.rsplit_once('/').map_or("", |(dir, _)| dir)).collect();
+    let line = json::object! {before: pre_ref.as_str(), process: std::process::id(), folders: parents.into_iter().collect::<Vec<_>>()};
+    // After what is there, which stays the state to go back to until an undo ends. The files
+    // change only once this and what they were are safe on the disk.
+    if let Err(error) = log.write_all(format!("\n{}\n", line.dump()).as_bytes()).map_err(Into::into).and_then(|()| flush(&log)) {
+        let _ = log.set_len(earlier);
+        delete_ref(&root, &pre_ref, &pre_commit);
+        return Err(format!("Undo changed nothing. {error}").into());
+    }
     let mut touched = Vec::new();
     let removed = match apply(&root, &plan, &mut touched, &mut blobs, watch) {
         Ok(removed) => removed,
@@ -757,6 +880,7 @@ pub(crate) fn restore(
             let error = error.to_string();
             return Err(match roll_back(&root, &plan.expected, &modes, &folders, &touched, &mut blobs, watch) {
                 Ok(()) => {
+                    let _ = flush(&log).and_then(|()| Ok(log.set_len(earlier)?));
                     delete_ref(&root, &pre_ref, &pre_commit);
                     if error == STOPPED { error } else { format!("Undo changed nothing. {error}") }
                 }
@@ -768,6 +892,9 @@ pub(crate) fn restore(
             .into());
         }
     };
+    // One file put back alone does not settle an earlier undo that was cut off.
+    let settled = if only.is_some() { earlier } else { 0 };
+    let _ = flush(&log).and_then(|()| Ok(log.set_len(settled)?));
     // Only now: an undo that was taken back must not cost the oldest recovery point its place.
     let _ = prune_recovery_refs(&root, &safe_session(session_id));
     Ok(RestoreResult {
@@ -1145,12 +1272,15 @@ fn private_base() -> Result<PathBuf, Error> {
     Ok(agent.join("checkpoints"))
 }
 
+fn private_path(root: &Path) -> Result<PathBuf, Error> {
+    use sha2::{Digest, Sha256};
+    Ok(private_base()?.join(format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()))))
+}
+
 /// Create or reopen the private repository of `root`, a canonical folder.
 fn open_private(root: &Path) -> Result<(), Error> {
-    use sha2::{Digest, Sha256};
     let base = private_base()?;
-    let name = format!("{:x}", Sha256::digest(root.as_os_str().as_encoded_bytes()));
-    let dir = base.join(name);
+    let dir = private_path(root)?;
     if !dir.join("HEAD").exists() {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -2195,11 +2325,7 @@ fn write_project_file(
     #[cfg(not(unix))]
     let _ = (executable, previous_mode);
     let parent = target.parent().ok_or("Invalid restore destination")?;
-    let temp = parent.join(format!(
-        ".typo-restore-{}-{}.tmp",
-        std::process::id(),
-        TEMP_ID.fetch_add(1, Ordering::Relaxed)
-    ));
+    let temp = parent.join(temp_name(std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -3118,6 +3244,77 @@ mod tests {
         assert!(!root.join("added").exists());
         undo_to(&root, "large", BEFORE_LAST_UNDO).unwrap();
         assert_eq!(read(&root, "many/7.txt").len(), 1_200_000);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The undo runs in a child process, killed at different moments.
+    #[cfg(unix)]
+    #[test]
+    fn a_killed_undo_is_told_and_taken_back_whole() {
+        const CHILD: &str = "TYPO_TEST_KILLED_UNDO";
+        if let Ok(asked) = std::env::var(CHILD) {
+            let [root, session, seq, at] = asked.split('|').collect::<Vec<_>>()[..] else { panic!("{asked}") };
+            let (root, seq, at) = (Path::new(root), seq.parse().unwrap(), at.parse::<usize>().unwrap());
+            let listed = preview(root, session, seq, GO).unwrap().unwrap();
+            let _ = restore(root, session, seq, &listed.current_tree_sha, None, &|what, done, _| {
+                if (what, done) == (RESTORING, at) {
+                    fs::write(root.join("reached"), "").unwrap();
+                    thread::sleep(Duration::from_secs(60));
+                }
+                true
+            });
+            return;
+        }
+        let kill = |root: &Path, session: &str, seq: u32, at: usize| {
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "freepi::checkpoints::tests::a_killed_undo_is_told_and_taken_back_whole"])
+                .env(CHILD, format!("{}|{session}|{seq}|{at}", root.display()))
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap();
+            while !root.join("reached").exists() {
+                assert!(child.try_wait().unwrap().is_none(), "the undo ended before {at}");
+                thread::sleep(Duration::from_millis(5));
+            }
+            // While it lives, nothing was cut off, and no second undo may begin.
+            assert!(!cut_off(root));
+            child.kill().unwrap();
+            child.wait().unwrap();
+            fs::remove_file(root.join("reached")).unwrap();
+            child.id()
+        };
+        let root = temp_repo();
+        fs::write(root.join(".gitignore"), "*.log\n").unwrap();
+        large_turn(&root);
+        // Undoing this makes a file of the turn an ignored one.
+        fs::write(root.join(".gitignore"), "").unwrap();
+        fs::write(root.join("many/note.log"), "after\n").unwrap();
+        let contents = || -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+            everything(&root).into_iter().map(|(path, (_, bytes))| (path, bytes)).filter(|(_, bytes)| bytes.is_some()).collect()
+        };
+        let before = contents();
+        for at in [0, 1, 2, 300, 603] {
+            let process = kill(&root, "large", 1, at);
+            let [ours, other] = [process, process + 1].map(|process| root.join("many").join(temp_name(process, 7)));
+            fs::write(&ours, "half").unwrap();
+            fs::write(&other, "somebody else's").unwrap();
+            assert!(cut_off(&root), "{at}");
+            assert!(!ours.exists() && other.exists());
+            fs::remove_file(other).unwrap();
+            // Taking it back is killed too: that still leads to the files before the first undo.
+            if at == 300 {
+                kill(&root, "large", BEFORE_LAST_UNDO, 100);
+                assert!(cut_off(&root));
+            }
+            // From a session that made no undo.
+            if at > 0 {
+                undo_to(&root, "another", BEFORE_LAST_UNDO).unwrap();
+            } else {
+                assert!(preview(&root, "another", BEFORE_LAST_UNDO, GO).unwrap().is_none());
+            }
+            assert!(contents() == before, "{at}");
+            assert!(!cut_off(&root), "{at}");
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

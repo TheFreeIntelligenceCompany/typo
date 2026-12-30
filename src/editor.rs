@@ -718,6 +718,7 @@ pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
     struct Back(&'static AtomicBool);
     impl Drop for Back {
         fn drop(&mut self) {
+            crate::oauth_http::signals::spare_typo(false);
             self.0.store(true, Ordering::SeqCst);
         }
     }
@@ -726,6 +727,7 @@ pub(crate) fn sparing_typo<T>(run: impl FnOnce() -> T) -> T {
         let _ = signal_hook::flag::register_conditional_default(signal_hook::consts::SIGINT, flag.clone());
         flag
     });
+    crate::oauth_http::signals::spare_typo(true);
     ends_typo.store(false, Ordering::SeqCst);
     let _back = Back(ends_typo);
     run()

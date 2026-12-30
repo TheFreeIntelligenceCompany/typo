@@ -412,8 +412,11 @@ mod interrupt {
                     for group in &groups {
                         let _ = kill_process_group(*group, Signal::TERM);
                     }
-                    let grace = Instant::now() + Duration::from_secs(10);
-                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()) && Instant::now() < grace {
+                    let asked = Instant::now();
+                    let grace = Duration::from_secs(10);
+                    while groups.iter().any(|g| test_kill_process_group(*g).is_ok()
+                        && (asked.elapsed() < grace || crate::oauth_http::still_renewing(g.as_raw_nonzero().get() as u32, asked)))
+                    {
                         thread::sleep(Duration::from_millis(50));
                     }
                     for group in &groups {
@@ -497,10 +500,15 @@ pub(crate) fn execute_with_start(spec: &RunSpec, started: impl FnOnce(Option<Pat
                     use rustix::process::{Pid, Signal, kill_process_group};
                     let _ = kill_process_group(Pid::from_child(&child), Signal::TERM);
                 }
-                #[cfg(not(unix))]
-                let _ = child.kill();
-                let grace = Instant::now() + Duration::from_secs(10);
-                while child.try_wait()?.is_none() && Instant::now() < grace {
+                #[cfg(windows)]
+                {
+                    crate::oauth_http::let_renew(child.id());
+                    let _ = child.kill();
+                }
+                let asked = Instant::now();
+                while child.try_wait()?.is_none()
+                    && (asked.elapsed() < Duration::from_secs(10) || crate::oauth_http::still_renewing(child.id(), asked))
+                {
                     thread::sleep(Duration::from_millis(100));
                 }
                 #[cfg(unix)]

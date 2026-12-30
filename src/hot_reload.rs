@@ -427,7 +427,7 @@ pub fn exec_replace(binary: &Path, args: &[String], handoff_path: &Path) -> Resu
         cmd.env("PI_PACKAGE_DIR", package);
     }
     // What this process is still doing ends here.
-    crate::finish_before_exit();
+    let _ending = crate::finish_before_exit();
     let err = cmd.exec();
     Err(format!("exec({}) failed: {err}", binary.display()).into())
 }

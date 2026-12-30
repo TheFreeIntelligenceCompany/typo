@@ -156,11 +156,12 @@ impl Store {
             return Ok(current.map(str::to_owned));
         }
         let settings = self.resolve_settings(settings)?;
+        let _renewal = crate::oauth_http::Renewal::begin(&self.dir);
         let Some(exchange) = super::oauth_refresh::exchange(&self.legacy, state, &settings, hint)?
         else {
             return Ok(None);
         };
-        let doc = resources::update_json_if(
+        let save = || resources::update_json_if(
             &self.dir,
             FILE,
             || self.states(),
@@ -172,7 +173,7 @@ impl Store {
                 let entry = &mut doc[&self.key];
                 entry.remove("tokensExpireAt");
                 use super::oauth_refresh::Exchange;
-                match exchange {
+                match &exchange {
                     Exchange::InvalidGrant => {
                         entry.remove("tokens");
                     }
@@ -195,14 +196,24 @@ impl Store {
                             entry["tokensExpireAt"] = ((now + seconds) * 1000.).floor().into();
                         }
                         if let Some(discovery) = discovery {
-                            entry["discovery"] = discovery;
+                            entry["discovery"] = discovery.clone();
                         }
-                        entry["tokens"] = tokens;
+                        entry["tokens"] = tokens.clone();
                     }
                 }
                 Ok(true)
             },
-        )?;
+        );
+        // The old token may be used up: a writer that is in the way must not cost the new one.
+        let mut doc = save();
+        for _ in 0..25 {
+            if doc.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            doc = save();
+        }
+        let doc = doc?;
         Ok(doc[&self.key]["tokens"]["access_token"]
             .as_str()
             .map(str::to_owned))

@@ -5091,7 +5091,10 @@ impl SubagentManager {
                         // bash process groups, cascade-abort grandchildren, and exit cleanly
                         // before falling back to SIGTERM/SIGKILL.
                         let grace_deadline = Instant::now() + Duration::from_millis(1800);
-                        while !wd_done.load(Ordering::Relaxed) && Instant::now() < grace_deadline {
+                        let asked = Instant::now();
+                        while !wd_done.load(Ordering::Relaxed)
+                            && (Instant::now() < grace_deadline || crate::oauth_http::still_renewing(pid, asked))
+                        {
                             std::thread::sleep(Duration::from_millis(15));
                         }
                         if !wd_done.load(Ordering::Relaxed) {
@@ -5877,8 +5880,8 @@ fn terminate_pid_gracefully(pid: u32) {
         return;
     }
     let _ = rustix::process::kill_process(pid_t, rustix::process::Signal::TERM);
-    let deadline = Instant::now() + Duration::from_millis(500);
-    while Instant::now() < deadline {
+    let asked = Instant::now();
+    while asked.elapsed() < Duration::from_millis(500) || crate::oauth_http::still_renewing(pid, asked) {
         if rustix::process::test_kill_process(pid_t).is_err() {
             return;
         }
@@ -5891,7 +5894,9 @@ fn terminate_pid_gracefully(pid: u32) {
 
 fn reap_child(child: &mut Child, patience: Duration, cancel: &Cancellation) -> std::io::Result<std::process::ExitStatus> {
     let start = Instant::now();
-    while start.elapsed() < if cancel.aborted() { patience.min(Duration::from_millis(1500)) } else { patience } {
+    while start.elapsed() < if cancel.aborted() { patience.min(Duration::from_millis(1500)) } else { patience }
+        || crate::oauth_http::still_renewing(child.id(), start)
+    {
         if let Some(status) = child.try_wait()? {
             return Ok(status);
         }

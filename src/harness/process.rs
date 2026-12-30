@@ -106,8 +106,8 @@ pub fn terminate_process_group(pid: u32, grace: Duration) {
     let _ = rustix::process::kill_process(pgid, rustix::process::Signal::TERM);
     // The group, not the leader: the leader may exit and be reaped while others ignore TERM.
     let alive = || rustix::process::test_kill_process_group(pgid).is_ok() || crate::bus::pid_alive(pid);
-    let deadline = Instant::now() + grace;
-    while Instant::now() < deadline && alive() {
+    let asked = Instant::now();
+    while alive() && (asked.elapsed() < grace || crate::oauth_http::still_renewing(pid, asked)) {
         std::thread::sleep(Duration::from_millis(20));
     }
     if alive() {
@@ -118,6 +118,8 @@ pub fn terminate_process_group(pid: u32, grace: Duration) {
 
 #[cfg(windows)]
 pub fn terminate_process_group(pid: u32, _grace: Duration) {
+    // Ending it here gives it no time to finish anything.
+    crate::oauth_http::let_renew(pid);
     crate::proc::kill_tree(pid);
 }
 

@@ -1107,6 +1107,13 @@ pub(crate) fn update_json_with_indent_locked(
             crate::model_config::keep_comments(path, name == "models.json")?;
         }
         fs::rename(&temp, &path)?;
+        // Also after a power loss: the token that was replaced may be used up.
+        #[cfg(unix)]
+        if name.ends_with("auth.json")
+            && let Some(folder) = path.parent()
+        {
+            let _ = fs::File::open(folder).and_then(|folder| folder.sync_all());
+        }
         Ok(())
     })();
     if result.is_err() {

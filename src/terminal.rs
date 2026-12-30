@@ -77,6 +77,7 @@ pub(crate) fn install_signal_handler(
     if include_sigint {
         registered.push(SIGINT);
     }
+    crate::oauth_http::signals::handle(&registered);
     let mut signals = Signals::new(registered)?;
     let handle = signals.handle();
     std::thread::spawn(move || {

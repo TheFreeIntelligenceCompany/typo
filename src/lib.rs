@@ -468,14 +468,17 @@ pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = St
 
 /// How long a signalled server waits for a client that takes none of its output.
 /// Wait, within limits, for what must not be cut in half. Every way out of the process comes here.
-pub(crate) fn finish_before_exit() {
+/// Hold the answer until the process ends.
+#[must_use]
+pub(crate) fn finish_before_exit() -> impl Drop {
     #[cfg(any(unix, windows))]
     interactive::panel::finish_commit_before_exit();
+    oauth_http::finish_renewals()
 }
 
 /// `std::process::exit`, after `finish_before_exit`.
 pub(crate) fn exit(code: i32) -> ! {
-    finish_before_exit();
+    let _ending = finish_before_exit();
     std::process::exit(code)
 }
 
@@ -491,6 +494,7 @@ pub(crate) fn stop_on_signals(
     kinds: &[i32],
     mut first: impl FnMut(i32) -> bool + Send + 'static,
 ) -> io::Result<signal_hook::iterator::Handle> {
+    oauth_http::signals::handle(kinds);
     let mut signals = signal_hook::iterator::Signals::new(kinds)?;
     let handle = signals.handle();
     std::thread::Builder::new().name(name.into()).spawn(move || {
@@ -1150,7 +1154,7 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     timp_proxy::stop();
     // So do commands still being waited for, such as a `!command` key that `/provider` looked
     // up in the background.
-    finish_before_exit();
+    let _ending = finish_before_exit();
     #[cfg(unix)]
     proc::end_running();
     match result {

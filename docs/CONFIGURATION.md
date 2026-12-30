@@ -47,6 +47,7 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 ├── bin/                   # Managed or user-supplied binaries (e.g., rg, fd) on tool PATH
 ├── sessions/              # Per-project Pi v3 JSONL session transcripts
 ├── checkpoints/           # Private /undo copies for folders that are not Git projects
+├── renewing/              # Empty marks of the Typos that are renewing a sign-in right now
 ├── prompts/               # Global slash-command prompt templates
 ├── skills/                # Global skill directories
 ├── themes/                # Custom terminal & HTML export themes

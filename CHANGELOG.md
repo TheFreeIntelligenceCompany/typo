@@ -6,6 +6,8 @@
 - **Fixed: a copy that `/undo` cannot remove because another program has it open** is named, and removed at a later start or `/undo`. This can happen on Windows.
 - **Fixed: `/undo back` checks every file when the record of a cut-off undo is damaged or from an older Typo,** before it calls that undo settled.
 - **Fixed: closing the terminal or stopping Typo no longer cuts a commit from `/panel` in half.** Typo waits up to 10 seconds for it (30 when you quit). A commit that takes longer is ended cleanly: no `index.lock` stays, and nothing stays staged that was not.
+- **Fixed: a sign-in is no longer lost when Typo or an agent is stopped just while it renews it.** Typo first saves the new token, also when the terminal is closed or a scheduled run reaches its time limit. This covers subscriptions and MCP servers.
+- **Fixed: Typo no longer asks you to sign in again when another Typo has just renewed that sign-in.**
 
 ## 0.1.57
 

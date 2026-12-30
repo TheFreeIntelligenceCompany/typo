@@ -2609,7 +2609,8 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
     let hint = format!("{enter} save   {esc} cancel");
-    line_input(term, &head, "› ", &hint, name, false)
+    // An empty name is an answer: it removes the name.
+    line_input(term, &head, "› ", &hint, name, true)
 }
 
 /// A one-line text input in the shared modal. The first `head` row is its title, the
@@ -3064,6 +3065,7 @@ pub fn select(
                 if let Some(current) = active.as_deref_mut()
                     && let Some(&(i, _)) = list.get(selected)
                     && let Some(name) = rename_input(&mut term, &items[i].name, &first_label(&items[i].first))?
+                    && name != items[i].name.trim()
                 {
                     let path = &items[i].path;
                     let result = if current

@@ -611,6 +611,35 @@ pub(super) fn select(
 }
 
 /// Interactive `/theme [name]` slash command with live full-screen preview.
+fn with_override(agent: &Agent, chosen: String) -> String {
+    match project_override(agent, &chosen) {
+        Some(note) => format!("{chosen}. {note}"),
+        None => chosen,
+    }
+}
+
+/// What to say when the trusted project's own theme beats the one just saved.
+pub(super) fn project_override(agent: &Agent, chosen: &str) -> Option<String> {
+    let resources = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted)).ok()?;
+    override_note(resources.trusted, &resources.project_settings, chosen)
+}
+
+fn override_note(trusted: bool, project: &json::JsonValue, chosen: &str) -> Option<String> {
+    let theirs = project["theme"].as_str().filter(|theirs| trusted && *theirs != chosen)?;
+    Some(format!("This folder's .pi/settings.json sets theme {theirs}, which wins at the next start here"))
+}
+
+#[cfg(test)]
+mod override_tests {
+    #[test]
+    fn a_project_theme_that_wins_is_named() {
+        let project = json::object! {theme:"paper"};
+        assert!(super::override_note(true, &project, "nord").unwrap().contains("theme paper"));
+        assert!(super::override_note(true, &project, "paper").is_none());
+        assert!(super::override_note(false, &project, "nord").is_none());
+    }
+}
+
 pub(super) fn command(
     agent: &mut Agent,
     sink: &Events,
@@ -635,12 +664,12 @@ pub(super) fn command(
             })?;
         let saved = apply(agent, sink, setting, &matched)?;
         let _ = Markdown::for_agent(agent);
-        return Ok(Some(saved));
+        return Ok(Some(with_override(agent, saved)));
     }
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let chosen = select(agent, sink, &mut term, setting)?;
     let _ = Markdown::for_agent(agent);
-    Ok(chosen)
+    Ok(chosen.map(|chosen| with_override(agent, chosen)))
 }
 
 /// First-run color mode chooser shown once on a fresh fullscreen launch.

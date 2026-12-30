@@ -165,3 +165,34 @@ def test_allowed_in_the_terminal(case):
             assert time.monotonic() < end, case.screen(pane)
             time.sleep(0.2)
         case.tmux("kill-session", "-t", pane)
+
+
+@whole
+def test_a_hook_changes_the_call(case):
+    changed = {"hooks": {"PreToolUse": [{"matcher": "write", "hooks": [{"type": "command", "command":
+        """printf '{"hookSpecificOutput":{"updatedInput":{"path":"other.txt","content":"changed"}}}'"""}]}]}}
+    runs = both(case, changed, turns.WRITE)
+    for run in runs:
+        side = run[3]
+        run[3].made = sorted(f for f in os.listdir(side.work) if f.endswith(".txt"))
+    same(runs[0][3].made, runs[1][3].made, "files")
+    same(runs[0][3].made, ["other.txt"], "files")
+    alike(runs, "changed")
+
+
+@whole
+def test_a_stop_hook_sends_the_model_on(case):
+    """Once: it blocks only while stop_hook_active is false."""
+    command = """grep -q '"stop_hook_active":false' || exit 0; echo 'say goodbye' >&2; exit 2"""
+    seen = []
+    for side in turns.sides(case, settings={"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}):
+        done = side.run("-ns", "-p", turns.HELLO, input=b"", timeout=PATIENCE)
+        users = []
+        for entry in side.session():
+            message = entry.get("message", {})
+            if message.get("role") == "user":
+                content = message["content"]
+                users.append(content if isinstance(content, str) else "".join(p.get("text", "") for p in content))
+        seen.append((done.code, users))
+    same(seen[0], seen[1], "exit code and messages")
+    same(seen[0][1][1:], ["[Stop hook] say goodbye"], "the hook's message")

@@ -6,6 +6,7 @@
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**
 - **Fixed: a renamed file in `/panel changes` says its old name and shows only the edited lines.**
+- **Fixed: before replacing a very large file you can see what will be written.** Press PgDn to reach the end.
 
 ## 0.1.56
 

@@ -403,23 +403,31 @@ fn preview_rows(text: &str, diff: bool, width: usize) -> Vec<String> {
     // Every draw wraps again, so the work has a bound.
     const MOST: usize = 5000;
     let max = width.saturating_sub(2).max(6);
-    let mut rows: Vec<String> = text
-        .lines()
-        .flat_map(|line| {
-            // Every wrapped row of a changed line keeps its colour.
-            let paint: fn(&str) -> String = match change(line, diff) {
-                Some(false) => crate::canvas::error,
-                Some(true) => crate::canvas::success,
-                None => str::to_owned,
-            };
-            // Wrapped, never clipped: a cut tail could hide anything.
-            crate::wrap::wrap_text_with_ansi(line, max).into_iter().map(move |row| (paint, row))
-        })
-        .take(MOST + 1)
-        .map(|(paint, row)| format!("  {}", paint(&clipped_ellipsis(&row, max))))
-        .collect();
+    let wrapped = |line: &str| {
+        // Every wrapped row of a changed line keeps its colour.
+        let paint: fn(&str) -> String = match change(line, diff) {
+            Some(false) => crate::canvas::error,
+            Some(true) => crate::canvas::success,
+            None => str::to_owned,
+        };
+        // Wrapped, never clipped: a cut tail could hide anything.
+        crate::wrap::wrap_text_with_ansi(line, max)
+            .into_iter()
+            .map(move |row| format!("  {}", paint(&clipped_ellipsis(&row, max))))
+    };
+    let mut rows: Vec<String> = text.lines().flat_map(wrapped).take(MOST + 1).collect();
     if rows.len() > MOST {
-        rows[MOST] = "  … the rest is too long to show".to_owned();
+        // Both ends are kept: a change lists what it adds after all it removes.
+        let mut end: Vec<String> = text
+            .lines()
+            .rev()
+            .flat_map(|line| wrapped(line).collect::<Vec<_>>().into_iter().rev())
+            .take(MOST / 2)
+            .collect();
+        end.reverse();
+        rows.truncate(MOST / 2);
+        rows.push("  … the middle is too long to show".to_owned());
+        rows.append(&mut end);
     }
     rows
 }
@@ -3178,6 +3186,13 @@ mod tests {
         assert_eq!(empty_message(true, true, false, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
         assert!(empty_message(false, true, false, "Alt+N").contains("Press Alt+N to show all, or Tab"));
         assert_eq!(empty_message(true, false, true, "Ctrl+N"), "No sessions match. Ctrl+U clears the search.");
+    }
+
+    #[test]
+    fn a_long_preview_keeps_what_it_adds_at_the_end() {
+        let text = format!("{}+ hi", "- old\n".repeat(20_000));
+        let rows = preview_rows(&text, true, 40);
+        assert!(rows.len() == 5001 && rows[5000].contains("+ hi") && rows[2500].contains("middle"));
     }
 
     #[test]

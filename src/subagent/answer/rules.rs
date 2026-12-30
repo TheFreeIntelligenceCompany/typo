@@ -100,6 +100,11 @@ fn judge(tool: &str, args: &Value, cwd: &Path, mode_only: bool) -> Option<String
         return Some("The file is too long to check.".into());
     }
     if hidden_in(tool, args) {
+        let mut others = args.clone();
+        others.remove("command");
+        if tool == "bash" && !hidden_in(tool, &others) && args["command"].as_str().is_some_and(|c| !hides(c, true)) {
+            return Some("The command has several lines or a tab, so Typo cannot check it for you.".into());
+        }
         return Some("The call holds invisible or direction-changing characters.".into());
     }
     let Ok(root) = std::fs::canonicalize(cwd) else {

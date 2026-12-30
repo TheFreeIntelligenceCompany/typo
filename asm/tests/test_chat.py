@@ -132,6 +132,26 @@ def test_stop_returns_the_queue(case):
 
 
 @whole
+def test_compact_waits_for_the_run(case):
+    """/compact typed while a command runs is carried out once the reply is there, and a
+    prompt typed right after a run is taken."""
+    seen = []
+    for side in sides(case):
+        pane = open_chat(case, side, *SAME)
+        ask(case, pane, 'Use the bash tool to run: sleep 3; echo slept', "● Bash")
+        type_text(case, pane, "/compact")
+        keys(case, pane, "Enter", pause=0.4)
+        assert "Nothing to compact" not in case.screen(pane), case.screen(pane)
+        answered(case, pane, side, 1)
+        case.wait_screen(pane, "Nothing to compact (session too small)", WAIT)
+        ask(case, pane, turns.HELLO, "❯ " + turns.HELLO)
+        answered(case, pane, side, 2)
+        close(case, pane)
+        seen.append(branch(side))
+    turns.alike(seen[0], seen[1], "session")
+
+
+@whole
 def test_shell_entries(case):
     """! and !! commands, one that fails and one that is stopped, in the session file."""
     seen = []

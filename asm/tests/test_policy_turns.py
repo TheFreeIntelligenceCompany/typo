@@ -142,8 +142,8 @@ def test_the_terminal_asks(case):
                      "→ Allow once", "Allow all file changes until you exit", "Deny", "Esc deny"):
             assert any(text in row for row in box(screen)), (side.name, text, screen)
         keys(case, pane, "Escape")
-        # Rust words the block "You denied this"; here the block shows the result's text
-        case.wait_screen(pane, "denied this", PATIENCE)
+        case.wait_screen(pane, "You denied this, so it did not run.", PATIENCE)
+        assert "● Write made.txt · denied" in case.screen(pane), case.screen(pane)
         case.wait_screen(pane, "ask me first", PATIENCE)
         results = turns.calls(side.session())
         assert not os.path.exists(f"{side.work}/made.txt"), side.name

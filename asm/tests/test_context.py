@@ -235,3 +235,27 @@ def test_overflow_and_threshold(case):
             rpc.end()
             results.append(told(rpc.lines))
         assert results[0] == results[1], (mode, results)
+
+
+def test_spending_limit_stops_compaction(case):
+    """A full window is compacted before the next prompt, but not past the spending limit."""
+    for limit, compacts in (("0.5", False), ("5", True)):
+        results = []
+        settings = {**QUIET, "compaction": {"keepRecentTokens": 600}, "sessionSpendLimit": float(limit)}
+        for side in turns.sides(case, url=turns.CLOSED["url"], settings=settings,
+                                model={"cost": {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0}}):
+            path = f"{side.home}/seeded.jsonl"
+            seed(path, side.work)
+            with open(path) as file:
+                lines = [json.loads(line) for line in file]
+            lines[-1]["message"]["usage"].update(input=59000, totalTokens=59010)
+            lines[-1]["message"]["usage"]["cost"].update(input=1, total=1)
+            with open(path, "w") as file:
+                file.write("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
+            rpc = turns.Rpc(side, "-ns", "--session", path)
+            rpc.ask("prompt", message="hi")
+            rpc.settled()
+            rpc.end()
+            results.append(told(rpc.lines))
+        assert results[0] == results[1], (limit, results)
+        assert compacts == any(isinstance(e, dict) and e["type"] == "compaction_start" for e in results[0]), results[0]

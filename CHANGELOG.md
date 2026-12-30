@@ -19,6 +19,13 @@
 - **Fixed: in `typo mcp serve`, a `typo_prompt` call refused for its model or thinking level no longer leaves an empty conversation** in `typo_sessions`.
 - **Fixed: in an editor, "MCP server not connected" starts on its own line,** not at the end of the reply.
 - **Fixed: the RPC guide says how to answer a confirm dialog** (`confirmed`) and how to dismiss any dialog (`cancelled`).
+- **Fixed: your own message shows every `$` you typed,** as in `for i in $(seq 1 9); do echo $i; done`.
+- **Fixed: agent and workflow reports and `/tree` keep the `**` of code,** such as `a ** b`.
+- **Fixed: the footer keeps `agent:NAME` in view down to 40 columns,** leaving out counts and the model name.
+- **Fixed: `/aside off` also closes the answer box, and drops an answer still on its way.** The box says how to hide it.
+- **Fixed: the goal line shows `follow-up 2/8` once Typo has gone on by itself,** instead of `step 1/9` beside the task count.
+- **Fixed: switching from full screen to regular in `/settings` keeps the conversation on screen.**
+- **Fixed: in regular mode, making the window smaller no longer fills tmux's scrollback with copies of the message box** and the line above it.
 - **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
 - **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
 - **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.

@@ -377,6 +377,8 @@ impl Markdown {
                 role_theme.preserve_ordered_list_markers = user;
                 role_theme.preserve_backslash_escapes = user;
                 role_theme.literal_delimiters = user;
+                // `$(cmd) … $x` in a command the person typed is not a formula.
+                role_theme.render_latex = self.render_latex && !user;
                 let color = if user { "userMessageText" } else { "thinkingText" };
                 role_theme.default_style = Some(DefaultStyle {
                     color: self.colors.get(color).cloned(),
@@ -871,6 +873,23 @@ fn protect_backslash_escapes(source: &str) -> String {
 
 fn restore_backslash_escapes(source: &str) -> String {
     source.replace(ESCAPE_SENTINEL, "\\")
+}
+
+/// `text` without the `**` around bold words. The stars of code, such as `a ** b`, stay.
+pub(super) fn without_bold(text: &str) -> String {
+    let mut stars: Vec<usize> = Parser::new(text)
+        .into_offset_iter()
+        .filter(|(event, range)| matches!(event, Event::Start(Tag::Strong)) && text[range.clone()].starts_with("**"))
+        .flat_map(|(_, range)| [range.start, range.end - 2])
+        .collect();
+    stars.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for at in stars {
+        out.push_str(&text[from..at]);
+        from = at + 2;
+    }
+    out + &text[from..]
 }
 
 fn protect_single_tildes(source: &str) -> String {
@@ -1650,7 +1669,7 @@ mod tests {
     #[test]
     fn your_own_message_keeps_the_characters_you_typed() {
         let theme = Markdown::with_styles(false);
-        for source in ["def __init__(self):", "return a**2 + b**2  # sum", "Which is bigger, 17*23 or 19*21?", "~~strike~~ ![img](x.png) _x_"] {
+        for source in ["def __init__(self):", "return a**2 + b**2  # sum", "Which is bigger, 17*23 or 19*21?", "~~strike~~ ![img](x.png) _x_", "for i in $(seq 1 9); do echo old$i > f$i; done"] {
             let out = visible(&theme.render(source, 80, "user", false));
             assert!(out.contains(source), "{source:?} -> {out:?}");
         }

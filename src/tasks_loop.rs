@@ -401,22 +401,10 @@ impl TodoList {
             .count();
         let total = self.items.len();
         if let Some(g) = goal {
-            let header = if total > 0 {
-                format!(
-                    " ◆ Goal ({done}/{total} done · step {}/{}): {}",
-                    g.continuations_used + 1,
-                    g.max_continuations + 1,
-                    g.objective
-                )
-            } else {
-                format!(
-                    " ◆ Goal (step {}/{}): {}",
-                    g.continuations_used + 1,
-                    g.max_continuations + 1,
-                    g.objective
-                )
-            };
-            rows.push(header);
+            let tasks = (total > 0).then(|| format!("{done}/{total} done"));
+            let at = tasks.into_iter().chain(g.follow_up()).collect::<Vec<_>>().join(" · ");
+            let at = if at.is_empty() { at } else { format!(" ({at})") };
+            rows.push(format!(" ◆ Goal{at}: {}", g.objective));
         } else {
             let current = self
                 .items
@@ -464,6 +452,13 @@ pub struct GoalState {
     /// The user denied a tool approval in this prompt: no more automatic follow-ups
     /// until the user sends another message. The goal stays active.
     pub user_stopped: bool,
+}
+
+impl GoalState {
+    /// `follow-up 2/8`: how often Typo has gone on by itself, once it has.
+    pub(crate) fn follow_up(&self) -> Option<String> {
+        (self.continuations_used > 0).then(|| format!("follow-up {}/{}", self.continuations_used, self.max_continuations))
+    }
 }
 
 /// The notice when a goal finishes: tasks reported verified, nothing tracked, or out of
@@ -1406,6 +1401,17 @@ mod tests {
         ] {
             assert_eq!(parse_interval_ms(raw), expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn the_goal_line_counts_follow_ups_only_once_there_are_some() {
+        let mut goal = GoalState::new("Ship it".into(), 8);
+        let mut list = TodoList::default();
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal: Ship it");
+        list.execute(&object! { action: "set", items: [{ title: "Test", status: "pending" }] }).unwrap();
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal (0/1 done): Ship it");
+        goal.continuations_used = 2;
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal (0/1 done · follow-up 2/8): Ship it");
     }
 
     #[test]

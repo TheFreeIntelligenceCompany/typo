@@ -1813,7 +1813,7 @@ impl Editor {
             }
             None => {
                 self.take_erase();
-                self.paint.extend_from_slice(bytes);
+                crate::editor_layout::push_output(&mut self.paint, bytes);
             }
         }
     }
@@ -2121,7 +2121,7 @@ impl Editor {
     /// Erase a released turn frame's rows before writing over them.
     fn take_erase(&mut self) {
         if std::mem::take(&mut self.erase_pending) {
-            self.paint.extend_from_slice(b"\x1b[J");
+            self.paint.extend_from_slice(crate::editor_layout::ERASE_BELOW);
         }
     }
 

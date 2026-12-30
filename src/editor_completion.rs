@@ -546,7 +546,7 @@ impl Catalog {
                 "aside" if !prefix.is_empty() => ranked(
                     [
                         ("on", "Enable live Aside progress narrator during turns"),
-                        ("off", "Disable live Aside progress narrator"),
+                        ("off", "Turn the Aside narrator off and close its box"),
                         ("model", "Choose the small/cheap Aside model"),
                         ("status", "Summarize current progress immediately"),
                         ("clear", "Clear the Aside panel and Q&A history"),

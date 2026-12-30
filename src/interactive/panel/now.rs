@@ -33,7 +33,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             "goal".into(),
             (Tone::Good, "◎"),
             format!("Goal: {}", first(&goal.objective)),
-            (Tone::Dim, format!("step {} of {}", goal.continuations_used + 1, goal.max_continuations + 1)),
+            (Tone::Dim, goal.follow_up().unwrap_or_else(|| "no follow-ups yet".into())),
             vec![Action::open("open"), Action::new("X", "clear goal", Act::ClearGoal).ask("Clear this goal?", "Typo stops following up on it. The current turn finishes.", "clear")],
         );
     }

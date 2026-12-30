@@ -838,7 +838,7 @@ fn group_rows(runs: &Value) -> Vec<String> {
                 .map_or_else(String::new, |ms| format!(" · {}", super::tasks::clock(ms)));
             let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
             // All of it on one row: a first line like "Done. Output:" says nothing.
-            let said = said.replace("```", " ").replace("**", "");
+            let said = super::markdown::without_bold(said).replace("```", " ");
             let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
             super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
         })
@@ -3913,6 +3913,15 @@ mod tests {
         let card = super::render_bus_tool_result("workflow", &details, false, "", false, 80).unwrap();
         assert!(card.contains('╭') && card.contains("reviewer") && card.contains("accepted after 1 review"), "{card}");
         assert!(super::render_bus_tool_result("workflow", &json::object! {count: 1}, false, "", false, 80).is_none());
+    }
+
+    #[test]
+    fn an_agents_line_keeps_the_stars_of_its_code() {
+        let said = |text: &str| super::group_rows(&json::array![{subagentId: "sa-1", agent: "worker", status: "completed", preview: text}]).remove(0);
+        for code in ["added `return a ** b`", "takes **kwargs and `**/*.rs`", "2**3 and 4**5"] {
+            assert!(said(code).ends_with(code), "{}", said(code));
+        }
+        assert!(said("**Done.** All `**x` pass").ends_with("Done. All `**x` pass"));
     }
 
     #[test]

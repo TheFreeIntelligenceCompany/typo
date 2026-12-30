@@ -8,7 +8,7 @@ use crate::Error;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, OpenOptions},
-    io::{self, BufRead, Read, Write},
+    io::{self, BufRead, Read, Seek, Write},
     path::{Component, Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
@@ -86,6 +86,8 @@ pub(crate) struct RestoreResult {
     pub missing: Vec<String>,
     /// No undo that was cut off is left, so `/undo back` takes this one back.
     pub settled: bool,
+    /// Copies this undo made that another program keeps from being removed.
+    pub left: Vec<String>,
 }
 
 /// The checkpoint being made beside the request, and how the last one ended.
@@ -204,7 +206,8 @@ fn save(cwd: &Path, session_id: &str, seq: Option<u32>, at: i64) -> Result<Optio
 
 /// Holds a line for each undo from before its first change until its last, under a lock that ends
 /// with the process however it ends. Lines nobody locks are an undo that was cut off. The file is
-/// emptied, never removed, so that all processes lock the same one.
+/// emptied, never removed, so that all processes lock the same one. A line with `left` is not an
+/// undo: it names a copy that one which ended could not remove, for `remove_left`.
 const UNDO_LOG: &str = "typo-undo";
 
 struct UndoLog {
@@ -273,6 +276,62 @@ fn flush(log: &fs::File) -> Result<(), Error> {
     #[cfg(unix)]
     rustix::fs::sync();
     Ok(log.sync_all()?)
+}
+
+/// The lines of undos: not those that only name a copy to remove.
+fn undo_lines(lines: &str) -> impl Iterator<Item = &str> {
+    lines.lines().filter(|line| !line.trim().is_empty() && !json::parse(line).is_ok_and(|line| line["left"].is_string()))
+}
+
+/// Remove the copies that `lines` name for undos that ended. Returns the lines of those that
+/// another program still keeps, as one can on Windows.
+fn remove_left(root: &Path, lines: &str) -> Vec<String> {
+    lines.lines().filter(|text| {
+        let Ok(line) = json::parse(text) else { return false };
+        let (Some(path), Some(oid)) = (line["left"].as_str(), line["oid"].as_str()) else { return false };
+        // Never a file of another name, nor one that was changed since: that is an edit.
+        is_temp(path) && match oid_of(root, &root.join(path)) {
+            Some(now) => now == oid && remove_regular_file(root, Path::new(path)).is_err(),
+            None => fs::symlink_metadata(root.join(path)).is_ok(),
+        }
+    }).map(str::to_owned).collect()
+}
+
+/// Take the undo that ended out of the log, which keeps its first `earlier` bytes, or when all is
+/// settled none. The copies it could not remove are noted there instead, so that a later start
+/// removes them, and tried for a moment more. Returns the names of those that stay.
+fn end_undo(root: &Path, log: &UndoLog, earlier: Option<u64>, stuck: Vec<String>) -> Result<Vec<String>, Error> {
+    // What stays in the log needs no second line.
+    let older = if earlier.is_none() { remove_left(root, &log.lines) } else { Vec::new() };
+    let note = |left: &[String]| -> Result<(), Error> {
+        let kept: String = older.iter().chain(left).map(|line| format!("\n{line}\n")).collect();
+        log.file.set_len(earlier.unwrap_or(0))?;
+        (&log.file).seek(io::SeekFrom::End(0))?;
+        Ok((&log.file).write_all(kept.as_bytes())?)
+    };
+    flush(&log.file)?;
+    note(&stuck)?;
+    let mut left = stuck;
+    if !left.is_empty() {
+        for _ in 0..20 {
+            left = remove_left(root, &left.join("\n"));
+            if left.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        note(&left)?;
+    }
+    Ok(left.iter().filter_map(|line| Some(json::parse(line).ok()?["left"].as_str()?.to_owned())).collect())
+}
+
+/// What to say of copies that could not be removed.
+pub(crate) fn told_left(left: &[String]) -> String {
+    match left {
+        [] => String::new(),
+        [one] => format!(" Another program keeps {one} open, a copy the undo made. Typo removes it at a later start here or /undo."),
+        _ => format!(" Another program keeps copies the undo made open: {}. Typo removes them at a later start here or /undo.", named(left)),
+    }
 }
 
 /// What the files were before the undo that was cut off: the first one, when taking it back was
@@ -357,12 +416,20 @@ pub(crate) fn cut_off(cwd: &Path) -> bool {
     let Ok(root) = cwd.canonicalize() else { return false };
     // `git init` came after the folder's private copies were made: they are still what counts.
     if private_dir(&root).is_none()
-        && private_path(&root).is_ok_and(|dir| fs::metadata(dir.join(UNDO_LOG)).is_ok_and(|log| log.len() > 0))
-        && open_private(&root).is_err()
+        && let Some(lines) = private_path(&root).ok().and_then(|dir| fs::read(dir.join(UNDO_LOG)).ok())
     {
-        return false;
+        let lines = String::from_utf8_lossy(&lines);
+        if undo_lines(&lines).next().is_none() {
+            remove_left(&root, &lines);
+        } else if open_private(&root).is_err() {
+            return false;
+        }
     }
     let Ok(Some(log)) = undo_log(&root, false) else { return false };
+    let left = remove_left(&root, &log.lines);
+    if left.is_empty() && !log.lines.trim().is_empty() && undo_lines(&log.lines).next().is_none() {
+        let _ = log.file.set_len(0);
+    }
     for line in log.lines.lines().filter_map(|line| json::parse(line).ok()) {
         let Some(token) = line["token"].as_str().filter(|token| token.len() == 16) else { continue };
         let folders = line["folders"].entries().map(|(folder, _)| folder).filter(|folder| safe_relative(folder));
@@ -386,7 +453,7 @@ pub(crate) fn keep_files(cwd: &Path, reference: &str) -> Result<(), Error> {
     if let Some(log) = undo_log(&root, false)?
         && cut_off_ref(&root, &log.lines).as_deref() == Some(reference)
     {
-        log.file.set_len(0)?;
+        end_undo(&root, &log, None, Vec::new())?;
     }
     Ok(())
 }
@@ -405,12 +472,16 @@ fn temp_name(token: &str, number: u64) -> String {
 /// Ends the name of a file that `swap` moved aside.
 const ASIDE: &str = ".old.tmp";
 
+fn oid_of(root: &Path, path: &Path) -> Option<String> {
+    let args = ["hash-object", "--no-filters", "--", &path.to_string_lossy()].map(str::to_owned);
+    let oid = run_git(root, &args, &[], None, Duration::from_secs(10)).ok()?;
+    Some(String::from_utf8_lossy(&oid).trim().to_owned())
+}
+
 /// Whether a checkpoint that the undo of this log line went from or to holds the content of this
 /// file. That Git has it is not enough: it drops what no checkpoint holds.
 fn is_in_checkpoint(root: &Path, line: &json::JsonValue, path: &Path) -> bool {
-    let args = ["hash-object", "--no-filters", "--", &path.to_string_lossy()].map(str::to_owned);
-    let Ok(oid) = run_git(root, &args, &[], None, Duration::from_secs(10)) else { return false };
-    let oid = String::from_utf8_lossy(&oid).trim().to_owned();
+    let Some(oid) = oid_of(root, path) else { return false };
     let before = line["before"].as_str().and_then(|before| resolve_ref(root, before).ok());
     before.iter().map(String::as_str).chain(line["to"].as_str())
         .any(|tree| read_tree_files_from_tree(root, tree).is_ok_and(|files| files.values().any(|file| file.oid == oid)))
@@ -421,6 +492,12 @@ fn is_temp_of(name: &str, token: &str) -> bool {
         .and_then(|name| name.strip_prefix(token)?.strip_prefix('-')?.strip_suffix(".tmp"))
         .map(|number| number.strip_suffix(".old").unwrap_or(number))
         .is_some_and(|number| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Whether an undo gave the file its name.
+fn is_temp(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.strip_prefix(".typo-restore-").and_then(|name| name.get(..16)).is_some_and(|token| is_temp_of(name, token))
 }
 
 /// The path of `name` in `folder`, both as Git writes them, on Windows too.
@@ -690,7 +767,7 @@ pub(crate) fn preview(
         && cut_off_ref(&root, &log.lines).as_ref() == Some(&checkpoint.reference)
     {
         // It was cut off before its first change, or the files were put back by hand.
-        let mut blobs = Blobs { root: &root, running: None, token: String::new() };
+        let mut blobs = Blobs { root: &root, running: None, token: String::new(), stuck: Vec::new() };
         stuck = finish_cut_off(&root, &log.lines, checkpoint, &mut blobs).unwrap_or_else(|error| vec![error.to_string()]);
         if stuck.is_empty() {
             log.file.set_len(0)?;
@@ -967,7 +1044,7 @@ pub(crate) fn restore(
         plan.removals.retain(|path| related(path));
     }
     // Check everything up front so an unsafe path stops the undo untouched.
-    let mut blobs = Blobs { root: &root, running: None, token: new_token()? };
+    let mut blobs = Blobs { root: &root, running: None, token: new_token()?, stuck: Vec::new() };
     let changes = plan.removals.len() + plan.writes.len();
     crate::permissions::sharing_credential_store(|| -> Result<(), Error> {
         for (done, path) in plan.removals.iter().chain(plan.writes.keys()).enumerate() {
@@ -1019,16 +1096,20 @@ pub(crate) fn restore(
             let error = error.to_string();
             return Err(match roll_back(&root, &plan, &modes, &folders, &touched, &mut blobs, watch) {
                 Ok(left) => {
-                    let _ = flush(&log.file).and_then(|()| Ok(log.file.set_len(earlier)?));
+                    let copies = told_left(&end_undo(&root, &log, Some(earlier), std::mem::take(&mut blobs.stuck)).unwrap_or_default());
                     if !left.is_empty() {
                         // How they were is only in the recovery commit now.
                         format!(
-                            "{}. Every other file is as it was. Changed while the undo ran, so left alone: {}. /undo back can bring back how they were before the undo.",
+                            "{}. Every other file is as it was. Changed while the undo ran, so left alone: {}. /undo back can bring back how they were before the undo.{copies}",
                             if error == STOPPED { "Undo stopped" } else { error.trim_end_matches('.') }, named(&left)
                         )
                     } else {
                         delete_ref(&root, &pre_ref, &pre_commit);
-                        if error == STOPPED { error } else { format!("Undo changed nothing. {error}") }
+                        match error == STOPPED {
+                            true if copies.is_empty() => error,
+                            true => format!("Undo stopped. Every file is as it was.{copies}"),
+                            false => format!("Undo changed nothing. {error}{copies}"),
+                        }
                     }
                 }
                 Err(failed) => format!(
@@ -1044,7 +1125,7 @@ pub(crate) fn restore(
     // One file from another checkpoint does not settle it, even if the others happen to match.
     let another = only.is_some() && cut_off_ref(&root, &log.lines).is_some_and(|cut_off| cut_off != checkpoint.reference);
     let settled = missing.as_ref().is_ok_and(Vec::is_empty) && !another;
-    let _ = flush(&log.file).and_then(|()| Ok(log.file.set_len(if settled { 0 } else { earlier })?));
+    let left = end_undo(&root, &log, (!settled).then_some(earlier), std::mem::take(&mut blobs.stuck)).unwrap_or_default();
     // Only now: an undo that was taken back must not cost the oldest recovery point its place, nor
     // may one that is still needed go.
     if settled {
@@ -1055,6 +1136,7 @@ pub(crate) fn restore(
         settled,
         missing: missing.unwrap_or_else(|error| vec![error.to_string()]),
         pre_undo_ref: pre_ref,
+        left,
         written: plan.writes.into_keys().collect(),
         removed,
     })
@@ -1244,7 +1326,7 @@ fn swap(root: &Path, relative: &str, was: Option<&TreeFile>, new: Option<&Path>,
     };
     if matches!(done, Ok(true)) {
         // Saved in the project's checkpoints, so nothing is lost with it.
-        let _ = fs::remove_file(&aside);
+        blobs.discard(relative, &aside, &was.oid);
     } else if crate::resources::rename_without_replacing(&aside, &target).is_err() {
         return Err(format!("it changed meanwhile. The version from before that is now in {}", aside.display()).into());
     }
@@ -1267,6 +1349,8 @@ struct Blobs<'a> {
     running: Option<Batch>,
     /// In the names of the files this undo puts beside others.
     token: String,
+    /// Log lines for those of them that could not be removed, for `end_undo`.
+    stuck: Vec<String>,
 }
 
 struct Batch {
@@ -1328,6 +1412,17 @@ impl Read for Pieces {
 }
 
 impl Blobs<'_> {
+    /// Remove a copy that this undo put beside `relative` and that holds `oid`.
+    fn discard(&mut self, relative: &str, copy: &Path, oid: &str) {
+        if let Err(error) = fs::remove_file(copy)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            let name = copy.file_name().unwrap_or_default().to_string_lossy();
+            let left = inside(relative.rsplit_once('/').map_or("", |(folder, _)| folder), &name);
+            self.stuck.push(json::object! {left: left, oid: oid}.dump());
+        }
+    }
+
     fn start(&self) -> Result<Batch, Error> {
         let mut child = git_command(self.root, &["cat-file".into(), "--batch".into()])
             .stdin(Stdio::piped())
@@ -1697,6 +1792,8 @@ fn snapshot_reading(
             deadline,
         )?;
         dirty.extend(parse_flagged_paths(&flags)?);
+        // Copies an undo could not remove are not the user's.
+        dirty.retain(|path| !is_temp(path) || index_entries.contains_key(path));
         dirty.extend(also.iter().cloned());
         // Git calls a converted file clean, but its HEAD blob is not the bytes on disk.
         // Read after the real changes, and only while there is time for it.
@@ -2620,7 +2717,7 @@ fn write_project_file(
     }
     let swapped = swap(root, relative, was, Some(&temp), blobs);
     if !matches!(swapped, Ok(true)) {
-        let _ = fs::remove_file(temp);
+        blobs.discard(relative, &temp, &entry.oid);
     }
     swapped
 }
@@ -3659,7 +3756,7 @@ mod tests {
         // Edited after the check and before the change itself.
         fs::write(root.join("many/2.txt"), "late\n").unwrap();
         let was = read_tree_files_from_tree(&root, &tree).unwrap();
-        let mut blobs = Blobs { root: &root, running: None, token: new_token().unwrap() };
+        let mut blobs = Blobs { root: &root, running: None, token: new_token().unwrap(), stuck: Vec::new() };
         let write = |blobs: &mut Blobs| write_project_file(&root, "many/2.txt", &was["many/3.txt"], None, was.get("many/2.txt"), blobs);
         assert!(!write(&mut blobs).unwrap());
         assert!(!swap(&root, "many/2.txt", was.get("many/2.txt"), None, &mut blobs).unwrap());
@@ -3667,6 +3764,48 @@ mod tests {
         assert!(is_listed(&root.join("many/2.txt")) && !is_listed(&root.join("many/2.TXT")));
         assert!(fs::read_dir(root.join("many")).unwrap().flatten().all(|file| !file.file_name().to_string_lossy().contains("restore")));
         drop(blobs);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// As when another program has a file open that the undo moved aside.
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_copy_that_cannot_be_removed_is_noted_and_removed_later() {
+        let root = temp_repo();
+        fs::create_dir(root.join("held")).unwrap();
+        let [ours, edited] = [1, 2].map(|n| format!("held/{}", temp_name(&new_token().unwrap(), n).replace(".tmp", ASIDE)));
+        fs::write(root.join(&ours), "was\n").unwrap();
+        fs::write(root.join(&edited), "was\n").unwrap();
+        let oid = oid_of(&root, &root.join(&ours)).unwrap();
+        #[cfg(unix)]
+        let allow = |on: bool| {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(root.join("held"), fs::Permissions::from_mode(if on { 0o755 } else { 0o555 })).unwrap();
+        };
+        #[cfg(unix)]
+        allow(false);
+        #[cfg(windows)]
+        let held = [&ours, &edited].map(|name| {
+            use std::os::windows::fs::OpenOptionsExt;
+            OpenOptions::new().read(true).share_mode(3).open(root.join(name)).unwrap()
+        });
+        let stuck = [&ours, &edited].map(|name| json::object! {left: name.as_str(), oid: oid.as_str()}.dump());
+        let log = undo_log(&root, true).unwrap().unwrap();
+        assert_eq!(end_undo(&root, &log, None, stuck.to_vec()).unwrap(), [ours.clone(), edited.clone()]);
+        drop(log);
+        // It is not an undo that was cut off, nor a file of the user's.
+        assert!(!cut_off(&root) && root.join(&ours).exists());
+        let saved = capture(&root, "s", 1).unwrap().unwrap();
+        assert!(!read_tree_files_from_tree(&root, &saved.tree_sha).unwrap().keys().any(|path| is_temp(path)));
+        #[cfg(unix)]
+        allow(true);
+        #[cfg(windows)]
+        drop(held);
+        // The other program saved an edit into this one.
+        fs::write(root.join(&edited), "edit\n").unwrap();
+        assert!(!cut_off(&root));
+        assert!(!root.join(&ours).exists() && read(&root, &edited) == "edit\n");
+        assert_eq!(fs::metadata(root.join(".git").join(UNDO_LOG)).unwrap().len(), 0);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -4140,7 +4279,7 @@ mod tests {
         // One cannot be read any more.
         plan.expected.insert("d.txt".into(), TreeFile { oid: "0".repeat(40), executable: false });
         let touched = ["a.txt", "b.txt", "d.txt", "c.txt"].map(str::to_owned);
-        let mut blobs = Blobs { root: &root, running: None, token: new_token().unwrap() };
+        let mut blobs = Blobs { root: &root, running: None, token: new_token().unwrap(), stuck: Vec::new() };
         assert!(roll_back(&root, &plan, &BTreeMap::new(), &Folders::new(), &touched, &mut blobs, GO).is_err());
         drop(blobs);
         assert!(root.join("b.txt/full").is_dir());

@@ -820,6 +820,8 @@ fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         },
         if missing.is_empty() { String::new() } else { format!(" Not restored: {}.", checkpoints::named(&missing)) },
     ) };
+    let left: Vec<_> = result.left.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    let done = done + &checkpoints::told_left(&left);
     // Without this the model goes on believing its changes are still on disk.
     let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed), details: object! {said: done.as_str()}};
     Ok(match agent.receive_custom_message(note, &object! {}, false) {

@@ -223,7 +223,7 @@ enum BetweenTurns {
     Clearing,
 }
 
-/// The session is about to change: what the inline chat shows is cleared once it has.
+/// The session is about to change or reload: what the inline chat shows is cleared once it has.
 pub(crate) fn session_changes(sink: &Events) {
     if sink.mode() == "tui" && !sink.fullscreen() && BETWEEN_TURNS.get() == BetweenTurns::Yes {
         BETWEEN_TURNS.set(BetweenTurns::Clearing);
@@ -582,6 +582,8 @@ fn show_kept_notices(editor: &mut crate::editor::Editor, agent: &Agent, fullscre
         editor.set_widget_host(agent.extension_commands().widget_host());
         editor.sync_header();
         editor.update_header(viewport_messages(agent, fullscreen))?;
+        // Drawn as the new session draws: no second redraw, which would drop what is said next.
+        editor.sync_display();
     }
     flush_notices(editor);
     Ok(())
@@ -3452,7 +3454,7 @@ fn command(
             // Fullscreen prints the notice (including any models.json error) into the transcript, after the chat is
             // rebuilt, so it sits above the prompt and survives repaints.
             if !fullscreen {
-                println!(" {}", reload_notice(agent));
+                emit_notice(false, reload_notice(agent));
             }
         }
         "/compact" => {
@@ -6512,7 +6514,7 @@ pub fn run(
                                 }
                             }
                             crate::terminal::EditorEvent::RefreshTranscript => {
-                                if let Err(e) = editor.redraw_transcript(viewport_messages(&agent, fullscreen))
+                                if let Err(e) = editor.redraw_transcript_keeping_notes(viewport_messages(&agent, fullscreen))
                                 {
                                     editor.print_error(&printable(&e.to_string()));
                                 }
@@ -6855,7 +6857,7 @@ pub fn run(
                                     editor.redraw_transcript_in_new_theme(viewport_messages(&agent, fullscreen))?;
                                 }
                                 flush_notices(&mut editor);
-                            } else if fullscreen {
+                            } else if fullscreen && line.trim() != "/reload" {
                                 flush_notices(&mut editor);
                             }
                         }

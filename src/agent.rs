@@ -3215,6 +3215,11 @@ impl Agent {
             return Err(RELOAD_STOPPED.into());
         }
         *loaded = true;
+        // The inline chat is drawn again only for extensions, which may show in it.
+        #[cfg(any(unix, windows))]
+        if extensions.commands.widget_host().is_some() {
+            crate::interactive::session_changes(sink);
+        }
         self.session_event(object! {"type":"session_shutdown",reason:"reload"}, sink)?;
         let tools_expanded = self.settings.transcript_display.lock().unwrap().expanded;
         self.mcp = mcp;

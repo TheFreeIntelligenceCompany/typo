@@ -200,22 +200,33 @@ impl Hooks {
             .map(|queue| queue.previews())
             .unwrap_or_default();
         let dim = |text: String| format!(" {}", crate::canvas::dim(&text));
+        // A long list must not push the other list, its hint or the message box off the screen.
+        // In a very short window each list is only a count.
+        let most = if height < 14 { 0 } else { (height.saturating_sub(10) / 3).clamp(1, 5) };
+        let more = |count: usize| {
+            let text = if most == 0 { format!("{count} waiting") } else { format!("+{count} more waiting") };
+            crate::editor_layout::status_line(&format!(" {}", crate::canvas::dim(&text)), width)
+        };
         let mut queued = 0;
-        for message in &steering {
+        for message in steering.iter().take(most) {
             rows.push(crate::editor_layout::status_line(
                 &dim(format!("Queued: {}", one_line(message))),
                 width,
             ));
             queued += 1;
         }
-        for message in &follow_up {
+        for message in follow_up.iter().take(most) {
             rows.push(crate::editor_layout::status_line(
                 &dim(format!("Follow-up: {}", one_line(message))),
                 width,
             ));
             queued += 1;
         }
-        if queued > 0 {
+        let hidden = steering.len() + follow_up.len() - queued;
+        if hidden > 0 {
+            rows.push(more(hidden));
+        }
+        if queued + hidden > 0 {
             rows.push(crate::editor_layout::status_line(
                 // Says when a steering message is read; it can be minutes away.
                 &dim(if self.own_work {
@@ -231,8 +242,11 @@ impl Hooks {
             ));
         }
         let shell_lines = self.shell_lines.lock().unwrap();
-        for line in shell_lines.iter() {
+        for line in shell_lines.iter().take(most) {
             rows.push(crate::editor_layout::status_line(&dim(format!("Queued: {}", one_line(line))), width));
+        }
+        if shell_lines.len() > most {
+            rows.push(more(shell_lines.len() - most));
         }
         if !shell_lines.is_empty() {
             let ends = if self.own_work { "this ends" } else { "the reply ends" };
@@ -1547,7 +1561,20 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
 
 #[cfg(test)]
 mod shell_line_tests {
-    use super::{stop_queued_lines, take_queued_line};
+    use super::{Hooks, stop_queued_lines, take_queued_line};
+
+    #[test]
+    fn long_waiting_lists_are_cut_short_and_keep_both_hints() {
+        let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+        (1..=14).for_each(|n| hooks.push(&format!("message {n}"), false));
+        hooks.show_shell_lines(&(1..=6).map(|n| format!("!echo {n}")).collect::<Vec<_>>());
+        let rows = hooks.rows_for(80, 20, false);
+        let shown = rows.join("\n");
+        assert!(rows.len() <= 10, "{shown}");
+        for text in ["message 1", "+11 more waiting", "edit all queued", "!echo 1", "+3 more waiting", "Your own command"] {
+            assert!(shown.contains(text), "{text}: {shown}");
+        }
+    }
 
     /// A line entered during a reply comes back alone, never joined with a message, and Esc
     /// leaves none of them to run.

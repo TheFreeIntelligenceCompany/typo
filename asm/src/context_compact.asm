@@ -2493,11 +2493,15 @@ PRIV reply_done
 PRIV retry
     ENTER
     mov qword [cc_timer], 0
-    EV "summarization_retry_attempt_start"
+    ; the member order of the Rust version: source, reason, type
+    EV "summarization_retry_attempt_start"   ; resets a_evt
+    lea rdi, [a_evt]
+    call json_new_obj
     mov r12, rax
     EVS r12, "source", "compaction"
     lea rdi, [a_evt]
     JSETS rdi, r12, "reason", [cc_reason + STR.ptr], [cc_reason + STR.len]
+    EVS r12, "type", "summarization_retry_attempt_start"
     mov rdi, r12
     call ag_emit
     call send

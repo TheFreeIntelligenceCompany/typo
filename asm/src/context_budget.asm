@@ -43,6 +43,7 @@ path:       resb BUF_size
 work:       resb BUF_size
 key:        resb BUF_size
 src:        resb BUF_size
+source_text: resb BUF_size          ; where the settings came from (POLICY.source)
 spans:      resb BUF_size
 
 section .rodata
@@ -56,23 +57,17 @@ f_safety: dq 0.0625
 f_5pct:   dq 0.05
 f_125:    dq 1.25
 
-%macro FIELD 1
-    [section .rodata]
-%%s: db %1, 0
-    __SECT__
-    dq %%s
-%endmacro
+fld0: db "taskRetention", 0
+fld1: db "classifierModel", 0
+fld2: db "telemetry", 0
+fld3: db "reserveTokens", 0
+fld4: db "keepRecentTokens", 0
+fld5: db "outputHeadroomTokens", 0
+fld6: db "toolPreviewFraction", 0
+fld7: db "safetyMarginFraction", 0
+fld8: db "bytesPerToolToken", 0
 align 8
-fields:
-    FIELD "taskRetention"
-    FIELD "classifierModel"
-    FIELD "telemetry"
-    FIELD "reserveTokens"
-    FIELD "keepRecentTokens"
-    FIELD "outputHeadroomTokens"
-    FIELD "toolPreviewFraction"
-    FIELD "safetyMarginFraction"
-    FIELD "bytesPerToolToken"
+fields: dq fld0, fld1, fld2, fld3, fld4, fld5, fld6, fld7, fld8
 
 ; exact "provider/model" keys with shipped profiles: name, then kind
 shipped:
@@ -321,9 +316,22 @@ PRIV invalid
     ENTER
     mov r15, rsi
     mov qword [work + BUF.len], 0
+    ; a number or switch given as a string is shown without quotes, as in the Rust version
+    cmp r12, F_CLASS
+    jbe .quoted
+    mov rdi, r13
+    call json_str
+    test rax, rax
+    jz .quoted
+    lea rdi, [work]
+    mov rsi, rax
+    call buf_append
+    jmp .said
+.quoted:
     lea rdi, [work]
     mov rsi, r13
     call json_write
+.said:
     lea rax, [fields]
     mov rbx, [rax + r12 * 8]
     ERRF "Invalid %s.%z setting: %s. Expected %z", qword [path + BUF.ptr], qword [path + BUF.len], rbx, qword [work + BUF.ptr], qword [work + BUF.len], r15
@@ -811,8 +819,8 @@ FUNC cb_resolve
     PICK POLICY.retention, F_RET, RET_DET
     PICK POLICY.telemetry, F_TEL, 0
     ; where the values came from
-    mov qword [src + BUF.len], 0
-    lea r12, [src]
+    mov qword [source_text + BUF.len], 0
+    lea r12, [source_text]
     test qword [layers + L_MODEL * LAYER_size + LAYER.mask], BUDGET_BITS
     jz .not_model
     BFMT r12, "override:contextBudget[%s]", qword [key + BUF.ptr], qword [key + BUF.len]
@@ -847,9 +855,9 @@ FUNC cb_resolve
     mov rdi, r12
     call buf_append
 .sourced:
-    mov rax, [src + BUF.ptr]
+    mov rax, [source_text + BUF.ptr]
     mov [cb_policy + POLICY.source + STR.ptr], rax
-    mov rax, [src + BUF.len]
+    mov rax, [source_text + BUF.len]
     mov [cb_policy + POLICY.source + STR.len], rax
     xor eax, eax
 .out:

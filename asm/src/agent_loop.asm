@@ -3,6 +3,7 @@
 ; events, the reply is kept, its tool calls run side by side, and the next request follows
 ; until nothing is left to send. Nothing here blocks.
 %include "src/agent.inc"
+API cb_resolve
 API ag_retrying, ag_wire, ag_current_system, ag_sys_parts
 
 MAX_CALLS equ 256                   ; tool calls taken from one reply
@@ -2474,6 +2475,10 @@ FUNC agent_prompt
     call cfg_spend_limit
     test eax, eax
     jnz .limited
+    mov rdi, [ag_model]
+    call cb_resolve                 ; bad budget settings refuse the prompt
+    test rax, rax
+    js .out
     call sess_hold
     test rax, rax
     js .out

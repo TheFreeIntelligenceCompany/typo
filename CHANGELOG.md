@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a long table in a regular-mode reply is printed once, with its header.** Typo says it is writing the table until it is complete.
 - **Fixed: a reply is no longer cut in two by a second Thinking block.**
 - **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
 - **Fixed: a question now names the "Allow ..." choice it says you can take back.**

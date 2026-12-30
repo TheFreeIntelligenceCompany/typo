@@ -594,7 +594,7 @@ impl Group<'_> {
                         let id = workers[task - 1]["subagentId"].as_str().unwrap_or_default().to_owned();
                         let title = &tasks[task - 1].title;
                         let message = fix_message(&problems);
-                        let activity = format!("Fixing the reviewer's problem: {}", bounded_to(problems[0].lines().next().unwrap_or_default(), 100));
+                        let activity = fix_activity(&problems[0]);
                         let ok = workers[task - 1]["status"] == "completed" && !id.is_empty();
                         let handle = scope.spawn(move || {
                             let outcome = if ok {
@@ -690,6 +690,12 @@ fn fit_entries(head: &str, entries: &[String], tail: &str) -> String {
     format!("{head}{body}{tail}")
 }
 
+/// The agent card's line for a worker on a fix: one line, so its cut shows on it.
+fn fix_activity(problem: &str) -> String {
+    let first = crate::session_picker::clipped_ellipsis(problem.lines().next().unwrap_or_default(), 100);
+    format!("Fixing the reviewer's problem: {first}")
+}
+
 fn fix_message(problems: &[String]) -> String {
     let list: Vec<String> = problems.iter().enumerate().map(|(n, p)| format!("{}. {p}", n + 1)).collect();
     fit_entries(
@@ -731,6 +737,12 @@ fn review_summary(outcome: Outcome, reviews: usize, tasks: &[PlanTask], open: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_problem_is_cut_on_the_card_line_itself() {
+        let line = fix_activity(&"é".repeat(300));
+        assert!(!line.contains('\n') && line.ends_with("é…"), "{line}");
+    }
 
     #[test]
     fn built_in_roles_keep_the_parents_rights_unless_restricted() {

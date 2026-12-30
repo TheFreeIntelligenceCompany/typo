@@ -39,6 +39,14 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
         println!("{HELP}");
         return Ok(ExitCode::SUCCESS);
     };
+    // `reclaim` and `setup` act at once, so neither help nor a stray argument may reach them.
+    if crate::asks_help(&args[1..]) {
+        println!("{HELP}");
+        return Ok(ExitCode::SUCCESS);
+    }
+    if matches!(sub, "setup" | "fund" | "status" | "reclaim") {
+        crate::takes_at_most(&args[1..], 0, &format!("typo timp {sub}"))?;
+    }
     match sub {
         "-h" | "--help" | "help" => {
             println!("{HELP}");

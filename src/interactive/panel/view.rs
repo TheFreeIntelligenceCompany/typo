@@ -239,6 +239,18 @@ fn item_row(item: &Item, selected: bool, width: usize, title_col: usize, notes: 
 }
 
 #[cfg(test)]
+mod empty_page_tests {
+    #[test]
+    fn a_page_with_no_list_scrolls_in_a_small_window() {
+        let empty: Vec<super::Line> = (0..9).map(|i| (super::Tone::Dim, format!("line {i}"))).collect();
+        let list = super::List { items: &[], selected: 0, detail: &[], full: false, scroll: 100, empty: &empty };
+        let body = super::body(&list, 40, 4);
+        assert!(body.max_scroll > 0);
+        assert!(body.rows.iter().any(|row| row.contains("line 8")), "{:?}", body.rows);
+    }
+}
+
+#[cfg(test)]
 mod meter_tests {
     use super::*;
 
@@ -425,8 +437,8 @@ fn scrolled(lines: Vec<String>, scroll: usize, height: usize) -> (Vec<String>, u
 pub(crate) fn body(list: &List, width: usize, height: usize) -> Body {
     let mut body = Body::default();
     let Some(item) = list.items.get(list.selected) else {
-        body.rows = wrap(list.empty, width);
-        body.rows.truncate(height);
+        (body.rows, body.max_scroll) = scrolled(wrap(list.empty, width), list.scroll, height);
+        body.page = height.saturating_sub(1).max(1);
         return body;
     };
     // The pane names the item in full, over more lines when it must: the row may shorten it.

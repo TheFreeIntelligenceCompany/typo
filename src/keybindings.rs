@@ -115,8 +115,9 @@ const SELECTOR: &[(&str, Key)] = &[
     ("tui.select.cancel", Key::Cancel),
 ];
 
-fn configured<'a>(config: &'a json::JsonValue, name: &str) -> &'a json::JsonValue {
-    let legacy = match name {
+/// The older, shorter name an action is also read under.
+fn legacy_name(name: &str) -> &str {
+    match name {
         "app.models.save" | "app.thinking.save" => name,
         "tui.select.up" => "selectUp",
         "tui.select.down" => "selectDown",
@@ -142,26 +143,39 @@ fn configured<'a>(config: &'a json::JsonValue, name: &str) -> &'a json::JsonValu
         "app.session.toggleSort" => "toggleSessionSort",
         "tui.editor.historyPrevious" | "tui.editor.historyNext" => name,
         _ => name.rsplit('.').next().unwrap_or(name),
-    };
-    if config.has_key(name) {
-        &config[name]
-    } else {
-        &config[legacy]
     }
 }
 
-fn binding_keys(config: &json::JsonValue, action: &str, defaults: &[&str]) -> Vec<String> {
-    let setting = configured(config, action);
-    if let Some(key) = setting.as_str() {
-        vec![key.to_owned()]
-    } else if setting.is_array() && setting.members().all(|value| value.is_string()) {
-        setting
-            .members()
-            .filter_map(|value| value.as_str().map(str::to_owned))
-            .collect()
+fn configured<'a>(config: &'a json::JsonValue, name: &str) -> &'a json::JsonValue {
+    if config.has_key(name) {
+        &config[name]
     } else {
-        defaults.iter().map(|key| (*key).to_owned()).collect()
+        &config[legacy_name(name)]
     }
+}
+
+fn usable(key: &str) -> bool {
+    !key.chars().any(char::is_control) && !encodings(key).is_empty()
+}
+
+/// The keys the file gives an action. `None` keeps the default: the action is not set, or
+/// nothing written for it is a key. An empty list unbinds.
+fn configured_keys<'a>(config: &'a json::JsonValue, action: &str) -> Option<Vec<&'a str>> {
+    let setting = configured(config, action);
+    let keys: Vec<&str> = if let Some(key) = setting.as_str() {
+        vec![key]
+    } else if setting.is_array() && setting.members().all(|value| value.is_string()) {
+        setting.members().filter_map(|value| value.as_str()).collect()
+    } else {
+        return None;
+    };
+    let good: Vec<&str> = keys.iter().copied().filter(|key| usable(key)).collect();
+    (keys.is_empty() || !good.is_empty()).then_some(good)
+}
+
+fn binding_keys(config: &json::JsonValue, action: &str, defaults: &[&str]) -> Vec<String> {
+    let keys = configured_keys(config, action).unwrap_or_else(|| defaults.to_vec());
+    keys.into_iter().map(str::to_owned).collect()
 }
 
 const RESERVED: &[(&str, &[&str])] = &[
@@ -286,6 +300,110 @@ const NON_RESERVED: &[(&str, &[&str])] = &[
     ("app.tree.filter.cycleForward", &["ctrl+o"]),
     ("app.tree.filter.cycleBackward", &["shift+ctrl+o"]),
 ];
+
+/// What is wrong in `keybindings.json`, one line each: names that are no action, values that
+/// are no key, and two actions of one place on one key, unless the other keeps a default key.
+pub(crate) fn problems(config: &json::JsonValue) -> Vec<String> {
+    use crate::terminal::Mode;
+    const FILE: &str = "keybindings.json";
+    if config.is_null() {
+        return Vec::new();
+    }
+    if !config.is_object() {
+        return vec![format!("{FILE}: write it as {{ \"action\": \"key\" }}; the default keys are used.")];
+    }
+    let actions = || {
+        let listed = NON_RESERVED.iter().chain(RESERVED).map(|(name, _)| *name);
+        crate::keybinding_config::ORDER.iter().copied().chain(listed)
+    };
+    let mut lines = Vec::new();
+    for (name, value) in config.entries() {
+        if !actions().any(|action| action == name || legacy_name(action) == name) {
+            // Extensions read their own names, such as "my.extension.action", from this file.
+            if name.starts_with("app.") || name.starts_with("tui.") || !name.contains('.') {
+                lines.push(format!("{FILE}: \"{name}\" is not an action. Fix the name or remove it."));
+            }
+            continue;
+        }
+        if value.is_null() {
+            continue;
+        }
+        let keys: Vec<&str> = if let Some(key) = value.as_str() {
+            vec![key]
+        } else if value.is_array() && value.members().all(|key| key.is_string()) {
+            value.members().filter_map(|key| key.as_str()).collect()
+        } else {
+            lines.push(format!(
+                "{FILE}: \"{name}\" must be a key such as \"ctrl+k\", or a list of keys. The default is used."
+            ));
+            continue;
+        };
+        let rest = if keys.iter().any(|key| usable(key)) { "Its other keys still work" } else { "The default is used" };
+        for key in keys.iter().filter(|key| !usable(key)) {
+            lines.push(format!("{FILE}: \"{name}\": \"{key}\" is not a key; write one like \"ctrl+k\". {rest}."));
+        }
+    }
+
+    // One id for each way of writing a key ("esc" and "escape"). The bytes of an older
+    // terminal are left out: there Alt+P and Alt+Up look the same, and both are fine to write.
+    let id = |key: &str| encodings(key).pop();
+    let ids = |keys: &[&str]| keys.iter().filter_map(|key| id(key)).collect::<Vec<_>>();
+    let defaults = |action: &str| -> Vec<&'static str> {
+        if action == "app.clipboard.pasteImage" && use_windows_keybindings() {
+            return vec!["alt+v"];
+        }
+        let found = NON_RESERVED.iter().chain(RESERVED).find(|(name, _)| *name == action);
+        found.map_or_else(Vec::new, |(_, keys)| keys.to_vec())
+    };
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    for mode in [
+        Mode::FullscreenEditor,
+        Mode::SessionSelector,
+        Mode::TreeSelector,
+        Mode::ScopedModels,
+        Mode::ModelSelector,
+        Mode::ConfigSelector,
+        Mode::ThinkingSelector,
+    ] {
+        let mut place: Vec<&str> =
+            Bindings::with_config(mode, json::JsonValue::Null).actions.iter().map(|(name, _)| *name).collect();
+        // Read where they are used, so not in the list above.
+        match mode {
+            Mode::FullscreenEditor => place.push("tui.altScreen.search"),
+            Mode::SessionSelector => {
+                place.extend(["app.session.rename", "app.session.delete", "app.session.deleteNoninvasive"]);
+            }
+            _ => {}
+        }
+        for &action in &place {
+            let own = ids(&defaults(action));
+            for key in configured_keys(config, action).unwrap_or_default() {
+                let Some(taken) = id(key).filter(|taken| !own.contains(taken)) else {
+                    continue;
+                };
+                for &other in &place {
+                    let theirs = defaults(other);
+                    // Actions that share a key from the start use it at different moments.
+                    if other == action || ids(&theirs).iter().any(|shared| own.contains(shared)) {
+                        continue;
+                    }
+                    let set = configured_keys(config, other);
+                    // Taking one of several default keys leaves the other action its rest.
+                    if set.is_none() && ids(&theirs).iter().any(|key| *key != taken) {
+                        continue;
+                    }
+                    let now = set.unwrap_or(theirs);
+                    if ids(&now).contains(&taken) && seen.insert((action.min(other), action.max(other))) {
+                        lines.push(format!(
+                            "{FILE}: \"{action}\" and \"{other}\" are both on {key}, so only one works. Change one."
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    lines
+}
 
 pub struct Bindings {
     actions: Vec<(&'static str, Key)>,
@@ -431,13 +549,8 @@ impl Bindings {
                 ("tui.input.tab", "tab", Key::Scope),
                 ("tui.select.confirm", "enter", Key::Enter),
             ] {
-                let setting = configured(&config, action);
-                let names = if setting.is_array() {
-                    setting.members().filter_map(|v| v.as_str()).collect()
-                } else {
-                    vec![setting.as_str().unwrap_or(default)]
-                };
-                for bytes in names.into_iter().flat_map(encodings) {
+                let names = binding_keys(&config, action, &[default]);
+                for bytes in names.iter().flat_map(|name| encodings(name)) {
                     menu_keys.entry(bytes).or_insert(key);
                 }
             }
@@ -455,11 +568,8 @@ impl Bindings {
             shortcut_warnings: Vec::new(),
         };
         for (index, &(name, _)) in bindings.actions.iter().enumerate() {
-            let value = configured(&bindings.config, name);
-            let keys = if let Some(key) = value.as_str() {
-                vec![key]
-            } else if value.is_array() && value.members().all(|v| v.is_string()) {
-                value.members().filter_map(|v| v.as_str()).collect()
+            let keys = if let Some(keys) = configured_keys(&bindings.config, name) {
+                keys
             } else if let Some((_, _, defaults)) =
                 scroll_actions.iter().find(|(action, _, _)| *action == name)
             {
@@ -472,11 +582,8 @@ impl Bindings {
             bindings.replaced.insert(index);
             let mut labels = Vec::new();
             for key in keys {
-                let encodings = encodings(key);
-                if !encodings.is_empty() && !key.chars().any(char::is_control) {
-                    labels.push(key);
-                }
-                for encoding in encodings {
+                labels.push(key);
+                for encoding in encodings(key) {
                     bindings.custom.entry(encoding).or_insert(index);
                 }
             }
@@ -1192,6 +1299,46 @@ fn encodings(key: &str) -> Vec<Vec<u8>> {
     }
     result.push(format!("\x1b[27;{};{code}~", mods + 1).into_bytes());
     result
+}
+
+#[cfg(test)]
+mod problem_tests {
+    use super::*;
+
+    #[test]
+    fn a_wrong_entry_is_named_and_keeps_the_default() {
+        let config = json::parse(
+            r#"{"tui.input.submit":"ctrrl+x","app.interrupt":"q+w","app.nonsense":"ctrl+k","app.thinking.cycle":5,
+                "app.clear":["ctrl+c","ctlr+y"],"app.exit":[],"app.tools.expand":"ctrl+r","my.extension.go":"x"}"#,
+        )
+        .unwrap();
+        let lines = problems(&config);
+        for wanted in ["ctrrl+x", "q+w", "app.nonsense", "app.thinking.cycle", "ctlr+y", "app.tools.expand\" and \"app.panel"] {
+            assert!(lines.iter().any(|line| line.contains(wanted)), "{wanted}: {lines:#?}");
+        }
+        assert_eq!(lines.len(), 6, "{lines:#?}");
+        let bindings = Bindings::with_config(crate::terminal::Mode::InlineEditor, config);
+        assert_eq!(bindings.label(Key::Enter, "Enter"), "Enter");
+        assert_eq!(bindings.label(Key::Cancel, "Esc"), "Esc");
+        assert_eq!(bindings.action_keys("tui.input.submit"), ["enter"]);
+        assert_eq!(bindings.label(Key::Interrupt, ""), "ctrl+c");
+        assert_eq!(bindings.label(Key::Delete, ""), "unbound");
+    }
+
+    #[test]
+    fn a_correct_file_has_no_problems() {
+        let documented = json::parse(
+            r#"{"tui.editor.historyPrevious":"alt+p","tui.editor.historyNext":"alt+n","app.models.save":"ctrl+s",
+                "app.panel":"ctrl+r","tui.altScreen.lineDown":"ctrl+pageDown"}"#,
+        )
+        .unwrap();
+        assert_eq!(problems(&documented), Vec::<String>::new());
+        let mut defaults = json::JsonValue::new_object();
+        for &(name, keys) in NON_RESERVED.iter().chain(RESERVED) {
+            defaults[name] = keys.to_vec().into();
+        }
+        assert_eq!(problems(&defaults), Vec::<String>::new());
+    }
 }
 
 #[cfg(test)]

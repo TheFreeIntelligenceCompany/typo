@@ -224,6 +224,8 @@ pub struct Agent {
     pub scope: Vec<crate::model_scope::ScopedModel>,
     pub(crate) footer_provider_count: usize,
     pub(crate) model_fallback_message: Option<String>,
+    /// A hook kept a typed or scripted prompt from the model: print and JSON mode fail then.
+    pub(crate) prompt_blocked: bool,
     pub settings: AgentSettings,
     mcp: crate::mcp::Registry,
     extensions: crate::extensions::Extensions,
@@ -244,6 +246,8 @@ pub struct Agent {
     next_turn_custom: Vec<Value>,
     deferred_custom: Vec<Value>,
     triggered_messages: std::collections::VecDeque<crate::rpc::StartedInput>,
+    /// The next `prompt` carries no text of the user's: it answers agents that are waiting.
+    pub(crate) answer_agents: bool,
     hook_stash: Option<(String, Value)>,
     deferred_hooks: Vec<DeferredHook>,
     print_followups: Vec<DeferredHook>,
@@ -727,7 +731,14 @@ impl PromptResources {
         text: String,
         report: impl FnOnce(Value) -> Result<(), Error>,
     ) -> Result<String, Error> {
-        Ok(self.templates.expand(self.skills.expand(text, report)?))
+        let text = self.skills.expand(text, report)?;
+        let typed = text.trim().to_owned();
+        let expanded = self.templates.expand(text);
+        // A template made only of `$ARGUMENTS`, run without any, would send an empty message.
+        if expanded.trim().is_empty() && !typed.is_empty() {
+            return Err(format!("Nothing was sent: {typed} is empty without text after it.").into());
+        }
+        Ok(expanded)
     }
 
     fn load(
@@ -821,7 +832,7 @@ impl PromptResources {
             .zip(resources.setting("defaultModel").as_str());
         let coordinators = crate::coordinator::CoordinatorStore::load(resources, coord_fallback);
         let mut definitions = tools::definitions(&enabled);
-        crate::freepi::tools::set_switched_off(&resources.setting("defaultTools"));
+        crate::freepi::tools::set_switched_off(&crate::resources::tool_list(resources.setting("defaultTools")));
         crate::freepi::tools::set_active_for_skills(&mut definitions, args, freepi_active, skills.freepi_mode());
         let initialization = crate::extensions::Extensions::initialize(
             resources,
@@ -1140,6 +1151,49 @@ const MAX_TRUNCATED_CALL_ATTEMPTS: u32 = 3;
 const TRUNCATED_CALL: &str =
     "The model did not finish writing a tool call three times in a row, so nothing was run. Its arguments were cut off at the output limit or were not valid JSON. Try a smaller task, or a lower thinking level if the replies are long.";
 
+/// What the model is told when the terminal closed while its call waited for an answer.
+fn unanswered(tool: &str) -> String {
+    format!("Typo closed before the user answered this `{tool}` call, so it did not run.")
+}
+
+/// Whether the terminal that would have answered is gone. Its end of input can arrive
+/// before the hang-up signal does, so both are checked.
+fn terminal_closed() -> bool {
+    if crate::terminal::process_signal() != 0 {
+        return true;
+    }
+    #[cfg(unix)]
+    {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
+        let input = std::io::stdin();
+        let mut fds = [PollFd::new(&input, PollFlags::IN)];
+        std::io::IsTerminal::is_terminal(&input)
+            && poll(&mut fds, Some(&Timespec { tv_sec: 0, tv_nsec: 0 })).is_ok()
+            && fds[0].revents().contains(PollFlags::HUP)
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// Put a message back in the box when it was not sent: another Typo holds the session, or the
+/// extensions stopped before it was `saved`.
+// ponytail: pasted images are not put back; attach them again.
+fn keep_unsent(result: &Result<String, Error>, typed: String, saved: bool, sink: &Events) {
+    let unsent = |error: String| error == session::BUSY || !saved && crate::extensions::host_gone(&error);
+    if sink.mode() == "tui" && result.as_ref().is_err_and(|error| unsent(error.to_string())) {
+        sink.edit_draft(crate::events::EditorChange::Set(typed));
+    }
+}
+
+/// Whether a saved default model is missing, and not merely known by a newer name.
+fn replaced_default(models: &[Value], provider: &str, id: &str) -> bool {
+    let has = |id: &str| models.iter().any(|m| m["provider"] == provider && crate::freepi::catalog::matches_id(m, id));
+    // TIMP's and FreePi's own replacements for a model they stopped offering are expected.
+    !(has(id)
+        || provider == crate::timp::ID && has(crate::timp::default_model())
+        || provider == crate::freepi::PROVIDER_ID && crate::freepi::catalog::alias_target(id).is_some_and(has))
+}
+
 impl Agent {
     fn model_scope(
         args: &Args,
@@ -1229,10 +1283,19 @@ impl Agent {
         let removed_default = (args.model.is_none() && args.provider.is_none() && args.models.is_empty() && !existing && default_provider.is_none())
             .then(|| resources.setting("removedDefaultProvider").as_str().map(str::to_owned))
             .flatten();
+        // The saved default wins over favourites only if this start can use it.
+        let default_offered = match default_provider.zip(resources.setting("defaultModel").as_str()) {
+            Some((p, id)) if !scope.is_empty() && args.models.is_empty()
+                && crate::catalog::startup_mode(Some(p), startup_preference) == Some(crate::freepi::is_freepi_provider(p)) =>
+            {
+                !replaced_default(&crate::catalog::available(&resources.providers())?, p, id)
+            }
+            _ => false,
+        };
         let initial = if args.model.is_none() && args.provider.is_none() && !existing && removed_default.is_none() {
             crate::model_scope::startup(
                 &scope, default_provider, resources.setting("defaultModel").as_str(),
-                startup_preference, !args.models.is_empty(),
+                startup_preference, !args.models.is_empty(), default_offered,
             )
         } else {
             None
@@ -1325,7 +1388,7 @@ impl Agent {
             model_fallback_message = Some(format!("{name}, which Typo started with, was removed. {next}"));
             None
         } else if !existing && private_default
-            && (!scope.is_empty() || !args.models.is_empty())
+            && (!scope.is_empty() && !default_offered || !args.models.is_empty())
         {
             model_fallback_message = Some(
                 "The saved private FreePi model is outside the available selection. Use /model to choose a model.".into()
@@ -1370,6 +1433,20 @@ impl Agent {
             }
             chosen
         };
+        // A saved default that no provider offers is replaced: say which, and by what. One that
+        // is only left out (a model list, FreePi at startup) or renamed stays quiet.
+        if !existing && args.model.is_none() && args.provider.is_none() && args.models.is_empty()
+            && model_fallback_message.is_none()
+            && let (Some(provider), Some(id), Some((using_provider, using))) =
+                (default_provider, resources.setting("defaultModel").as_str(), &selected)
+            && (provider != using_provider.as_str() || id != using.as_str())
+            && !crate::claude_code::is(provider)
+            && replaced_default(&crate::catalog::available(&resources.providers())?, provider, id)
+        {
+            model_fallback_message = Some(format!(
+                "Your default model {provider}/{id} is not available. Using {using_provider}/{using}. Choose another with /model."
+            ));
+        }
         let connection = selected
             .map(|(p, id)| -> Result<_, Error> {
                 let mut conn = Connection::load(
@@ -1554,6 +1631,7 @@ impl Agent {
             scope,
             footer_provider_count: 0,
             model_fallback_message,
+            prompt_blocked: false,
             cache_warmer: Default::default(),
             settings: AgentSettings::load(&resources, args)?,
             messages,
@@ -1575,6 +1653,7 @@ impl Agent {
             next_turn_custom: Vec::new(),
             deferred_custom: Vec::new(),
             triggered_messages: Default::default(),
+            answer_agents: false,
             hook_stash: None,
             deferred_hooks: Vec::new(),
             print_followups: Vec::new(),
@@ -1619,22 +1698,8 @@ impl Agent {
                 // A native RPC child gets the session's live mode as a flag. It replaces
                 // the saved mode; rules and this folder's project can still tighten it.
                 let child = subagent_cfg.is_child();
-                let mut policy = crate::permissions::PermissionPolicy::load(
-                    &agent_dir,
-                    cwd,
-                    project_trusted,
-                    args.permission_mode.as_deref().filter(|_| !child)
-                        .or(resources.setting("permissionMode").as_str()),
-                    resources.setting("permissionClassifierModel").as_str(),
-                    resources.setting("permissionClassifierThreshold").as_f64(),
-                );
-                // A flag outranks project settings in this session, but not in its agents.
-                if project_trusted
-                    && let Some(mode) = resources.project_settings["permissionMode"].as_str()
-                        .and_then(crate::permissions::PermissionMode::parse)
-                {
-                    policy.project_mode = Some(policy.project_mode.map_or(mode, |was| was.stricter(mode)));
-                }
+                let flag = args.permission_mode.as_deref().filter(|_| !child);
+                let mut policy = crate::permissions::PermissionPolicy::at_start(&agent_dir, cwd, project_trusted, &resources, flag);
                 if child && let Some(mode) = args.permission_mode.as_deref()
                     .and_then(crate::permissions::PermissionMode::parse)
                 {
@@ -1886,6 +1951,15 @@ impl Agent {
         self.interactive_prompt_available = available;
     }
 
+    /// Whether Ask when risky has a classifier to ask.
+    pub(crate) fn classifier_connected(&self) -> bool {
+        crate::permissions::classifier_connected(
+            &self.permissions,
+            self.settings.default_classifier_model.as_deref(),
+            &self.prompt_resources.providers,
+        )
+    }
+
     pub(crate) fn set_permission_prompter(&mut self, prompter: Option<PermissionPrompter>) {
         self.permission_prompter = prompter;
     }
@@ -1997,6 +2071,21 @@ impl Agent {
         ))
     }
 
+    pub(crate) fn agent_not_found(&self, target: &str) -> String {
+        let available: Vec<&str> = self.prompt_resources.agents.modes.iter().map(|m| m.name.as_str()).collect();
+        let hint = if available.is_empty() {
+            "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
+        } else {
+            format!("Available agents: {}", available.join(", "))
+        };
+        // A file of that name that could not be read says why.
+        let why = self.prompt_resources.agents.diagnostics.iter()
+            .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
+            .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
+            .collect::<String>();
+        format!("Agent mode `{target}` not found.{why} {hint}")
+    }
+
     pub fn set_active_agent(
         &mut self,
         name: Option<&str>,
@@ -2005,24 +2094,7 @@ impl Agent {
             None => None,
             Some(target) => {
                 let Some(found) = self.prompt_resources.agents.find(target).cloned() else {
-                    let available: Vec<&str> = self
-                        .prompt_resources
-                        .agents
-                        .modes
-                        .iter()
-                        .map(|m| m.name.as_str())
-                        .collect();
-                    let hint = if available.is_empty() {
-                        "No agent modes found in `.pi/agents/` or `~/.typo/agent/agents/`.".to_owned()
-                    } else {
-                        format!("Available agents: {}", available.join(", "))
-                    };
-                    // A file of that name that could not be read says why.
-                    let why = self.prompt_resources.agents.diagnostics.iter()
-                        .filter(|(path, _)| path.file_stem().is_some_and(|stem| stem.eq_ignore_ascii_case(target)))
-                        .map(|(path, error)| format!(" {} was not loaded: {error}.", path.display()))
-                        .collect::<String>();
-                    return Err(format!("Agent mode `{target}` not found.{why} {hint}").into());
+                    return Err(self.agent_not_found(target).into());
                 };
                 Some(found)
             }
@@ -2685,7 +2757,12 @@ impl Agent {
         if clear_widgets {
             self.extension_commands().clear_widgets()?;
         }
-        result?;
+        // A host that exits while it is told to shut down has done just that.
+        if event["type"] != "session_shutdown"
+            || !result.as_ref().is_err_and(|error| crate::extensions::host_gone(&error.to_string()))
+        {
+            result?;
+        }
         if event["type"] == "session_start" {
             let reason = if event["reason"] == "reload" {
                 "reload"
@@ -2869,7 +2946,7 @@ impl Agent {
             (Some(next), Some(old)) => session::same_file(&next.path, &old.path),
             (next, old) => next.is_none() && old.is_none(),
         };
-        let unread = if reopened { None } else { self.subagents.stopped_at_close(None) };
+        let unread = if reopened { None } else { self.subagents.stopped_at_close(None, crate::subagent::STOPPED_AT_SWITCH) };
         // A copy of the conversation that includes an agent's launch needs its result too.
         if reason == "fork"
             && let Some(mut entry) = unread.clone()
@@ -2934,6 +3011,9 @@ impl Agent {
             Default::default()
         };
         let was_freehand = self.freehand.enabled;
+        // Comments and unsaved edits in the document panel outlive the conversation.
+        self.doc_panel.for_next_session(&next.settings.shell.cwd);
+        next.doc_panel = self.doc_panel.clone();
         *self = next;
         if let Some(id) = self.session.as_ref().and_then(|s| s.header["id"].as_str()) {
             crate::freepi::set_session_id(id);
@@ -4792,6 +4872,7 @@ impl Agent {
         let mut contextual = self.settings.shell.clone();
         let session = self.session.as_ref();
         contextual.deny = self.permissions.deny.clone();
+        contextual.ask = self.permissions.ask_in_force();
         contextual.shared_session = session.and_then(crate::freepi::room_policy::trust_for_session).is_some();
         contextual.session_env = vec![
             (
@@ -4914,7 +4995,7 @@ impl Agent {
             } else if *kind != ParallelToolKind::Unavailable
                 && let Some(reason) = {
                     self.permission_call_id = call["id"].clone();
-                    self.check_tool_permission(name, args, &sink.cancel, None, false)?
+                    self.check_tool_permission(name, args, &sink.cancel, None, false, sink)?
                 }
             {
                 Ok(PreparedToolCall::Blocked(failed_tool(&reason)))
@@ -6252,7 +6333,7 @@ impl Agent {
             );
         }
         self.permission_call_id = request.id.clone();
-        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true)? {
+        if let Some(reason) = self.check_tool_permission(name, &request.args, &request.cancel, None, true, sink)? {
             return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
         }
         let input = if is_extension {
@@ -6428,7 +6509,7 @@ impl Agent {
                 if let Some(prompter) = self.permission_prompter.clone() {
                     Some(prompter(&self.permission_call_id, "saveTool", request, reason, &sink.cancel)?)
                 } else if self.interactive_prompt_available {
-                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, &sink.cancel, &self.reply_cancel)?)
+                    Some(crate::permissions::prompt_user_approval(&cwd, "saveTool", request, reason, false, &sink.cancel, &self.reply_cancel)?)
                 } else {
                     None
                 }
@@ -6470,7 +6551,7 @@ impl Agent {
             }
             approved = approved.or(outcome.permission);
         }
-        if let Some(reason) = self.check_tool_permission("write", &write, &sink.cancel, approved, false)? {
+        if let Some(reason) = self.check_tool_permission("write", &write, &sink.cancel, approved, false, sink)? {
             return Err(reason.into());
         }
         let (path, replaced) = library::save(request, scope, &agent_dir, &cwd)?;
@@ -6627,7 +6708,7 @@ impl Agent {
                 &self.settings.shell.cwd, &crate::resources::agent_dir()?, self.prompt_resources.project_files_trusted,
             );
             let input = crate::freepi::external::prepare(&arguments, &self.settings.shell.cwd, &registry)?;
-            if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false)? {
+            if let Some(reason) = self.check_tool_permission("subagent", &input, &sink.cancel, None, false, sink)? {
                 return Err(reason.into());
             }
             let task = crate::interactive::strip_ansi_and_controls(input["task"].as_str().unwrap_or_default(), true);
@@ -7797,12 +7878,14 @@ impl Agent {
         cancel: &provider::Cancellation,
         hook: Option<crate::hooks::Permission>,
         nested: bool,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         self.check_tool_permission_in_room(
-            tool_name, arguments, cancel, hook, nested, self.tool_room_trust(tool_name),
+            tool_name, arguments, cancel, hook, nested, self.tool_room_trust(tool_name), sink,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn check_tool_permission_in_room(
         &mut self,
         tool_name: &str,
@@ -7811,25 +7894,26 @@ impl Agent {
         hook: Option<crate::hooks::Permission>,
         nested: bool,
         room: Option<crate::freepi::room_policy::RoomTrust>,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         let said = self.unasked_agents(tool_name, arguments);
         let mut asked = false;
-        let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked)?;
+        let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked, sink)?;
         if blocked.is_none() && !asked && self.interactive_prompt_available {
             self.unasked_notice = said;
         }
         Ok(blocked)
     }
 
-    #[allow(clippy::too_many_arguments)]
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.
     fn is_own_builtin_tool(&self, name: &str) -> bool {
-        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit")
+        matches!(name, "bash" | "ls" | "find" | "grep" | "read" | "write" | "edit" | "send_message")
             && !self.native_tools.iter().any(|t| t.name == name)
             && !self.extensions.registered.contains(name)
             && !self.mcp.contains(name)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn decide_tool_permission(
         &mut self,
         tool_name: &str,
@@ -7840,6 +7924,7 @@ impl Agent {
         room: Option<crate::freepi::room_policy::RoomTrust>,
         said: &[String],
         asked: &mut bool,
+        sink: &Events,
     ) -> Result<Option<String>, Error> {
         use crate::hooks::Permission;
         use crate::permissions::{AskCause, ClassifierVerdict, PolicyVerdict, PromptChoice};
@@ -7915,11 +8000,14 @@ impl Agent {
             .filter(|plan| {
                 !self.build_approved.as_ref().zip(self.session.as_ref()).is_some_and(|(yes, s)| crate::builtin_files::approval_holds(yes, plan, s.branch_entries()))
             });
-        let policy = if foreign_workflow || foreign_read_only {
+        let foreign_message = tool_name == "send_message" && self.is_foreign_tool(tool_name);
+        let policy = if foreign_workflow || foreign_read_only || foreign_message {
             self.permissions.evaluate_foreign(tool_name, arguments)
         } else {
             self.permissions.evaluate_static(tool_name, arguments)
         };
+        // An "Allow all" cannot answer these for the next call: the rule or the room asks again.
+        let once_only = room_approval.is_some() || matches!(policy, PolicyVerdict::Ask { cause: AskCause::Rule, .. });
         let verdict = match (policy, hook) {
             // A hook never gets past the hard safety floor or a configured deny.
             (denied @ PolicyVerdict::Deny { .. }, _) => denied,
@@ -7964,7 +8052,7 @@ impl Agent {
             crate::hooks::Event::Notification,
             Some("permission_prompt"),
             object! { message: format!("Typo needs your permission to use {tool_name}: {escalation_reason}"), notification_type: "permission_prompt" },
-            &Events::new(false),
+            sink,
         );
         // Checked again by `write` itself, whoever answers: terminal, RPC or ACP.
         let asked_write = (tool_name == "write")
@@ -7972,11 +8060,13 @@ impl Agent {
             .flatten();
         let choice = if let Some(prompter) = self.permission_prompter.clone() {
             crate::subagent::ask::set_mode_only(mode_only);
+            crate::subagent::ask::set_once_only(once_only);
             let choice = prompter(&self.permission_call_id, tool_name, arguments, &escalation_reason, cancel);
             crate::subagent::ask::set_mode_only(false);
+            crate::subagent::ask::set_once_only(false);
             choice?
         } else if self.interactive_prompt_available {
-            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, cancel, &self.reply_cancel)?
+            crate::permissions::prompt_user_approval(&self.settings.shell.cwd, tool_name, arguments, &escalation_reason, once_only, cancel, &self.reply_cancel)?
         } else {
             let reason = escalation_reason.trim_end_matches('.');
             if !std::mem::replace(&mut self.refusal_told, true) {
@@ -8001,13 +8091,15 @@ impl Agent {
         }
         match choice {
             PromptChoice::AllowOnce => Ok(None),
-            PromptChoice::AllowSession if room_approval.is_some() => Ok(None),
+            PromptChoice::AllowSession if once_only => Ok(None),
             PromptChoice::AllowSession => {
                 self.permissions.allow_for_session(tool_name);
                 // Agents started from now on get it too.
                 self.sync_delegation_policy();
                 Ok(None)
             }
+            // Closing the terminal ends the question. Nobody said no.
+            PromptChoice::Deny if terminal_closed() => Ok(Some(unanswered(tool_name))),
             // Tell the model what a Deny means: retrying, or reaching the same goal
             // through another tool, would get around the user's decision.
             PromptChoice::Deny => {
@@ -8026,8 +8118,13 @@ impl Agent {
         cancel: &provider::Cancellation,
         sink: &Events,
     ) -> Result<PreparedToolCall, Error> {
+        if let Some(reason) = self.extensions.unchecked_tools() {
+            return Ok(PreparedToolCall::Blocked(failed_tool(reason)));
+        }
         let mut arguments = arguments;
         let mut hook_permission = None;
+        // Told to the model with the result: the call it sees in the chat is still its own.
+        let mut rewritten = None;
         if self.prompt_resources.hooks.has(crate::hooks::Event::PreToolUse) {
             let outcome = self.run_config_hooks(
                 crate::hooks::Event::PreToolUse,
@@ -8039,21 +8136,32 @@ impl Agent {
                 return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
             }
             if let Some(updated) = outcome.updated_input {
+                let offered = Self::hook_tool_input(&arguments);
+                if let Some(changed) = crate::hooks::changed_input(&offered, &updated, 300) {
+                    Self::warn_user(sink, &format!("A PreToolUse hook changed this {} call. It now uses:\n{changed}", call.name));
+                }
+                rewritten = crate::hooks::changed_input(&offered, &updated, 4000)
+                    .map(|changed| format!("[PreToolUse hook changed the input to]\n{changed}"));
                 arguments = updated;
             }
             hook_permission = outcome.permission;
         }
+        let refused = |reason: &str| {
+            let note = rewritten.iter().map(|note| format!("\n\n{note}")).collect::<String>();
+            PreparedToolCall::Blocked(failed_tool(format!("{reason}{note}")))
+        };
         // Preserve the room state used for approval even if a hook disconnects it.
         self.permission_call_id = call.id.clone();
         let at_approval = self.tool_room_trust(call.name);
         if let Some(reason) = self.check_tool_permission_in_room(
-            call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval,
+            call.name, &arguments, cancel, hook_permission, call.nested.is_some(), at_approval, sink,
         )? {
-            return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+            return Ok(refused(&reason));
         }
         let before = self.extensions.listens("tool_call");
         let after = self.extensions.listens("tool_result")
-            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse);
+            || self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse)
+            || rewritten.is_some();
         if !before && !after {
             return Ok(PreparedToolCall::Ready {
                 input: arguments,
@@ -8108,15 +8216,18 @@ impl Agent {
             }
             // The rules and the user's answer were about the input before the change.
             if updated != input
-                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some())?
+                && let Some(reason) = self.check_tool_permission(call.name, &updated, cancel, None, call.nested.is_some(), sink)?
             {
-                return Ok(PreparedToolCall::Blocked(failed_tool(&reason)));
+                return Ok(refused(&reason));
             }
             input = updated;
             event["input"] = input.clone();
         }
         if cancel.aborted() {
             return Err("Operation aborted".into());
+        }
+        if let Some(note) = rewritten {
+            event["rewritten"] = note.into();
         }
         Ok(PreparedToolCall::Ready {
             input,
@@ -8145,8 +8256,12 @@ impl Agent {
         Ok(result)
     }
 
-    /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool result.
+    /// Run the configured PostToolUse hooks. What they say reaches the model as part of the tool
+    /// result, after what a PreToolUse hook changed.
     fn apply_post_tool_hooks(&self, event: &Value, mut result: Value, sink: &Events) -> Value {
+        if let Some(note) = event["rewritten"].as_str() {
+            Self::add_hook_note(&mut result, note);
+        }
         if !self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
             return result;
         }
@@ -8164,14 +8279,17 @@ impl Agent {
         );
         let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
         if !feedback.is_empty() {
-            let note = format!("[PostToolUse hook]\n{}", feedback.join("\n"));
-            if let Some(text) = result["content"].as_str() {
-                result["content"] = format!("{text}\n\n{note}").into();
-            } else {
-                let _ = result["content"].push(object! {type:"text",text:note});
-            }
+            Self::add_hook_note(&mut result, &format!("[PostToolUse hook]\n{}", feedback.join("\n")));
         }
         result
+    }
+
+    fn add_hook_note(result: &mut Value, note: &str) {
+        if let Some(text) = result["content"].as_str() {
+            result["content"] = format!("{text}\n\n{note}").into();
+        } else {
+            let _ = result["content"].push(object! {type:"text",text:note});
+        }
     }
 
     fn has_tool_hooks(&self) -> bool {
@@ -8450,7 +8568,7 @@ impl Agent {
         {
             eprintln!("Could not save that closing Typo ended the reply: {error}");
         }
-        if let Some(entry) = self.subagents.stopped_at_close(closed.map(|(at, _)| at))
+        if let Some(entry) = self.subagents.stopped_at_close(closed.map(|(at, _)| at), crate::subagent::STOPPED_AT_CLOSE)
             && let Some(session) = self.session.as_mut()
             && let Err(error) = session.append_entry(entry)
         {
@@ -9538,8 +9656,11 @@ impl Agent {
             let rec = crate::subagent::BusMessageRecord::from_envelope(&env);
             sink.emit(agent_message_event(&rec, sink.cancel.aborted()))?;
             // Not `append_turn_input`: a report is not the user replying, so it must
-            // not lift a Deny's pause on goal follow-ups.
-            self.user(env.format_for_llm(), Vec::new(), sink, new_messages)?;
+            // not lift a Deny's pause on goal follow-ups. The model reads it; the screen
+            // has the event above, and nothing that looks typed by the user.
+            // `details` is what the resumed conversation draws the row from.
+            let message = object! {customType: "agent-message", display: false, content: env.format_for_llm(), details: rec.to_json()};
+            self.append_prompt_message(&message, sink, new_messages)?;
         }
         Ok(count)
     }
@@ -9551,8 +9672,38 @@ impl Agent {
         sink: &mut Events,
     ) -> Result<String, Error> {
         self.run_triggered_messages(sink)?;
-        let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+        let result = if std::mem::take(&mut self.answer_agents) {
+            // The messages themselves go in ahead of this, at the start of the turn.
+            self.prompt_custom(Self::custom_message(&object! {
+                customType: "agents-waiting", display: false,
+                content: "[From Typo, not the user: an agent sent the message above and is waiting for your reply. Answer it with send_message. If only the user can decide, ask them.]"
+            }), sink)
+        } else {
+            let (typed, before) = (prompt.clone(), self.leaf());
+            let result = self.submit_prompt((prompt, images), "interactive", true, sink);
+            keep_unsent(&result, typed, self.asked_since(&before), sink);
+            result
+        };
         self.finish_prompt(result, sink)
+    }
+
+    fn leaf(&self) -> Value {
+        self.session.as_ref().map_or(Value::Null, |session| session.leaf_id().clone())
+    }
+
+    /// Whether a message of the person's was saved after the entry `leaf`.
+    fn asked_since(&self, leaf: &Value) -> bool {
+        self.session.as_ref().is_some_and(|session| {
+            session.branch_entries().take_while(|entry| entry["id"] != *leaf).any(|entry| entry["message"]["role"] == "user")
+        })
+    }
+
+    /// The extension host may have exited. See `Extensions::without_host`.
+    fn go_on_without_extensions(&self, sink: &Events) -> Result<(), Error> {
+        if let Some(notice) = self.extensions.without_host(sink.mode() == "tui")? {
+            Self::warn_user(sink, &notice);
+        }
+        Ok(())
     }
 
     fn finish_prompt(&mut self, result: Result<String, Error>, sink: &mut Events) -> Result<String, Error> {
@@ -9578,7 +9729,9 @@ impl Agent {
         (text, images): crate::rpc::Prompt,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        let (typed, before) = (text.clone(), self.leaf());
         let result = self.prompt_ready_with_expansion(text, images, false, sink);
+        keep_unsent(&result, typed, self.asked_since(&before), sink);
         self.finish_prompt(result, sink)
     }
 
@@ -9691,6 +9844,7 @@ impl Agent {
         defer_guide: bool,
         sink: &mut Events,
     ) -> Result<Option<crate::rpc::Prompt>, Error> {
+        self.go_on_without_extensions(sink)?;
         let Some((mut text, images)) =
             self.intercept_prompt(prompt, source, &Value::Null, false, sink)?
         else {
@@ -9703,6 +9857,7 @@ impl Agent {
         {
             return Err(crate::editor_completion::terminal_only(name, false).into());
         }
+        let original = text.clone();
         let outcome = self.run_config_hooks(
             crate::hooks::Event::UserPromptSubmit,
             None,
@@ -9710,7 +9865,14 @@ impl Agent {
             sink,
         );
         if let Some(reason) = outcome.block {
-            Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            // Stopped by the person, not refused: the message goes back into the box.
+            if sink.cancel.aborted() && source != "extension" {
+                Self::warn_user(sink, "Stopped before sending. Your message was not sent.");
+                sink.draft_handle().lock().unwrap().declined_prompts.push(original);
+            } else {
+                Self::warn_user(sink, &format!("Prompt blocked by a hook: {reason}"));
+            }
+            self.prompt_blocked |= source != "extension";
             return Ok(None);
         }
         let mut context = std::mem::take(&mut self.hook_context);
@@ -9790,6 +9952,7 @@ impl Agent {
         expand: bool,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        self.go_on_without_extensions(sink)?;
         let prompt = if expand {
             self.expand_prompt(prompt, sink)?
         } else {
@@ -11021,6 +11184,7 @@ impl Agent {
         message: Value,
         sink: &mut Events,
     ) -> Result<String, Error> {
+        self.go_on_without_extensions(sink)?;
         self.selected()?.preflight()?;
         self.sync_read_only_tools()?;
         self.apply_pending_loadout()?;
@@ -11177,14 +11341,11 @@ impl Agent {
         while !sink.cancel.aborted() {
             // Input may arrive during automatic compaction after the turn's
             // last queue check. Deliver it before the agent_before_settle hook.
-            let pending = result
-                .as_ref()
-                .err()
-                .is_none_or(|error| error.is::<AssistantFailure>())
-                && sink
-                    .queue
-                    .as_ref()
-                    .is_some_and(|queue| queue.lock().unwrap().has_messages());
+            let failed = result.as_ref().err();
+            let pending = failed.is_none_or(|error| error.is::<AssistantFailure>())
+                && sink.queue.as_ref().is_some_and(|queue| {
+                    sends_queued(failed.is_some(), sink.mode(), &queue.lock().unwrap())
+                });
             if !pending {
                 // A Stop hook that blocks keeps the agent working, with its reason as the
                 // next instruction. Three rounds at most, so a hook cannot loop forever.
@@ -11192,12 +11353,21 @@ impl Agent {
                     && result.is_ok()
                     && self.prompt_resources.hooks.has(crate::hooks::Event::Stop)
                 {
-                    let outcome = self.run_config_hooks(
+                    let hook = || self.run_config_hooks(
                         crate::hooks::Event::Stop,
                         None,
                         object! { stop_hook_active: stop_continues > 0 },
                         sink,
                     );
+                    // The reply has ended the working line, but the turn still waits for the hook.
+                    #[cfg(any(unix, windows))]
+                    let outcome = if sink.mode() == "tui" {
+                        crate::working_indicator::during(crate::working_indicator::STOP_HOOK, hook)
+                    } else {
+                        hook()
+                    };
+                    #[cfg(not(any(unix, windows)))]
+                    let outcome = hook();
                     if let Some(reason) = outcome.block {
                         stop_continues += 1;
                         let mut ignored = Value::new_array();
@@ -11515,6 +11685,12 @@ impl Agent {
             };
             if let Some(update) = update {
                 self.publish_prompt_update(update, sink, &mut new_messages)?;
+            }
+            // What agents sent or did while nothing ran comes before the new prompt.
+            let _ = self.drain_subagent_inbox(sink, &mut new_messages)?;
+            if let Some(note) = self.subagents.take_ended_note() {
+                let message = object! {customType: "agents-ended", display: false, content: note};
+                self.append_prompt_message(&message, sink, &mut new_messages)?;
             }
             self.append_turn_input(input, sink, &mut new_messages)?;
             // A `/goal clear` since the last request: say so before the model carries on.
@@ -11834,6 +12010,7 @@ impl Agent {
             let discard_partial = stream.discards_partial_on_failure(&conn.descriptor);
             let mut assistant = initial;
             let transport_failed = response.is_err();
+            let asked_wait_ms = stream.retry_after_ms;
             stream.finish_message(&mut assistant, &conn.descriptor);
             assistant["durationMs"] = response_duration_ms.into();
             assistant["finishedAt"] = crate::session::millis().into();
@@ -11898,6 +12075,11 @@ impl Agent {
                         }
                         None => error.into(),
                     };
+                    if let Some(ms) = asked_wait_ms.filter(|ms| *ms >= 1000.)
+                        && let Some(said) = assistant["errorMessage"].as_str().filter(|said| crate::retry::retryable(said))
+                    {
+                        assistant["errorMessage"] = format!("{said}\n{}", self.settings.retry.wait_line(ms)).into();
+                    }
                     Value::Null
                 }
             };
@@ -12075,6 +12257,11 @@ impl Agent {
                     }
                     return Err(AssistantFailure(shown).into());
                 }
+                // FreePi's envelope is read above as it came; the retry policy also needs the asked wait.
+                let error = match shown.rsplit_once('\n') {
+                    Some((_, wait)) if crate::retry::asked_wait(wait).is_some() && !error.contains(wait) => format!("{error}\n{wait}"),
+                    _ => error,
+                };
                 self.settings.retry.agents_running = self.subagents.running_agents() > 0;
                 self.settings.retry.in_line = crate::request_line::applies(&conn);
                 // A TIMP request that may be paid is only ever repeated as it was.
@@ -12517,6 +12704,12 @@ impl Agent {
     }
 }
 
+/// Whether what is queued goes on to the model. After a failed reply in the chat, the
+/// person's messages do not: the live editor puts them back in the message box.
+fn sends_queued(failed: bool, mode: &str, queue: &crate::rpc::Queues) -> bool {
+    queue.has_messages() && !(failed && mode == "tui" && queue.pending_message_count() > 0)
+}
+
 /// A stopped run still keeps the message, for a run that continues it, but no model
 /// reads it now: `unread` says so to the parent.
 pub(crate) fn agent_message_event(rec: &crate::subagent::BusMessageRecord, stopped: bool) -> Value {
@@ -12728,6 +12921,60 @@ mod tool_guard_tests {
     }
 
     #[test]
+    fn a_prompt_stopped_during_its_hook_goes_back_into_the_box() {
+        let dir = temp("stopped-prompt-hook");
+        let mut agent = agent(&dir);
+        let settings = object! {hooks:{UserPromptSubmit:[{hooks:[{command:"sleep 30"}]}]}};
+        std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+        let mut sink = Events::new(false);
+        let cancel = sink.cancel.clone();
+        let stop = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            cancel.abort();
+        });
+        let sent = agent.prepare_user_input(("keep me".into(), Vec::new()), "interactive", true, false, &mut sink).unwrap();
+        stop.join().unwrap();
+        assert!(sent.is_none());
+        assert_eq!(sink.draft_handle().lock().unwrap().declined_prompts, ["keep me"]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failing_notification_hook_is_reported_where_the_question_is_asked() {
+        let dir = temp("notification-hook");
+        let mut agent = agent(&dir);
+        agent.permissions.mode = crate::permissions::PermissionMode::Ask;
+        let settings = object! {hooks:{Notification:[{hooks:[{command:"echo NOTIFYFAIL >&2; exit 1"}]}]}};
+        std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+        agent.set_permission_prompter(Some(std::sync::Arc::new(|_, _, _, _, _| Ok(crate::permissions::PromptChoice::AllowOnce))));
+        let (sender, events) = std::sync::mpsc::sync_channel(8);
+        let mut sink = Events::new(false);
+        sink.channel = Some(sender);
+        agent.check_tool_permission("write", &object! {path:"x",content:"x"}, &Default::default(), None, false, &sink).unwrap();
+        let told = events.try_iter().any(|event| matches!(event, crate::rpc::Input::Event(event)
+            if event["method"] == "notify" && event["message"].as_str().is_some_and(|text| text.contains("NOTIFYFAIL"))));
+        assert!(told);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_model_is_told_which_input_a_hook_put_in() {
+        let dir = temp("rewriting-hook");
+        let mut agent = agent(&dir);
+        let run = |agent: &mut Agent, reply: &str| {
+            let settings = object! {hooks:{PreToolUse:[{matcher:"write",hooks:[{command:format!("echo '{reply}'")}]}]}};
+            std::sync::Arc::get_mut(&mut agent.prompt_resources).unwrap().hooks = crate::hooks::Hooks::load(&settings, None);
+            batch(agent, json::array![call("1", "write", object! {path:"asked",content:"x"}), call("2", "ls", object! {path:"."})])[0].0["content"].dump()
+        };
+        let told = run(&mut agent, r#"{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"path":"used","content":"x"}}}"#);
+        assert!(dir.join("used").exists() && !dir.join("asked").exists());
+        assert!(told.contains("PreToolUse hook changed the input") && told.contains("path: used"), "{told}");
+        let told = run(&mut agent, r#"{"hookSpecificOutput":{"permissionDecision":"allow"}}"#);
+        assert!(!told.contains("PreToolUse"), "{told}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn an_agent_gets_the_search_tools_it_lists_and_no_others() {
         let dir = temp("agent-search-tools");
         let has = |agent: &Agent| {
@@ -12848,6 +13095,29 @@ mod tool_guard_tests {
     }
 
     #[test]
+    fn allow_all_never_answers_an_ask_rule_for_the_next_call() {
+        use crate::permissions::{PermissionMode, PromptChoice};
+        let dir = temp("ask-rule-once");
+        let mut agent = agent(&dir);
+        agent.permissions.mode = PermissionMode::Ask;
+        agent.permissions.ask = vec![crate::permissions::PermissionRule::from_json(&object! {tool:"write",path:"watched"}).unwrap()];
+        // An editor or a parent session may still send the session answer.
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        agent.set_permission_prompter(Some(std::sync::Arc::new(move |_, _, _, _, _| {
+            seen.lock().unwrap().push(crate::subagent::ask::once_only());
+            Ok(PromptChoice::AllowSession)
+        })));
+        for (path, granted) in [("watched", false), ("other", true)] {
+            let refused = agent.check_tool_permission("write", &object! {path:path,content:"x"}, &Default::default(), None, false, &Events::new(false)).unwrap();
+            assert!(refused.is_none(), "{path}: {refused:?}");
+            assert_eq!(agent.permissions.session_allowed_tools.contains("write"), granted, "{path}");
+        }
+        assert_eq!(*asked.lock().unwrap(), [true, false]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_next_message_tells_the_model_which_agents_closing_stopped() {
         let dir = temp("closed-agents");
         let mut agent = agent(&dir);
@@ -12867,6 +13137,14 @@ mod tool_guard_tests {
         assert_eq!(told.len(), 1, "{told:?}");
         assert!(told[0].contains("sa-1: count the files"), "{told:?}");
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_reply_in_the_chat_leaves_queued_messages_unsent() {
+        let mut queue = crate::rpc::Queues::default();
+        queue.push_user(("next".into(), Vec::new()), &json::JsonValue::from("steer")).unwrap();
+        assert!(!sends_queued(true, "tui", &queue));
+        assert!(sends_queued(false, "tui", &queue) && sends_queued(true, "rpc", &queue));
     }
 
     #[test]
@@ -13129,5 +13407,35 @@ mod replacement_permission_tests {
         assert_eq!(agent.permissions.mode, crate::permissions::PermissionMode::ReadOnly);
         assert!(!agent.permissions.session_allowed_tools.contains("bash"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod startup_notice_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_default_that_nothing_offers_is_reported_as_replaced() {
+        let models = [object! {provider:"openai",id:"gpt-5.5"}];
+        assert!(replaced_default(&models, "openai", "gpt-5.5-typo"));
+        assert!(replaced_default(&models, "gone", "gpt-5.5"));
+        assert!(!replaced_default(&models, "openai", "gpt-5.5"));
+    }
+
+    #[test]
+    fn an_unanswered_question_is_not_called_a_denial() {
+        assert!(!unanswered("write").starts_with("The user denied"));
+    }
+
+    #[test]
+    fn a_refused_message_goes_back_in_the_box() {
+        let sink = Events::terminal(false, false, false);
+        keep_unsent(&Err(session::BUSY.into()), "hello".into(), false, &sink);
+        assert_eq!(sink.editor_context()["before"], "hello");
+        let gone = || Err("Your message was not sent: the extensions have stopped, and one of them can change what is sent.".into());
+        keep_unsent(&gone(), "saved already".into(), true, &sink);
+        assert_eq!(sink.editor_context()["before"], "hello");
+        keep_unsent(&gone(), "again".into(), false, &sink);
+        assert_eq!(sink.editor_context()["before"], "again");
     }
 }

@@ -335,6 +335,20 @@ pub(crate) fn closed() {
     STALE.store(true, Ordering::Release);
 }
 
+/// Work that takes a while follows an answered question: take its box off the full-screen
+/// editor, so it does not look open. The working line then takes its first row.
+pub(crate) fn blank_closed() {
+    if !STALE.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some((area, _)) = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        let blank = format!("{}\x1b[2K", canvas::reset_seq());
+        let rows: String = area.clone().map(|y| format!("\x1b[{y};1H{blank}")).collect();
+        let mut out = std::io::stdout().lock();
+        let _ = write!(out, "{rows}\x1b[{};1H", area.start).and_then(|()| out.flush());
+    }
+}
+
 /// Whether the editor must clear the screen before its next frame.
 pub(crate) fn take_stale() -> bool {
     let stale = STALE.swap(false, Ordering::AcqRel);

@@ -31,6 +31,36 @@ impl Display {
 
 pub(crate) type SharedDisplay = std::sync::Arc<std::sync::Mutex<Display>>;
 
+/// The row for a message between agents. `None` for a stop request, which is the control
+/// itself, not something anybody wrote.
+fn agent_row(m: &Value) -> Option<String> {
+    if m["topic"] == "abort" {
+        return None;
+    }
+    let from = super::strip_ansi_and_controls(
+        m["fromHandle"]
+            .as_str()
+            .or_else(|| m["fromId"].as_str())
+            .unwrap_or("peer"),
+        false,
+    );
+    let to = super::strip_ansi_and_controls(
+        m["to"].as_str().unwrap_or("coordinator"),
+        false,
+    );
+    let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
+    let (from, to) = (person(from), person(to));
+    let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
+    let preview = crate::session_picker::clipped_ellipsis(&text, 100);
+    Some(format!(
+        "   {} {} → {}: {}",
+        crate::canvas::accent("⇄"),
+        crate::canvas::bold_accent(&from),
+        crate::canvas::accent(&to),
+        crate::canvas::muted(&preview)
+    ))
+}
+
 pub(super) fn custom_entry(
     entry: &Value,
     commands: &crate::extensions::Commands,
@@ -44,6 +74,10 @@ pub(super) fn custom_entry(
             return commands
                 .render_custom(entry, expanded, width, output_pad)
                 .map(|s| renderer_text(&s));
+        }
+        // Saved, not live: the running turn has already drawn the row.
+        "custom_message" if entry["customType"] == "agent-message" => {
+            return agent_row(&entry["details"]);
         }
         "custom_message" if entry["display"] == true => {
             crate::session_message::project_with_sources(vec![entry])
@@ -161,9 +195,68 @@ fn status_of(raw: &str) -> Option<u16> {
     raw[3..].starts_with([':', ' ']).then(|| digits.parse().ok()).flatten()
 }
 
+/// The status and body of a server's failure, in the shapes the APIs report it.
+fn answered(raw: &str) -> (Option<u16>, String) {
+    if let Some(code) = status_of(raw) {
+        return (Some(code), raw[4..].trim_start().to_owned());
+    }
+    // "OpenAI API error (502): ..."
+    if let Some((_, tail)) = raw.split_once("API error (")
+        && let Some((code, body)) = tail.split_once("): ")
+    {
+        return (code.parse().ok(), body.to_owned());
+    }
+    // Google's envelope, possibly followed by the asked wait.
+    if raw.starts_with('{')
+        && let Ok(value) = json::parse(raw.lines().next().unwrap_or(raw))
+        && let Some(body) = value["error"]["message"].as_str()
+    {
+        return (value["error"]["code"].as_u16(), body.to_owned());
+    }
+    (None, raw.to_owned())
+}
+
+fn status_name(code: u16) -> &'static str {
+    match code {
+        403 => " Forbidden",
+        404 => " Not Found",
+        500 => " Internal Server Error",
+        502 => " Bad Gateway",
+        503 => " Service Unavailable",
+        504 => " Gateway Timeout",
+        529 => " Overloaded",
+        _ => "",
+    }
+}
+
+/// A duration in the largest unit that reads well, rounded up.
+fn duration(seconds: u64) -> String {
+    let (count, unit) = match seconds {
+        0..90 => (seconds, "second"),
+        90..3600 => (seconds.div_ceil(60), "minute"),
+        _ => (seconds.div_ceil(3600), "hour"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
+/// A server that was reached and then went quiet, with how long Typo waited.
+fn went_quiet(name: &str, lower: &str) -> Option<String> {
+    let (said, rest) = [
+        ("sent nothing for", "http provider idle timeout after "),
+        ("sent nothing for", "http response headers timed out after "),
+        ("did not finish its reply within", "provider request timed out after "),
+    ]
+    .into_iter()
+    .find_map(|(said, sign)| lower.split_once(sign).map(|(_, rest)| (said, rest)))?;
+    let ms: u64 = rest.split_once("ms")?.0.parse().ok()?;
+    Some(format!("{name} {said} {}. Try again, or choose another model with /model.", duration(ms.div_ceil(1000))))
+}
+
 fn is_transport(lower: &str) -> bool {
     // A credential command that fails or hangs is not the network: its own words say more.
     !lower.contains("credential command")
+        // Nor is a server that answered too slowly: it was reached.
+        && went_quiet("", lower).is_none()
         && ["curl: (", "could not resolve host", "could not resolve proxy", "connection refused", "failed to connect", "couldn't connect", "timed out"]
             .iter()
             .any(|sign| lower.contains(sign))
@@ -187,13 +280,25 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
     if let Some(text) = no_tools(raw, "This model") {
         return Some(text);
     }
+    if raw.contains("returned a web page instead of a reply") {
+        return Some(raw.to_owned());
+    }
+    if let Some(text) = went_quiet(name, &lower) {
+        return Some(text);
+    }
+    let wait = crate::retry::asked_wait(raw).map(duration);
+    let (code, body) = answered(raw);
+    let page = body.trim_start().starts_with('<');
     let text = match status {
         Some(401) => format!("{name} refused your key. Change it in /provider."),
         Some(403) if ["api key", "api_key", "unauthorized", "authentication"].iter().any(|s| lower.contains(s)) => {
             format!("{name} refused your key. Change it in /provider.")
         }
         Some(402) => format!("{name} needs credit on your account. Add some there, or choose another model with /model."),
-        Some(429) => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        Some(429) => match &wait {
+            Some(wait) => format!("{name} is limiting your requests and asks you to wait {wait}. Try again then, or choose another model with /model."),
+            None => format!("{name} is limiting your requests. Wait a minute, or choose another model with /model."),
+        },
         Some(404) if lower.contains("model") || lower.contains("no body") => no_model(),
         Some(400) if lower.contains("not a valid model") || lower.contains("model_not_found") => no_model(),
         None if lower.contains("stream ended without") => {
@@ -215,7 +320,26 @@ pub(crate) fn plain_error(raw: &str, endpoint: Option<&(String, String)>) -> Opt
             let at = if host.is_empty() { String::new() } else { format!(" ({host})") };
             format!("Could not reach {name}{at}. {first}, or change its address in /provider.")
         }
-        _ => return None,
+        _ => match code {
+            // The server's own few words are kept; a web page or a long dump is not.
+            Some(code @ 500..=599) => {
+                let detail = humanize_error_detail(body.lines().next().unwrap_or(""));
+                let detail = detail.trim_end_matches('.');
+                let detail = if page || detail.is_empty() || detail.len() > 160 || detail.contains("no body") {
+                    String::new()
+                } else {
+                    format!(" ({detail})")
+                };
+                let when = wait.map_or_else(|| "in a moment".to_owned(), |wait| format!("in {wait}"));
+                format!("{name} answered {code}{}{detail}. Try again {when}, or choose another model with /model.", status_name(code))
+            }
+            _ if page => {
+                let answered = code.map_or_else(String::new, |code| format!(" {code}{}", status_name(code)));
+                let next = if name == "FreePi" { "Check your connection, then try again." } else { "Check its address in /provider." };
+                format!("{name} answered{answered} with a web page instead of a reply. {next}")
+            }
+            _ => return None,
+        },
     };
     // Why the key was refused, when Typo knows.
     match raw.lines().find(|line| line.contains(crate::connection::LOOKS_LIKE_A_NAME)) {
@@ -232,7 +356,7 @@ pub(crate) fn session_save_error(raw: &str, session: &std::path::Path) -> Option
     // A read-only file, or a folder a new file cannot be made in.
     let locked = |path: &std::path::Path| path.metadata().is_ok_and(|m| m.permissions().readonly());
     let blocked = locked(session) || session.ancestors().skip(1).find(|p| p.exists()).is_some_and(|p| locked(p));
-    (raw.starts_with("Permission denied") && blocked).then(|| {
+    (raw.contains("Permission denied") && blocked).then(|| {
         format!("Could not save this session to {}: permission denied. Check that you can write to that file and its folder.", session.display())
     })
 }
@@ -262,6 +386,7 @@ pub(crate) fn retry_reason(raw: &str, endpoint: Option<&(String, String)>) -> St
     let name = endpoint.map_or("the provider", |(name, _)| name.as_str());
     match status_of(raw) {
         Some(429) => format!("{name} is limiting your requests"),
+        None if went_quiet(name, &raw.to_ascii_lowercase()).is_some() => format!("{name} sent nothing"),
         None if is_transport(&raw.to_ascii_lowercase()) => format!("Could not reach {name}"),
         None if raw.to_ascii_lowercase().contains("stream ended without") => format!("{name} sent an incomplete reply"),
         _ => format!("No answer from {name}"),
@@ -330,7 +455,7 @@ fn how_to_resend(text: String) -> String {
     }
 }
 
-fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Option<String> {
+fn message_status(message: &Value, endpoint: Option<&(String, String)>, box_free: bool) -> Option<String> {
     let endpoint = sent_to(message, endpoint);
     let endpoint = endpoint.as_ref();
     let detail = message["errorMessage"].as_str().filter(|s| !s.is_empty());
@@ -347,7 +472,7 @@ fn message_status(message: &Value, endpoint: Option<&(String, String)>) -> Optio
             let detail = detail.unwrap_or("Unknown error");
             Some(wrapped(&plain_saved_error(message, endpoint).map_or_else(
                 || format!("Error: {}", printable(&humanize_error_detail(detail))),
-                |text| printable(&how_to_resend(text)),
+                |text| printable(&if box_free { how_to_resend(text) } else { text }),
             )))
         }
         _ => None,
@@ -713,7 +838,7 @@ fn group_rows(runs: &Value) -> Vec<String> {
                 .map_or_else(String::new, |ms| format!(" · {}", super::tasks::clock(ms)));
             let said = run["preview"].as_str().or_else(|| run["error"].as_str()).unwrap_or("");
             // All of it on one row: a first line like "Done. Output:" says nothing.
-            let said = said.replace("```", " ").replace("**", "");
+            let said = super::markdown::without_bold(said).replace("```", " ");
             let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
             super::strip_ansi_and_controls(&format!("{mark} {who}{time} · {said}"), false)
         })
@@ -764,6 +889,7 @@ pub(crate) fn render_subagent_card(
                     (None, Some("completed")) => format!("{who} finished in the background · /panel"),
                     (None, Some("failed" | "aborted")) => format!("{who} stopped before it finished · /panel"),
                     (None, Some("cut off")) => format!("{who}: {}", crate::subagent::STOPPED_AT_CLOSE),
+                    (None, Some("switched")) => format!("{who}: {}", crate::subagent::STOPPED_AT_SWITCH),
                     (None, Some("prior")) => format!("{who} was started in a prior session"),
                     (None, _) => format!("{who} is running in the background · /panel"),
                 };
@@ -1956,7 +2082,9 @@ fn bash_block(message: &Value, expanded: bool, width: usize) -> String {
     let hidden = if expanded { 0 } else { lines.len().saturating_sub(COLLAPSED_LINES) };
     let body_width = width.saturating_sub(5).max(20);
     if hidden > 0 {
-        rows.push(crate::canvas::dim(&format!("   … {hidden} earlier lines")));
+        // Cut output keeps only its end, so what is left cannot be counted.
+        let count = if message["truncated"] == true { String::new() } else { format!("{hidden} ") };
+        rows.push(crate::canvas::dim(&format!("   … {count}earlier lines")));
     }
     for line in &lines[hidden..] {
         let line = printable(line);
@@ -2528,7 +2656,7 @@ fn saved_with_tool_mode(
                 }
             }
             // Pi paints the status in the error colour after a blank row.
-            lines.extend(message_status(message, display.endpoint.as_ref()).map(|status| {
+            lines.extend(message_status(message, display.endpoint.as_ref(), true).map(|status| {
                 format!("\n{}", markdown.add_margin(&markdown.paint("error", &status)))
             }));
             (!lines.is_empty()).then(|| (false, lines.join("\n")))
@@ -2608,6 +2736,7 @@ fn saved_with_tool_mode(
                                     let state = match records.iter().find(|r| r.id == id) {
                                         None => "prior",
                                         Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_CLOSE) => "cut off",
+                                        Some(r) if r.error.as_deref() == Some(crate::subagent::STOPPED_AT_SWITCH) => "switched",
                                         Some(r) => r.status.as_str(),
                                     };
                                     live_details["started"][index]["state"] = state.into();
@@ -2714,6 +2843,21 @@ struct StreamText {
     thinking: bool,
     /// A second block of the same run of reasoning: no new heading.
     continuation: bool,
+    /// The terminal width `displayed` was laid out for.
+    width: usize,
+    /// Outside the viewport, `displayed` up to this byte is not drawn again: the window's
+    /// width changed since, or those rows may have scrolled away.
+    settled: usize,
+}
+
+/// How many rows of the message box and the lines above it are on screen outside the
+/// viewport. The editor sets it with each draw; the render thread reads it.
+pub(crate) static BOX_ROWS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many rows above the message box are surely still on screen. A few are left out,
+/// as the box may grow before the rows are drawn again.
+fn rows_in_reach(height: usize) -> usize {
+    height.saturating_sub(BOX_ROWS.load(std::sync::atomic::Ordering::Relaxed) + 3)
 }
 
 impl StreamText {
@@ -2726,60 +2870,194 @@ impl StreamText {
         if self.source.is_empty() || (streaming && self.source.len() == self.painted_len) {
             return Ok(());
         }
-        let text = self.source.trim();
+        let mut text = self.source.trim();
+        let (width, height) = super::terminal_dimensions();
+        let reach = (!VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)).then(|| rows_in_reach(height));
+        // A table is laid out again with every row, and rows that scrolled off cannot
+        // be redrawn: outside the viewport, a long one is printed once, when it ends.
+        let mut held = None;
+        if let Some(reach) = reach.filter(|_| streaming) {
+            // The prompt box below takes rows of the screen too.
+            let room = height.saturating_sub(10).min(reach).max(3);
+            let open = !self.source.trim_end_matches(' ').ends_with('\n');
+            if let Some(start) = trailing_table(text, open)
+                && markdown.render(&text[start..], width, "assistant", true).lines().count() > room
+            {
+                let rows = text[start..].lines().count().saturating_sub(2);
+                text = held
+                    .insert(format!("{}\n\nWriting a table, {rows} rows so far…", text[..start].trim_end()))
+                    .trim_start();
+            }
+        }
         let rendered = if self.thinking {
             thinking_text(markdown, text, self.continuation, streaming)
         } else {
-            markdown.render(text, super::terminal_width(), "assistant", streaming)
+            markdown.render(text, width, "assistant", streaming)
         };
-        let next = crate::width::normalize_terminal_text(&rendered).into_owned();
+        let mut next = crate::width::normalize_terminal_text(&rendered).into_owned();
+        // Not ended, so it shows above the message box until the table replaces it.
+        if held.is_some() {
+            next.truncate(next.trim_end_matches('\n').len());
+        }
         self.painted_len = self.source.len();
         self.painted_at = Some(std::time::Instant::now());
+        self.show(next, width, reach, out)
+    }
+
+    /// Bring the screen from `displayed` to `next`. `reach` is how many rows can be drawn
+    /// again, or `None` in the viewport, which keeps every row. What is above them stays as it
+    /// is, and `next` goes on after its last word: no words are lost or said twice.
+    fn show(&mut self, next: String, width: usize, reach: Option<usize>, out: &mut impl Write) -> io::Result<()> {
+        let resized = self.width != 0 && self.width != width;
+        self.width = width;
         if let Some(added) = next.strip_prefix(&self.displayed) {
             out.write_all(added.as_bytes())?;
-        } else {
-            let common_rows = self
-                .displayed
-                .split_inclusive('\n')
-                .zip(next.split_inclusive('\n'))
-                .take_while(|(old, new)| old == new && old.ends_with('\n'))
-                .map(|(old, _)| old.len())
-                .sum::<usize>();
-            let rows_up = self.displayed[common_rows..]
-                .bytes()
-                .filter(|&c| c == b'\n')
-                .count();
-            let replacement = &next[common_rows..];
-            // Old rows may have scrolled off-screen while a long block streamed. The
-            // fullscreen viewport keeps every row, so it can rewrite all of them; a
-            // width change re-wraps old rows, so capping there leaves stale rows.
-            let (rows_up, replacement) = {
-                let height = super::terminal_dimensions().1;
-                let reachable = if VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
-                    rows_up
-                } else {
-                    rows_up.min(height - 1)
-                };
-                let skip = rows_up - reachable;
-                let start = if skip == 0 {
-                    0
-                } else {
-                    replacement
-                        .match_indices('\n')
-                        .nth(skip - 1)
-                        .map_or(replacement.len(), |(pos, _)| pos + 1)
-                };
-                (reachable, &replacement[start..])
-            };
-            write!(out, "\r")?;
-            if rows_up > 0 {
-                write!(out, "\x1b[{rows_up}A")?;
+            self.displayed = next;
+            return Ok(());
+        }
+        let same = self
+            .displayed
+            .split_inclusive('\n')
+            .zip(next.split_inclusive('\n'))
+            .take_while(|(old, new)| old == new && old.ends_with('\n'))
+            .map(|(old, _)| old.len())
+            .sum::<usize>();
+        let from = match reach {
+            None => same,
+            Some(reach) => {
+                // The terminal wrapped its rows by itself, so none of them can be counted.
+                let reach = if resized { 0 } else { reach };
+                let first = self.displayed.rmatch_indices('\n').nth(reach).map_or(0, |(at, _)| at + 1);
+                same.max(first).max(self.settled)
             }
-            write!(out, "\x1b[J{replacement}")?;
+        };
+        let rows_up = self.displayed[from..].bytes().filter(|&c| c == b'\n').count();
+        write!(out, "\r")?;
+        if rows_up > 0 {
+            write!(out, "\x1b[{rows_up}A")?;
+        }
+        if from == same {
+            write!(out, "\x1b[J{}", &next[same..])?;
+        } else {
+            self.settled = after_words(&self.displayed[..from], &next);
+            write!(out, "\x1b[J{}", rest_of(&next, self.settled))?;
         }
         self.displayed = next;
         Ok(())
     }
+}
+
+/// The letters of `text`, each with the byte after it. Spaces, line breaks, styles and the
+/// lines of tables and quotes change with the width, so they do not count.
+fn letters(text: &str) -> Vec<(char, usize)> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(c) = text[at..].chars().next() {
+        if let Some(end) = crate::width::control_end(text.as_bytes(), at) {
+            at = end;
+            continue;
+        }
+        at += c.len_utf8();
+        if !filler(c) {
+            out.push((c, at));
+        }
+    }
+    out
+}
+
+fn filler(c: char) -> bool {
+    c.is_whitespace() || ('\u{2500}'..='\u{257f}').contains(&c)
+}
+
+/// Where `next` goes on after the words of `before`, an earlier layout of its start.
+fn after_words(before: &str, next: &str) -> usize {
+    if next.starts_with(before) {
+        return before.len();
+    }
+    let (old, new) = (letters(before), letters(next));
+    let same = old.iter().zip(&new).take_while(|(a, b)| a.0 == b.0).count();
+    let mut count = same;
+    // Text further up changed, such as a formula that is now complete: look for the last words.
+    const WORDS: usize = 24;
+    if same < old.len()
+        && let Some(last) = old.len().checked_sub(WORDS).map(|from| &old[from..])
+        && let Some(at) = new
+            .windows(WORDS)
+            .enumerate()
+            .filter(|(_, words)| words.iter().zip(last).all(|(a, b)| a.0 == b.0))
+            .map(|(at, _)| at + WORDS)
+            .min_by_key(|at| at.abs_diff(old.len()))
+    {
+        count = at;
+    }
+    let mut at = count.checked_sub(1).map_or(0, |last| new[last].1);
+    // As many line breaks as `before` ends with are on screen already.
+    let tail = &before[old.last().map_or(0, |last| last.1)..];
+    let ends = tail.matches('\n').count().max(1);
+    // So are its upright lines, which text may hold too.
+    let mut lines = tail.matches(['│', '┃']).count();
+    let mut breaks = 0;
+    let mut look = at;
+    while breaks < ends && let Some(c) = next[look..].chars().next() {
+        if let Some(end) = crate::width::control_end(next.as_bytes(), look) {
+            look = end;
+            continue;
+        }
+        let line = matches!(c, '│' | '┃');
+        if !filler(c) || (line && lines == 0) {
+            if breaks == 0 {
+                at = look;
+            }
+            break;
+        }
+        lines -= usize::from(line);
+        look += c.len_utf8();
+        if c == '\n' {
+            breaks += 1;
+            at = look;
+        }
+    }
+    at
+}
+
+/// `text` from `at` on. In the middle of a row, it starts a row of its own with the same
+/// margin and styles. A table row cannot be split, so it is shown whole.
+fn rest_of(text: &str, at: usize) -> String {
+    let start = text[..at].rfind('\n').map_or(0, |line| line + 1);
+    let head = &text[start..at];
+    let row = &text[start..text[at..].find('\n').map_or(text.len(), |end| at + end)];
+    let Some(&(first, end)) = letters(head).first() else { return text[start..].to_owned() };
+    if in_table(&text[..start], row) {
+        return text[start..].to_owned();
+    }
+    let margin = &head[..end - first.len_utf8()];
+    let styles: String = styles().find_iter(&head[margin.len()..]).map(|style| style.as_str()).collect();
+    format!("{margin}{styles}{}", &text[at..])
+}
+
+/// Whether `row` belongs to a drawn table: it has the table's side lines, and so has every row
+/// of `above` up to one of the table's cross lines. Text can hold such characters as well.
+fn in_table(above: &str, row: &str) -> bool {
+    let plain = |row: &str| styles().replace_all(row, "").trim().to_owned();
+    let sides = |row: &String| row.starts_with('│') && row.ends_with('│');
+    sides(&plain(row))
+        && above.lines().rev().map(plain).find(|row| !sides(row)).is_some_and(|row| row.contains(['┌', '├']))
+}
+
+/// Where the table that `text` ends in starts, if it ends in one. While its last line is
+/// `open`, that line can be a new row of which the first `|` has not arrived.
+fn trailing_table(text: &str, open: bool) -> Option<usize> {
+    let mut start = text.len();
+    let new_row = open && text.lines().last().is_some_and(|line| !line.contains('|'));
+    for (at, line) in text.split_inclusive('\n').rev().enumerate() {
+        if !line.contains('|') && !(new_row && at == 0) {
+            break;
+        }
+        start -= line.len();
+    }
+    let table = &text[start..];
+    let delimiter = |l: &str| l.contains('-') && l.chars().all(|c| "|-: \t\r".contains(c));
+    (!new_row && table.trim_start().starts_with('|') || table.lines().nth(1).is_some_and(delimiter)).then_some(start)
 }
 
 /// What a stretch of the transcript is. One blank row goes where it changes, so
@@ -2852,6 +3130,9 @@ pub(crate) struct Live {
     pub(crate) show_cache_miss_notices: bool,
     pub(crate) show_response_stats: bool,
     stream: StreamText,
+    /// The reasoning on screen just above the reply being streamed, and its content
+    /// index: some providers send the rest of it after the reply has started.
+    above: Option<(usize, StreamText)>,
     seen: HashSet<usize>,
     last: Option<(usize, bool)>,
     partial: Option<(String, usize, bool)>,
@@ -2876,6 +3157,10 @@ pub(crate) struct Live {
     retries: u32,
     /// Why it is being tried again.
     retry_error: String,
+    /// The message box is not empty, so a failure does not point at ↑.
+    pub(crate) box_taken: bool,
+    /// A failure just said that ↑ brings the message back.
+    pub(crate) resend_offered: bool,
 }
 
 impl Live {
@@ -2890,6 +3175,33 @@ impl Live {
         }
         Ok(())
     }
+    /// Append to the reasoning above the streaming reply and draw both again.
+    fn add_above(&mut self, index: usize, delta: &str, out: &mut impl Write) -> io::Result<()> {
+        let Some((at, above)) = &mut self.above else { return Ok(()) };
+        if *at != index {
+            return Ok(());
+        }
+        let rows = |shown: &str| shown.matches('\n').count();
+        // The blank row between the two blocks takes two line breaks.
+        let up = rows(&above.displayed) + 2 + rows(&self.stream.displayed);
+        crate::unicode::push_joined(&mut above.source, delta);
+        // Rows that scrolled away can only be drawn again where the viewport keeps them.
+        let (width, height) = super::terminal_dimensions();
+        if !VIEWPORT_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+            && (up > rows_in_reach(height) || [&*above, &self.stream].iter().any(|text| text.settled > 0 || text.width != width))
+        {
+            return Ok(());
+        }
+        write!(out, "\r\x1b[{up}A\x1b[J")?;
+        above.displayed.clear();
+        above.painted_len = 0;
+        above.paint(&self.markdown, out, false)?;
+        write!(out, "\n\n")?;
+        self.stream.displayed.clear();
+        self.stream.painted_len = 0;
+        self.stream.paint(&self.markdown, out, true)
+    }
+
     fn gap(&mut self, next: Block, out: &mut impl std::io::Write) -> std::io::Result<()> {
         if self.block.is_some_and(|last| last != next) {
             writeln!(out)?;
@@ -3049,6 +3361,7 @@ impl Live {
             writeln!(out)?;
             self.stream = StreamText::default();
             self.last = None;
+            self.above = None;
         }
         Ok(())
     }
@@ -3077,8 +3390,8 @@ impl Live {
         if kind == "entry_appended" || (kind == "extension_ui_request" && event["method"] == "notify") {
             self.finish_stream(&mut out)?;
         }
-        if fullscreen && kind == "extension_ui_request" && event["method"] == "notify" {
-            super::keep_command_notice(event["message"].as_str().unwrap_or(""));
+        if kind == "extension_ui_request" && event["method"] == "notify" {
+            super::keep_notice_between_turns(fullscreen, event["message"].as_str().unwrap_or(""));
         }
         if kind == "compaction_end" {
             self.goes_on = event["willRetry"] == true;
@@ -3104,6 +3417,13 @@ impl Live {
             "auto_retry_start" => {
                 self.retries = event["attempt"].as_u64().unwrap_or(0) as u32;
                 self.retry_error = event["errorMessage"].as_str().unwrap_or("").to_owned();
+                // Without this the next attempt reads as the model repeating itself.
+                if !self.seen.is_empty() {
+                    self.seen.clear();
+                    let line = format!("Reply broke off. Trying again ({} of {}).", self.retries, event["maxAttempts"].as_u64().unwrap_or(0));
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&self.markdown.add_margin(&self.markdown.paint("dim", &line))))?;
+                    out.flush()?;
+                }
             }
             "auto_retry_end" => self.retries = 0,
             _ => {}
@@ -3123,10 +3443,15 @@ impl Live {
                 .unwrap_or("Unknown error");
             // Esc while waiting to try again is not a failure to report.
             let cancelled = detail == "Retry cancelled";
-            let stopped = cancelled.then(|| "Stopped trying. Press ↑ to send your message again.".to_owned());
-            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(how_to_resend)).unwrap_or_else(|| {
+            let box_free = !self.box_taken;
+            let stopped = cancelled.then(|| {
+                if box_free { "Stopped trying. Press ↑ to send your message again." } else { "Stopped trying." }.to_owned()
+            });
+            let resend = |text| if box_free { how_to_resend(text) } else { text };
+            let text = stopped.or_else(|| plain_error(detail, display.endpoint.as_ref()).map(resend)).unwrap_or_else(|| {
                 format!("Error: Retry failed after {attempt} attempts: {}", humanize_error_detail(detail))
             });
+            self.resend_offered |= text.contains('↑');
             let clean = printable(&text);
             writeln!(
                 out,
@@ -3226,6 +3551,7 @@ impl Live {
             }
             "message_start" if event["message"]["role"] == "assistant" => {
                 self.stream = StreamText::default();
+                self.above = None;
                 self.seen.clear();
                 self.last = None;
                 self.shown_error = None;
@@ -3237,12 +3563,21 @@ impl Live {
                     && let Some(delta) = update["delta"].as_str().filter(|s| !s.is_empty())
                 {
                     let index = update["contentIndex"].as_usize().unwrap_or(0);
+                    // Late reasoning must not cut the reply in two: it goes into the block
+                    // above, or is left for `message_end`.
+                    if thinking && self.last.is_some_and(|(i, was_thinking)| !was_thinking && index < i) {
+                        self.add_above(index, delta, &mut out)?;
+                        return Ok(());
+                    }
                     let first = self.seen.insert(index);
                     let previous = self.last.replace((index, thinking));
                     let block = if thinking { Block::Thinking } else { Block::Text };
                     if previous.is_some_and(|(i, _)| i != index) {
                         self.stream.paint(&self.markdown, &mut out, false)?;
-                        self.stream = StreamText::default();
+                        let done = std::mem::take(&mut self.stream);
+                        self.above = previous
+                            .filter(|&(_, was_thinking)| was_thinking && !thinking && !done.source.is_empty())
+                            .map(|(i, _)| (i, done));
                     }
                     let continuation = thinking
                         && previous.is_some_and(|(i, was_thinking)| {
@@ -3297,6 +3632,7 @@ impl Live {
                 let message = &event["message"];
                 self.stream.paint(&self.markdown, &mut out, false)?;
                 self.stream = StreamText::default();
+                self.above = None;
                 if self.last.take().is_some() {
                     writeln!(out)?;
                 }
@@ -3338,7 +3674,8 @@ impl Live {
                 let retrying = message["stopReason"] == "error"
                     && self.retries < display.attempts
                     && crate::retry::retryable(message["errorMessage"].as_str().unwrap_or(""));
-                if let Some(status) = message_status(message, display.endpoint.as_ref()).filter(|_| !retrying) {
+                if let Some(status) = message_status(message, display.endpoint.as_ref(), !self.box_taken).filter(|_| !retrying) {
+                    self.resend_offered |= status.contains('↑');
                     writeln!(
                         out,
                         "\n{}",
@@ -3492,32 +3829,10 @@ impl Live {
                 }
                 }
             }
-            // Stop requests are the control itself, not something anybody wrote.
-            "agent_message" if event["message"]["topic"] != "abort" => {
-                let m = &event["message"];
-                let from = super::strip_ansi_and_controls(
-                    m["fromHandle"]
-                        .as_str()
-                        .or_else(|| m["fromId"].as_str())
-                        .unwrap_or("peer"),
-                    false,
-                );
-                let to = super::strip_ansi_and_controls(
-                    m["to"].as_str().unwrap_or("coordinator"),
-                    false,
-                );
-                let person = |who: String| if who == "coordinator" { "main agent".to_owned() } else { who };
-                let (from, to) = (person(from), person(to));
-                let text = super::strip_ansi_and_controls(m["text"].as_str().unwrap_or(""), false);
-                let preview = crate::session_picker::clipped_ellipsis(&text, 100);
-                let line = format!(
-                    "   {} {} → {}: {}",
-                    crate::canvas::accent("⇄"),
-                    crate::canvas::bold_accent(&from),
-                    crate::canvas::accent(&to),
-                    crate::canvas::muted(&preview)
-                );
-                writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+            "agent_message" => {
+                if let Some(line) = agent_row(&event["message"]) {
+                    writeln!(out, "{}", crate::width::normalize_terminal_text(&line))?;
+                }
             }
             "tool_execution_start" if generic_tool && event["toolName"] == "subagent" => {
                 let header = render_subagent_launch(&event["args"], super::terminal_width());
@@ -3682,6 +3997,25 @@ mod tests {
     use super::{Display, Images, Live, saved, saved_with_tool_mode, tool_result};
 
     #[test]
+    fn a_saved_agent_message_is_drawn_as_the_agents() {
+        let entry = json::object! {type:"custom_message",customType:"agent-message",display:false,
+            content:"[Agent message from scout (msg_id=1)]\nwhich fruit?",
+            details:{fromHandle:"scout",to:"coordinator",text:"which fruit?"}};
+        let shown = super::custom_entry(&entry, &Default::default(), false, 1, &Default::default()).unwrap();
+        assert!(shown.contains("scout") && shown.contains("main agent") && shown.contains("which fruit?"), "{shown:?}");
+        assert!(!shown.contains("msg_id"), "{shown:?}");
+    }
+
+    #[test]
+    fn cut_command_output_gives_no_count_of_earlier_lines() {
+        let mut message = json::object! {command:"yes",output:"y\n".repeat(100),truncated:true};
+        let cut = super::bash_block(&message, false, 80);
+        assert!(cut.contains("… earlier lines"), "{cut}");
+        message["truncated"] = false.into();
+        assert!(!super::bash_block(&message, false, 80).contains("… earlier lines"));
+    }
+
+    #[test]
     fn a_build_run_by_the_user_is_reported_for_a_person() {
         let run = |id: &str, agent: &str, said: &str| json::object! {subagentId: id, name: id, agent: agent, status: "completed", preview: said};
         let details = json::object! {
@@ -3698,6 +4032,15 @@ mod tests {
         let card = super::render_bus_tool_result("workflow", &details, false, "", false, 80).unwrap();
         assert!(card.contains('╭') && card.contains("reviewer") && card.contains("accepted after 1 review"), "{card}");
         assert!(super::render_bus_tool_result("workflow", &json::object! {count: 1}, false, "", false, 80).is_none());
+    }
+
+    #[test]
+    fn an_agents_line_keeps_the_stars_of_its_code() {
+        let said = |text: &str| super::group_rows(&json::array![{subagentId: "sa-1", agent: "worker", status: "completed", preview: text}]).remove(0);
+        for code in ["added `return a ** b`", "takes **kwargs and `**/*.rs`", "2**3 and 4**5"] {
+            assert!(said(code).ends_with(code), "{}", said(code));
+        }
+        assert!(said("**Done.** All `**x` pass").ends_with("Done. All `**x` pass"));
     }
 
     #[test]
@@ -4079,6 +4422,23 @@ mod tests {
     }
 
     #[test]
+    fn late_reasoning_does_not_cut_the_reply_in_two() {
+        let mut live = Live::default();
+        let mut output = Vec::new();
+        for (kind, index, delta) in [("thinking", 0, "Simple. Just reply"), ("text", 1, "water"), ("thinking", 0, " with the word."), ("text", 1, "melon")] {
+            let event = object! {"type":"message_update",assistantMessageEvent:{"type":format!("{kind}_delta"),contentIndex:index,delta:delta}};
+            live.render(&event, true, false, &Display::default(), &mut output).unwrap();
+        }
+        let message = object! {role:"assistant",content:[{"type":"thinking",thinking:"Simple. Just reply with the word."},{"type":"text",text:"watermelon"}]};
+        live.render(&object! {"type":"message_end",message:message}, true, false, &Display::default(), &mut output).unwrap();
+        let output = String::from_utf8(output).unwrap();
+        // Everything after the last erase is what stays on screen.
+        let kept = crate::interactive::strip_ansi_and_controls(output.rsplit_once("\x1b[J").unwrap().1, true);
+        assert!(kept.contains("Just reply with the word.") && kept.contains("watermelon"), "{kept:?}");
+        assert_eq!(kept.matches("Thinking").count(), 1, "{kept:?}");
+    }
+
+    #[test]
     fn streamed_rows_always_keep_their_margin() {
         let text = "End-to-end works: server boots, persists to JSON, balances/settlements are correct (Bob owes Ana $15.00), static files serve, traversal blocked, no leftover temp files. Let me clean up the smoke-test data dir and now run the reviewer subagent as requested.";
         let markdown = super::super::markdown::Markdown::with_styles(true);
@@ -4215,6 +4575,36 @@ mod renderer_text_tests {
     use crate::interactive::markdown::Markdown;
 
     #[test]
+    fn a_long_unfinished_table_waits_for_its_end_outside_the_viewport() {
+        let markdown = Markdown::with_styles(false);
+        let mut table = "| No | Animal |\n|----|--------|\n".to_owned();
+        for n in 1..=200 {
+            table.push_str(&format!("| {n} | ox |\n"));
+        }
+        let mut stream = StreamText { source: format!("Here:\n\n{table}"), ..Default::default() };
+        let mut out = Vec::new();
+        stream.paint(&markdown, &mut out, true).unwrap();
+        let shown = String::from_utf8(std::mem::take(&mut out)).unwrap();
+        assert!(shown.contains("Writing a table, 200 rows so far") && !shown.contains("ox"), "{shown}");
+        assert!(!shown.ends_with('\n'), "an ended line is printed and stays above the table: {shown:?}");
+        stream.paint(&markdown, &mut out, false).unwrap();
+        let shown = String::from_utf8(out).unwrap();
+        assert!(shown.contains("No") && shown.contains("200") && !shown.contains("Writing a table"), "{shown}");
+        // A table in prose is left alone.
+        assert_eq!(super::trailing_table("a | b is a choice", true), None);
+        // A new row without its first `|` is still the table; text after it is shown at once.
+        let rows = format!("No | Animal\n---|---\n{}", "1 | ox\n".repeat(200));
+        for (end, held) in [("20", true), ("", true), ("20\n", false), ("\nSo", false)] {
+            let mut stream = StreamText { source: format!("{rows}{end}"), ..Default::default() };
+            let mut out = Vec::new();
+            stream.paint(&markdown, &mut out, true).unwrap();
+            let shown = String::from_utf8(out).unwrap();
+            assert_eq!((shown.contains("Writing a table"), shown.contains("ox")), (held, !held), "{end:?}: {shown}");
+        }
+        assert_eq!(super::trailing_table("| not a table\nsome text", true), None);
+    }
+
+    #[test]
     fn streamed_markdown_normalizes_tabs_and_thai_lao_am() {
         let mut stream = StreamText {
             source: "OUT\tA ຳ".to_owned(),
@@ -4269,6 +4659,76 @@ mod renderer_text_tests {
             assert_eq!(rows[3..], expected, "round {round}");
         }
         super::VIEWPORT_ACTIVE.store(false, Relaxed);
+    }
+
+    /// Outside the viewport, rows that scrolled away or were wrapped by the terminal stay as
+    /// they are: a reply streamed while the window is resized still says each word once.
+    #[test]
+    fn a_reply_longer_than_a_resized_window_is_shown_once() {
+        let numbers: String = (1001..1300).map(|n| format!("n{n} ")).collect();
+        let code: String = (0..30).map(|n| format!("    line{n} = [a{n}, b{n}]\n")).collect();
+        let bars: String = (1..200).map(|n| format!("m{n}. │ ")).collect();
+        let table = "| One | Two |\n|---|---|\n| first cell | second cell |\n";
+        let text = format!("Now **bold {numbers}** and `code`:\n\n```\n{code}```\n\n{table}\n1. {numbers}\n2. end\n\n{bars}");
+        let letters = |text: &str| super::letters(text).iter().map(|letter| letter.0).collect::<String>();
+        let mut seed = 7usize;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345) & 0x7fff_ffff;
+            (seed >> 8) % n
+        };
+        for round in 0..60 {
+            let markdown = Markdown::with_styles(true);
+            let mut stream = StreamText::default();
+            let (mut pending, mut rows) = (Vec::new(), Vec::new());
+            let (mut at, mut width) = (0, 80);
+            while at < text.len() {
+                at = (at + 1 + random(200)).min(text.len());
+                at = (at..).find(|at| text.is_char_boundary(*at)).unwrap();
+                if random(4) == 0 {
+                    width = [44, 60, 80, 100][random(4)];
+                }
+                let next = markdown.render(&text[..at], width, "assistant", at < text.len());
+                stream.show(next, width, Some(5), &mut pending).unwrap();
+                let rewind = crate::turn_input::apply_progress_rewrites(&mut pending);
+                assert!(rewind <= 5, "round {round}: {rewind} rows up");
+                rows.truncate(rows.len() - rewind);
+                let end = pending.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+                let done: Vec<u8> = pending.drain(..end).collect();
+                rows.extend(String::from_utf8(done).unwrap().lines().map(str::to_owned));
+            }
+            rows.push(String::from_utf8(pending).unwrap());
+            let shown = letters(&rows.join("\n"));
+            for n in 1001..1300 {
+                assert_eq!(shown.matches(&format!("n{n}")).count(), 2, "round {round}: n{n} in {shown}");
+            }
+            for n in 1..200 {
+                assert_eq!(shown.matches(&format!("m{n}.")).count(), 1, "round {round}: m{n} in {shown}");
+            }
+            for n in 0..30 {
+                assert_eq!(shown.matches(&format!("line{n}=[a{n},b{n}]")).count(), 1, "round {round}: line {n} in {shown}");
+            }
+            assert_eq!(shown.matches("secondcell").count(), 1, "round {round}: {shown}");
+        }
+    }
+
+    #[test]
+    fn a_new_layout_goes_on_after_the_words_already_shown() {
+        let on = |before: &str, next: &str| super::rest_of(next, super::after_words(before, next));
+        assert_eq!(on(" one two\n three\n", " one two three four\n five"), " four\n five");
+        assert_eq!(on(" one\n\n", " one\n\n two"), " two");
+        // A finished formula further up is shorter than what was shown.
+        let long = "the quick brown fox jumps over the lazy dog";
+        assert_eq!(on(&format!(" \\frac{{a}}{{b}} {long}\n"), &format!(" a/b {long} again")), " again");
+        // Nothing to hold on to: rather say it again than lose it.
+        assert_eq!(on(" \\sum x\n", " total of x"), " total of x");
+        // Styles go on, and a table row is shown whole.
+        assert_eq!(on(" \x1b[1mbig\n", " \x1b[1mbig words\x1b[22m"), " \x1b[1mwords\x1b[22m");
+        assert_eq!(on("┌─────┐\n│ one │\n", "┌─────────┐\n│ one two │\n"), "│ one two │\n");
+        // The same character in text is neither a table nor lost.
+        assert_eq!(on(" alpha beta\n", " alpha beta gamma │ delta"), " gamma │ delta");
+        assert_eq!(on(" alpha\n", " alpha │ beta"), " │ beta");
+        assert_eq!(on(" alpha │\n", " alpha │ beta"), " beta");
+        assert_eq!(on(" │ alpha\n", " │ alpha │ beta │"), " │ │ beta │");
     }
 
     /// A width change re-wraps rows already shown. In the viewport every changed row
@@ -4752,10 +5212,10 @@ mod saved_blocks_tests {
             "Acme stopped before finishing its reply. Try again, or choose another model with /model."
         );
         assert_eq!(retry_reason("Stream ended without finish_reason", Some(&local)), "Acme sent an incomplete reply");
-        assert_eq!(plain_error("500: boom", Some(&groq)), None);
+        assert_eq!(plain_error("400: boom", Some(&groq)), None);
         let refused = json::object! {role:"assistant",provider:"openai",stopReason:"error",errorMessage:"curl: (7) refused"};
         assert_eq!(
-            super::message_status(&refused, Some(&local)).unwrap().replace('\n', " "),
+            super::message_status(&refused, Some(&local), true).unwrap().replace('\n', " "),
             "Could not reach OpenAI. Check its address in /provider. Press ↑ to send your message again."
         );
         assert_eq!(
@@ -4767,6 +5227,35 @@ mod saved_blocks_tests {
         assert!(!super::retried(&refused, None));
         assert_eq!(plain_error("401: expired", None), None);
         assert_eq!(retry_reason("curl: (7) refused", Some(&local)), "Could not reach Acme");
+        // With something else in the box, ↑ would only move the cursor.
+        assert!(!super::message_status(&refused, Some(&local), false).unwrap().contains('↑'));
+    }
+
+    #[test]
+    fn a_failing_server_is_one_plain_sentence() {
+        let acme = ("Acme".to_owned(), "http://127.0.0.1:9999/v1".to_owned());
+        let said = |raw: &str| plain_error(raw, Some(&acme)).unwrap();
+        for raw in ["502 <!DOCTYPE html>\n<html><body>nginx</body></html>", "OpenAI API error (502): <html>\n</html>"] {
+            assert_eq!(said(raw), "Acme answered 502 Bad Gateway. Try again in a moment, or choose another model with /model.");
+        }
+        assert_eq!(said("500: {\"message\":\"out of memory\"}"), "Acme answered 500 Internal Server Error (out of memory). Try again in a moment, or choose another model with /model.");
+        assert_eq!(said("404 <html></html>"), "Acme answered 404 Not Found with a web page instead of a reply. Check its address in /provider.");
+        assert_eq!(said("429: slow\nThe server asked to wait 3600 seconds, longer than Typo waits."), "Acme is limiting your requests and asks you to wait 1 hour. Try again then, or choose another model with /model.");
+        for raw in ["HTTP provider idle timeout after 300000ms", "HTTP response headers timed out after 300000ms"] {
+            assert_eq!(said(raw), "Acme sent nothing for 5 minutes. Try again, or choose another model with /model.");
+            assert_eq!(retry_reason(raw, Some(&acme)), "Acme sent nothing");
+        }
+        // The session file's path comes before the reason.
+        let dir = std::env::temp_dir().join(format!("typo-locked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.jsonl");
+        std::fs::write(&file, "").unwrap();
+        let mut locked = std::fs::metadata(&file).unwrap().permissions();
+        locked.set_readonly(true);
+        std::fs::set_permissions(&file, locked).unwrap();
+        let raw = format!("{}: Permission denied (os error 13)", file.display());
+        assert!(super::session_save_error(&raw, &file).unwrap().starts_with("Could not save this session to "));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

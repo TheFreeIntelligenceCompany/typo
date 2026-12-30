@@ -280,7 +280,7 @@ impl Agent {
         let scope = self.guide_scope().ok_or("Missing guide session")?;
         let args = object! {id:name};
         if let Some(reason) =
-            self.check_tool_permission(skill_lookup::NAME, &args, &sink.cancel, None, false)?
+            self.check_tool_permission(skill_lookup::NAME, &args, &sink.cancel, None, false, sink)?
         {
             return Err(reason.into());
         }

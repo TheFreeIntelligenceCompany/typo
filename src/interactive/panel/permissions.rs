@@ -16,6 +16,20 @@ fn rule_text(rule: &PermissionRule) -> String {
     }
 }
 
+/// Beside a mode's name: what it means, or that this project's files choose it.
+fn mode_note(policy: &PermissionPolicy, mode: PermissionMode, classifier: bool) -> String {
+    if policy.project_mode == Some(mode) && mode != PermissionMode::Unrestricted {
+        return "set by this project".to_owned();
+    }
+    mode.about(classifier).to_owned()
+}
+
+/// Why a new run here may not start in the mode that was saved.
+fn project_line(policy: &PermissionPolicy) -> Option<Line> {
+    let mode = policy.project_mode.filter(|mode| *mode != PermissionMode::Unrestricted)?;
+    Some(plain(format!("This project's files start Typo in {} or a stricter mode, also when you saved another one.", mode.named())))
+}
+
 /// The rule lists, in the order shown.
 fn rule_groups(policy: &PermissionPolicy) -> [(&'static str, (Tone, &'static str), &[PermissionRule]); 3] {
     [
@@ -65,7 +79,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             group: "What may Typo do without asking?".into(),
             mark: if on { (Tone::Good, "✓") } else { (Tone::Dim, " ") },
             title: mode.named(),
-            note: (if on { Tone::Good } else { Tone::Dim }, mode.about().into()),
+            note: (if on { Tone::Good } else { Tone::Dim }, mode_note(policy, mode, ctx.src.classifier)),
             actions, meter: None
         }
     }));
@@ -101,20 +115,37 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
     };
     let more = match id {
         "unrestricted" => "Fastest. Only your deny rules and the block on credential files still apply.",
+        "auto" if !ctx.src.classifier => "No classifier is connected, so Typo asks about every edit and command you have not allowed. Run typo classify --list to see the models you can connect.",
         "auto" => "A small model looks at each edit and command, and asks you when it may do harm.",
-        "ask" => "You see each edit and command before it happens. You can allow one tool for the rest of the session.",
+        "ask" => "You see each edit and command before it happens. Typo may answer routine questions from its own agents for you. You can allow one tool for the rest of the session.",
         "read-only" => "For questions and reviews. Typo can read and search, and nothing else.",
         "broken" => return vec![(Tone::Bad, ctx.src.policy.broken.clone().unwrap_or_default()), plain(""), plain("Every tool is blocked until it is fixed.")],
-        _ if id.starts_with("tool:") => return vec![plain("It runs without asking until you exit Typo.")],
+        _ if id.starts_with("tool:") => return vec![plain(if ctx.src.policy.ask.is_empty() {
+            "It runs without asking until you exit Typo."
+        } else {
+            "It runs without asking until you exit Typo, except where a rule under Always asks matches."
+        })],
         _ => return rules(),
     };
     let mut lines = vec![plain(more), plain(""), dim("A choice lasts until you exit. S on the one in use keeps it for every new session.")];
+    lines.splice(1..1, project_line(&ctx.src.policy));
     lines
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mode_held_by_the_project_or_without_a_classifier_says_so() {
+        let mut policy = PermissionPolicy::default();
+        assert!(project_line(&policy).is_none());
+        assert_eq!(mode_note(&policy, PermissionMode::Auto, true), "asks if in doubt");
+        assert_eq!(mode_note(&policy, PermissionMode::Auto, false), "asks: no classifier");
+        policy.require_project_mode(PermissionMode::ReadOnly);
+        assert_eq!(mode_note(&policy, PermissionMode::ReadOnly, true), "set by this project");
+        assert!(project_line(&policy).unwrap().1.contains("start Typo in Look only (read-only)"));
+    }
 
     #[test]
     fn a_rule_is_shown_whole_in_its_detail() {

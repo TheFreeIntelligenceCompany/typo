@@ -1998,7 +1998,7 @@ for line in sys.stdin:
     cases.extend([
         (
             json::object! {tools:[{name:"missing schema"}]},
-            "Invalid entry in MCP tools/list result",
+            "Invalid entry in MCP tools/list result: \"missing schema\" has no inputSchema object",
         ),
         (
             json::object! {tools:[],nextCursor:12},

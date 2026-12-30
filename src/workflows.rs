@@ -54,14 +54,15 @@ pub(crate) fn build_summary() -> String {
 /// The lines of `/workflow list` and `typo workflow list`: the built-in first, then the saved ones.
 pub(crate) fn listing(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Vec<String> {
     let mut lines = vec![format!("{BUILD} [built-in] — {BUILD_DESCRIPTION}")];
-    let saved = list_workflows(agent_dir, cwd, project_trusted);
-    if saved.is_empty() {
+    let (saved, broken) = scan_workflows(agent_dir, cwd, project_trusted);
+    // A file that was just added and cannot be used is named, with why.
+    if saved.is_empty() && broken.is_empty() {
         lines.push(format!(
             "No saved workflows yet. Ask the agent to save one, or add JSON under {}.",
             global_workflows_dir(agent_dir).display()
         ));
     }
-    for wf in saved {
+    for wf in saved.into_values() {
         let step_ids: Vec<&str> = wf.spec.steps.iter().map(|s| s.id.as_str()).collect();
         let description = if wf.spec.description.is_empty() { "(no description)" } else { wf.spec.description.as_str() };
         lines.push(format!(
@@ -72,6 +73,7 @@ pub(crate) fn listing(agent_dir: &Path, cwd: &Path, project_trusted: bool) -> Ve
             step_ids.join(" → ")
         ));
     }
+    lines.extend(broken.into_values().map(|why| format!("cannot be used: {why}")));
     lines
 }
 
@@ -597,7 +599,7 @@ impl WorkflowSpec {
             } else {
                 format!(" [{}]", meta.join(", "))
             };
-            let preview: String = s.prompt.lines().next().unwrap_or("").chars().take(72).collect();
+            let preview = shortened(&s.prompt, 72);
             out.push_str(&format!("\n    - {} ({deps}){meta_str}: {preview}", s.id));
         }
         out
@@ -700,12 +702,22 @@ impl WorkflowRun {
             if let Some(err) = &s.error {
                 out.push_str(&format!(" — error: {err}"));
             } else if !s.output.is_empty() {
-                let first: String = s.output.lines().next().unwrap_or("").chars().take(120).collect();
+                let first = shortened(&s.output, 120);
                 out.push_str(&format!(" — {first}"));
             }
         }
         out
     }
+}
+
+/// The first line, up to `max` characters, ending in `…` when anything was left out.
+fn shortened(text: &str, max: usize) -> String {
+    let text = text.trim();
+    let mut short: String = text.lines().next().unwrap_or("").chars().take(max).collect();
+    if short.len() < text.len() {
+        short.push('…');
+    }
+    short
 }
 
 const MAX_INTERPOLATED_STEP_CHARS: usize = 16_384;
@@ -726,9 +738,19 @@ fn placeholders(template: &str) -> impl Iterator<Item = &str> {
     template.split_inclusive("}}").filter_map(|part| part.strip_suffix("}}")?.rsplit_once("{{")).map(|(_, key)| key.trim())
 }
 
-/// The `key=value` words after `/workflow run`; `None` when one has no `=`.
-pub(crate) fn parse_inputs(words: &[String]) -> Option<BTreeMap<String, String>> {
-    words.iter().map(|w| w.split_once('=').map(|(k, v)| (k.to_owned(), v.to_owned()))).collect()
+/// The `key=value` words after `/workflow run`. A word without `=` is refused by name, with the
+/// quoting that was probably meant; `key` is the input to suggest when none was typed.
+pub(crate) fn parse_inputs(words: &[String], key: &str) -> Result<BTreeMap<String, String>, String> {
+    let Some(at) = words.iter().position(|w| !w.contains('=')) else {
+        return Ok(words.iter().filter_map(|w| w.split_once('=')).map(|(k, v)| (k.to_owned(), v.to_owned())).collect());
+    };
+    // The words before the first refused one all have a `=`: the last of them was cut at a space.
+    let (key, mut value) = match words[..at].last().and_then(|w| w.split_once('=')) {
+        Some((key, start)) => (key, vec![start]),
+        None => (key, vec![]),
+    };
+    value.extend(words[at..].iter().map(String::as_str).take_while(|w| !w.contains('=')));
+    Err(format!("\"{}\" is not key=value. Put quotes around a value with spaces: {key}=\"{}\"", words[at], value.join(" ")))
 }
 
 /// A mistyped input name would leave the default in place without a word.
@@ -1692,7 +1714,10 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             }
             Ok(ExitCode::SUCCESS)
         }
-        "delete" | "rm" => {
+        "delete" | "rm" if !crate::asks_help(&args[1..]) => {
+            if let Some(extra) = args.iter().skip(2).find(|a| *a != "--project" && *a != "-p") {
+                return Err(format!("Unexpected argument \"{extra}\". Nothing was deleted.").into());
+            }
             let name = args
                 .get(1)
                 .ok_or("Usage: typo workflow delete <name> [--project]")?;
@@ -1705,7 +1730,7 @@ pub fn run_cli(args: Vec<String>) -> Result<ExitCode, Error> {
             println!("Removed workflow `{name}` ({})", removed.display());
             Ok(ExitCode::SUCCESS)
         }
-        "-h" | "--help" | "help" => {
+        "-h" | "--help" | "help" | "delete" | "rm" => {
             println!(
                 "Usage: typo workflow <subcommand>\n\n\
                  Subcommands:\n\
@@ -1784,6 +1809,17 @@ mod tests {
         assert!(folder.join("build.json").exists());
         let spec = WorkflowSpec::from_json(&json::parse(&body("build")).unwrap()).unwrap();
         assert!(save_workflow(&spec, "global", &dir, &dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_listing_names_a_file_that_cannot_be_used() {
+        let dir = temp("broken-listed");
+        let folder = global_workflows_dir(&dir);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("mine.json"), r#"{"name":"mine","steps":[{"id":"a","prompt":"hi",}]}"#).unwrap();
+        let lines = listing(&dir, &dir, false);
+        assert!(lines.len() == 2 && lines[1].starts_with("cannot be used: ") && lines[1].contains("mine.json: "), "{lines:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -2016,8 +2052,16 @@ mod tests {
         for known in ["word", "extra"] {
             assert!(prepare_run(&spec, &given(known), None, &dir).is_ok());
         }
-        assert_eq!(parse_inputs(&["hello".to_owned()]), None);
-        assert_eq!(parse_inputs(&["a=b=c".to_owned()]), Some(BTreeMap::from([("a".to_owned(), "b=c".to_owned())])));
+        let words = |text: &str| text.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(
+            parse_inputs(&words("topic=my cat"), "goal").unwrap_err(),
+            "\"cat\" is not key=value. Put quotes around a value with spaces: topic=\"my cat\""
+        );
+        assert!(parse_inputs(&words("add a page"), "goal").unwrap_err().ends_with("goal=\"add a page\""));
+        assert_eq!(parse_inputs(&words("a=b=c"), "goal"), Ok(BTreeMap::from([("a".to_owned(), "b=c".to_owned())])));
+        assert_eq!(shortened("short", 5), "short");
+        assert_eq!(shortened("longer", 5), "longe…");
+        assert_eq!(shortened("one\ntwo", 5), "one…");
         let _ = fs::remove_dir_all(&dir);
     }
 

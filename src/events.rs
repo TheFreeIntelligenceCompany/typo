@@ -349,6 +349,8 @@ pub struct Events {
     /// Another program sends these prompts, so terminal commands are refused.
     pub(crate) from_client: bool,
     enabled: bool,
+    /// The program reading `--mode json` output closed the pipe.
+    reader_gone: std::sync::atomic::AtomicBool,
     terminal: bool,
     fullscreen: bool,
     terminal_output: Arc<std::sync::Mutex<()>>,
@@ -382,6 +384,7 @@ impl Events {
         Self {
             from_client: false,
             enabled,
+            reader_gone: Default::default(),
             terminal: false,
             fullscreen: false,
             terminal_output: Default::default(),
@@ -568,6 +571,24 @@ impl Events {
         self.shutdown_requested
             .load(std::sync::atomic::Ordering::Relaxed)
     }
+    /// Whether the reader of the JSON output has gone: the run ends quietly, as after `| head`.
+    pub(crate) fn reader_gone(&self) -> bool {
+        self.reader_gone.load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Every other failed write, such as to a full disk, is still reported.
+    fn wrote_stdout(&self, written: io::Result<()>) -> Result<(), Error> {
+        if written.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::BrokenPipe) {
+            self.reader_gone.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        Ok(written?)
+    }
+    /// What `typo -p` says on stderr, where nothing else shows that a summary was made.
+    fn print_note(&self, v: &Value) -> Option<&'static str> {
+        let print = self.from_client && !self.enabled && !self.terminal;
+        (print && v["type"] == "compaction_start" && v["reason"] == "overflow").then_some(
+            "The request did not fit the model's limits. It was summarized; the answer may miss parts of it.",
+        )
+    }
     pub fn emit(&self, v: Value) -> Result<(), Error> {
         if v["type"] == "extension_abort" {
             self.cancel.abort();
@@ -589,6 +610,9 @@ impl Events {
                 .send(crate::rpc::Input::Event(v))
                 .map_err(|_| "RPC output closed")?;
             return Ok(());
+        }
+        if let Some(note) = self.print_note(&v) {
+            eprintln!("{note}");
         }
         if self.terminal && !v.has_key("parentToolCallId") {
             // Preserve the renderer's event order when tools publish concurrently.
@@ -650,6 +674,10 @@ impl Events {
                     );
                 }
                 if let Some(renderer) = &self.transcript {
+                    if matches!(v["type"].as_str(), Some("message_end" | "auto_retry_end")) {
+                        let busy = self.something_waits();
+                        renderer.lock().unwrap().box_taken = busy;
+                    }
                     let display = self.transcript_display.lock().unwrap().clone();
                     let hide_thinking = self
                         .hide_thinking_live
@@ -677,9 +705,8 @@ impl Events {
         }
         if self.enabled {
             let mut out = io::stdout().lock();
-            v.write(&mut out)?;
-            out.write_all(b"\n")?;
-            out.flush()?
+            let written = v.write(&mut out).and_then(|()| out.write_all(b"\n")).and_then(|()| out.flush());
+            self.wrote_stdout(written)?
         }
         Ok(())
     }
@@ -695,6 +722,23 @@ impl Events {
             args:args.clone(),partialResult:Self::codemode_progress(calls)
         })
     }
+    /// Something is in the message box, or on its way back to it, so ↑ would not reach history.
+    fn something_waits(&self) -> bool {
+        let queued = self.queue.as_ref().is_some_and(|queue| {
+            let (steering, follow_up) = queue.lock().unwrap().previews();
+            !steering.is_empty() || !follow_up.is_empty()
+        });
+        let draft = self.draft.lock().unwrap();
+        queued || !draft.declined_prompts.is_empty() || !draft.before.is_empty() || !draft.after.is_empty()
+    }
+
+    /// Whether the chat has said, since the last call, that ↑ brings the message back.
+    pub(crate) fn take_resend_offer(&self) -> bool {
+        self.transcript
+            .as_ref()
+            .is_some_and(|live| std::mem::take(&mut live.lock().unwrap().resend_offered))
+    }
+
     pub(crate) fn dequeue(&self, allow_follow: bool) -> Result<Vec<crate::rpc::TurnInput>, Error> {
         let Some(queue) = &self.queue else {
             return Ok(vec![]);
@@ -1128,4 +1172,22 @@ mod print_run_tests {
         assert!(!run.rejected());
         assert!(run.take_late().is_none());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn print_mode_says_when_it_summarized_and_json_mode_notes_a_closed_pipe() {
+    let overflow = object! {"type":"compaction_start",reason:"overflow"};
+    let mut print = Events::new(false);
+    assert_eq!(print.print_note(&overflow), None, "a subagent stays quiet");
+    print.from_client = true;
+    assert!(print.print_note(&overflow).is_some());
+    assert_eq!(print.print_note(&object! {"type":"compaction_start",reason:"threshold"}), None);
+    let mut json = Events::new(true);
+    json.from_client = true;
+    assert_eq!(json.print_note(&overflow), None);
+    assert!(json.wrote_stdout(Err(io::ErrorKind::StorageFull.into())).is_err());
+    assert!(!json.reader_gone());
+    assert!(json.wrote_stdout(Err(io::ErrorKind::BrokenPipe.into())).is_err());
+    assert!(json.reader_gone());
 }

@@ -352,6 +352,32 @@ impl Store {
     }
 }
 
+/// Removes the files of lines that nobody used for a day: every address leaves some, such as a
+/// local server on another port each time. The empty lock file stays: another process may have
+/// it open, and would then hold a lock that nobody else sees.
+fn tidy(dir: &Path, now: std::time::SystemTime) {
+    const OLD: Duration = Duration::from_secs(24 * 60 * 60);
+    let old = |path: &Path| fs::metadata(path).and_then(|meta| meta.modified()).is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age > OLD));
+    for path in fs::read_dir(dir).into_iter().flatten().flatten().map(|file| file.path()) {
+        if !old(&path) || path.extension().is_some_and(|end| end == "lock") {
+            continue;
+        }
+        // Whoever changes the line holds this. When that is now, the line is in use.
+        let Ok(lock) = private(&path.with_extension("lock")) else { continue };
+        if lock.try_lock().is_err() {
+            continue;
+        }
+        let state = path.with_extension("json");
+        if !old(&path) || state.exists() && !old(&state) {
+            continue;
+        }
+        // The file of a request is locked for as long as that request lives.
+        if fs::OpenOptions::new().read(true).write(true).open(&path).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
 fn private(path: &Path) -> std::io::Result<fs::File> {
     let mut options = fs::OpenOptions::new();
     options.create(true).truncate(false).write(true);
@@ -395,6 +421,8 @@ impl Turn {
     fn new(store: Store) -> Result<Self, Error> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         fs::create_dir_all(&store.dir)?;
+        static TIDY: std::sync::Once = std::sync::Once::new();
+        TIDY.call_once(|| tidy(&store.dir, std::time::SystemTime::now()));
         let name = format!("{}-{}-{}", std::process::id(), crate::session::millis(), COUNT.fetch_add(1, Ordering::Relaxed));
         let alive = private(&store.file(&name))?;
         alive.lock()?;
@@ -538,6 +566,32 @@ mod tests {
             Next::Go(key) => Some(key),
             Next::Wait(..) => None,
         }
+    }
+
+    #[test]
+    fn lines_nobody_used_for_a_day_leave_no_files() {
+        let dir = std::env::temp_dir().join(format!("typo-line-tidy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let day = Duration::from_secs(25 * 60 * 60);
+        let make = |name: &str, age: Duration| {
+            let file = private(&dir.join(name)).unwrap();
+            file.set_modified(std::time::SystemTime::now() - age).unwrap();
+            file
+        };
+        for (name, age) in [("old.json", day), ("old.lock", day), ("used.json", Duration::ZERO), ("used.lock", day), ("busy.json", day)] {
+            make(name, age);
+        }
+        // Another process is about to write this line's state.
+        let writer = make("busy.lock", day);
+        writer.lock().unwrap();
+        let running = make("old.1-2-3", day);
+        running.lock().unwrap();
+        tidy(&dir, std::time::SystemTime::now());
+        let mut left: Vec<_> = fs::read_dir(&dir).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        drop((running, writer));
+        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(left, ["busy.json", "busy.lock", "old.1-2-3", "old.lock", "used.json", "used.lock"]);
     }
 
     #[test]

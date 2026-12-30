@@ -135,6 +135,25 @@ pub(crate) fn visible_width(text: &str) -> usize {
     text.graphemes(true).map(grapheme_width).sum()
 }
 
+/// Where the complete CSI or OSC/APC sequence that starts at `start` ends, if one does.
+pub(crate) fn control_end(bytes: &[u8], start: usize) -> Option<usize> {
+    if bytes.get(start) != Some(&0x1b) {
+        return None;
+    }
+    match bytes.get(start + 1) {
+        Some(b'[') => bytes[start + 2..]
+            .iter()
+            .position(|b| matches!(b, b'm' | b'G' | b'K' | b'H' | b'J'))
+            .map(|i| start + 2 + i + 1),
+        Some(b']' | b'_') => (start + 2..bytes.len()).find_map(|i| match bytes[i] {
+            0x07 => Some(i + 1),
+            0x1b if bytes.get(i + 1) == Some(&b'\\') => Some(i + 2),
+            _ => None,
+        }),
+        _ => None,
+    }
+}
+
 /// `text` without its complete CSI and OSC/APC sequences: what the pattern
 /// `\x1b\[[^mGKHJ]*[mGKHJ]|\x1b[\]_].*?(?:\x07|\x1b\\)` removes. Scanned by hand because
 /// every styled row is measured, and the regex engine took seconds on a long message.
@@ -145,19 +164,7 @@ fn without_controls(text: &str) -> String {
     let (mut from, mut at) = (0, 0);
     while let Some(found) = bytes[at..].iter().position(|&b| b == 0x1b) {
         let start = at + found;
-        let end = match bytes.get(start + 1) {
-            Some(b'[') => bytes[start + 2..]
-                .iter()
-                .position(|b| matches!(b, b'm' | b'G' | b'K' | b'H' | b'J'))
-                .map(|i| start + 2 + i + 1),
-            Some(b']' | b'_') => (start + 2..bytes.len()).find_map(|i| match bytes[i] {
-                0x07 => Some(i + 1),
-                0x1b if bytes.get(i + 1) == Some(&b'\\') => Some(i + 2),
-                _ => None,
-            }),
-            _ => None,
-        };
-        if let Some(end) = end {
+        if let Some(end) = control_end(bytes, start) {
             plain.push_str(&text[from..start]);
             from = end;
             at = end;

@@ -400,6 +400,13 @@ fn keep_newest(excerpt: &mut Vec<String>, used: &mut usize, mut session: Vec<Str
     excerpt.extend(session.drain(start..));
 }
 
+/// A saved `/undo` or `/workflow run` as an excerpt line: what it did to the files.
+fn command_line(entry: &Value) -> Option<String> {
+    matches!(entry["customType"].as_str(), Some("undo" | "workflow")).then(|| {
+        format!("USER COMMAND: {}", short_text(&extract_content_text(&entry["content"]), 1000))
+    })
+}
+
 fn collect_from_files(
     paths: Vec<PathBuf>,
     window_ms: Option<u64>,
@@ -475,7 +482,15 @@ fn collect_from_files(
                 pending_user = (!trimmed.is_empty()).then(|| short_text(trimmed, 240));
                 continue;
             }
-            if only_provider.is_some_and(|wanted| current_provider.as_deref() != Some(wanted)) {
+            let other = only_provider.is_some_and(|wanted| current_provider.as_deref() != Some(wanted));
+            // An undo holds only file names, and may take back what any provider's model did.
+            if let Some(line) = command_line(&entry).filter(|_| !other || entry["customType"] == "undo") {
+                session_had_activity = true;
+                stats.turns += 1;
+                session_lines.push(line);
+                continue;
+            }
+            if other {
                 if role == "assistant" {
                     pending_user = None;
                 }
@@ -699,6 +714,7 @@ fn summarize_with_model(
   \"waiting_on_user\": [\"Anything blocked on the user: decisions, approvals, credentials, or clarifications (max 3)\"],\n\
   \"notable_decisions\": [\"Any unexpected or non-obvious decisions, assumptions, shortcuts, workarounds, or scope choices the model made on its own that the user should review (max 4)\"]\n\
 }\n\
+The transcript is an excerpt: a line that ends in … was shortened by the journal, not by the model, so never report it as cut off. USER COMMAND lines say what the user's own /undo or /workflow did to files. Work a later /undo took back is gone: say that it was undone, and do not list it as completed, pending or to be committed.\n\
 Be factual, plain-English, specific about files/features, and concise. Use empty arrays when a section has nothing to report.";
 
     let user_prompt = format!(
@@ -905,12 +921,20 @@ pub fn generate_and_save(
     ) {
         match summarize_with_model(&conn, &label, window_label, stats.clone(), cancel) {
             Ok(s) => s,
-            Err(_) => deterministic_summary(window_label, stats),
+            Err(_) => {
+                let mut local = deterministic_summary(window_label, stats);
+                local.model_used = format!("local (summary by {label} failed)");
+                local
+            }
         }
     } else {
         deterministic_summary(window_label, stats)
     };
 
+    // Stopped by the person: the local fallback is not what they asked for, so nothing is saved.
+    if cancel.aborted() {
+        return Err("Journal stopped. Nothing was saved.".into());
+    }
     let md_path = save_journal(&summary)?;
     Ok((summary, md_path))
 }
@@ -1332,10 +1356,48 @@ mod tests {
     }
 
     #[test]
+    fn an_undo_is_in_the_excerpt_whichever_model_made_the_change() {
+        let dir = std::env::temp_dir().join(format!("typo-journal-undo-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.jsonl");
+        let entries = [
+            object! {"type":"message","message":{"role":"assistant","provider":"openai","content":"Added power()."}},
+            object! {"type":"model_change","provider":"free-pi","modelId":"m"},
+            object! {"type":"custom_message","customType":"undo","content":"The user ran /undo.\nRestored: src/calc.py"},
+            object! {"type":"custom_message","customType":"workflow","content":"The user ran `/workflow run build`."},
+        ];
+        fs::write(&path, entries.iter().map(Value::dump).collect::<Vec<_>>().join("\n")).unwrap();
+        let said = |only| collect_from_files(vec![path.clone()], None, only).transcript_excerpt;
+        assert_eq!(said(Some("openai")), "ASSISTANT: Added power().\nUSER COMMAND: The user ran /undo. Restored: src/calc.py");
+        assert!(said(None).ends_with("USER COMMAND: The user ran `/workflow run build`."));
+        // Alone they are activity too.
+        fs::write(&path, entries[2].dump()).unwrap();
+        assert_eq!(collect_from_files(vec![path.clone()], None, None).turns, 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_window_ending_in_a_multibyte_character_is_an_error() {
         for text in ["résumé", "10м", "1д", "é"] {
             assert!(parse_window(text).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn a_stopped_journal_saves_nothing() {
+        let cancel = Cancellation::default();
+        cancel.abort();
+        let result = generate_and_save(
+            ActivityStats::default(),
+            "15m",
+            None,
+            &JournalConfig::default(),
+            None,
+            None,
+            &ProviderRegistrations::default(),
+            &cancel,
+        );
+        assert_eq!(result.err().map(|e| e.to_string()).as_deref(), Some("Journal stopped. Nothing was saved."));
     }
 
     #[test]

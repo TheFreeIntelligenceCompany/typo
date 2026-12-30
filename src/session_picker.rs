@@ -403,23 +403,31 @@ fn preview_rows(text: &str, diff: bool, width: usize) -> Vec<String> {
     // Every draw wraps again, so the work has a bound.
     const MOST: usize = 5000;
     let max = width.saturating_sub(2).max(6);
-    let mut rows: Vec<String> = text
-        .lines()
-        .flat_map(|line| {
-            // Every wrapped row of a changed line keeps its colour.
-            let paint: fn(&str) -> String = match change(line, diff) {
-                Some(false) => crate::canvas::error,
-                Some(true) => crate::canvas::success,
-                None => str::to_owned,
-            };
-            // Wrapped, never clipped: a cut tail could hide anything.
-            crate::wrap::wrap_text_with_ansi(line, max).into_iter().map(move |row| (paint, row))
-        })
-        .take(MOST + 1)
-        .map(|(paint, row)| format!("  {}", paint(&clipped_ellipsis(&row, max))))
-        .collect();
+    let wrapped = |line: &str| {
+        // Every wrapped row of a changed line keeps its colour.
+        let paint: fn(&str) -> String = match change(line, diff) {
+            Some(false) => crate::canvas::error,
+            Some(true) => crate::canvas::success,
+            None => str::to_owned,
+        };
+        // Wrapped, never clipped: a cut tail could hide anything.
+        crate::wrap::wrap_text_with_ansi(line, max)
+            .into_iter()
+            .map(move |row| format!("  {}", paint(&clipped_ellipsis(&row, max))))
+    };
+    let mut rows: Vec<String> = text.lines().flat_map(wrapped).take(MOST + 1).collect();
     if rows.len() > MOST {
-        rows[MOST] = "  … the rest is too long to show".to_owned();
+        // Both ends are kept: a change lists what it adds after all it removes.
+        let mut end: Vec<String> = text
+            .lines()
+            .rev()
+            .flat_map(|line| wrapped(line).collect::<Vec<_>>().into_iter().rev())
+            .take(MOST / 2)
+            .collect();
+        end.reverse();
+        rows.truncate(MOST / 2);
+        rows.push("  … the middle is too long to show".to_owned());
+        rows.append(&mut end);
     }
     rows
 }
@@ -1436,9 +1444,24 @@ fn model_picker_rows(
         let item = &items[index];
         let default = crate::catalog::default_model(&item.provider_key);
         // A match in the id, which every row shows, comes before one only in the name.
-        (!asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
+        (naming(query, item), !asks_for_claude_code(query, item), !in_id(query, item), score, !default.is_some_and(|id| id.eq_ignore_ascii_case(&item.model_id)))
     });
     rows
+}
+
+/// How the typed text names this model: 0 its whole id or provider/id, 1 the id after the
+/// vendor prefix, 2 neither. A named model goes before look-alikes.
+fn naming(query: &Query, item: &ModelPickerItem) -> u8 {
+    let Query::Words(words) = query else { return 2 };
+    // `/` splits words, so join them back.
+    let typed = words.iter().map(|(_, word)| word.as_str()).collect::<Vec<_>>().join("/");
+    if typed.eq_ignore_ascii_case(&item.model_id) || typed.eq_ignore_ascii_case(&format!("{}/{}", item.provider_key, item.model_id)) {
+        0
+    } else if item.model_id.rsplit_once('/').is_some_and(|(_, name)| name.eq_ignore_ascii_case(&typed)) {
+        1
+    } else {
+        2
+    }
 }
 
 /// "claude" finds the models of the user's own subscription first, not below every paid one.
@@ -1614,6 +1637,7 @@ fn provider_tab_start(tabs: &[(String, String)], active_tab: usize, inner_width:
 }
 
 pub fn select_model(
+    title: &str,
     items: &[ModelPickerItem],
     initial: &str,
     current: Option<usize>,
@@ -1661,11 +1685,18 @@ pub fn select_model(
             && !query.is_empty()
             && model_picker_rows(items, ALL_TAB_KEY, true, &filter).is_empty();
         let favourites_only = only_scoped && !widened;
-        let rows: Vec<(usize, i64)> = if is_add_tab {
+        let mut rows: Vec<(usize, i64)> = if is_add_tab {
             Vec::new()
         } else {
             model_picker_rows(items, active_key, favourites_only, &filter)
         };
+        // Several providers can sell the same id: the one in use comes first.
+        if let Some(provider) = current.and_then(|i| items.get(i)).map(|item| &item.provider_key) {
+            rows.sort_by_key(|&(i, _)| {
+                let rank = naming(&filter, &items[i]);
+                (rank, !(rank < 2 && &items[i].provider_key == provider))
+            });
+        }
 
         if highlight_current {
             cursor = if query.is_empty() {
@@ -1691,7 +1722,7 @@ pub fn select_model(
             .saturating_sub(list_h / 2)
             .min(rows.len().saturating_sub(list_h));
         let mut modal = Modal {
-            title: "Select model".into(),
+            title: title.into(),
             counter: position(cursor, rows.len(), list_h),
             min_rows: layout.rows,
             ..Modal::default()
@@ -2601,7 +2632,8 @@ fn rename_input(term: &mut Terminal, name: &str, first: &str) -> Result<Option<S
     ];
     let (enter, esc) = (term.key_label(Key::Enter, "Enter"), term.key_label(Key::Cancel, "Esc"));
     let hint = format!("{enter} save   {esc} cancel");
-    line_input(term, &head, "› ", &hint, name, false)
+    // An empty name is an answer: it removes the name.
+    line_input(term, &head, "› ", &hint, name, true)
 }
 
 /// A one-line text input in the shared modal. The first `head` row is its title, the
@@ -2804,13 +2836,14 @@ fn delete_session(
 fn row_meta(item: &crate::session_list::Item, all: bool, now_ms: u64, width: usize) -> String {
     let narrow = width < 56;
     let mut parts = Vec::new();
-    if all && width >= 76 && !item.cwd.is_empty() {
+    // 70 keeps the folder in an 80-column terminal, shortened.
+    if all && width >= 70 && !item.cwd.is_empty() {
         let home = std::env::var("HOME").unwrap_or_default();
         let cwd = match item.cwd.strip_prefix(&home) {
             Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}"),
             _ => item.cwd.clone(),
         };
-        parts.push(clipped_middle(&cwd, 24));
+        parts.push(clipped_middle(&cwd, if width < 76 { 18 } else { 24 }));
     }
     let n = item.message_count;
     if !narrow {
@@ -3056,6 +3089,7 @@ pub fn select(
                 if let Some(current) = active.as_deref_mut()
                     && let Some(&(i, _)) = list.get(selected)
                     && let Some(name) = rename_input(&mut term, &items[i].name, &first_label(&items[i].first))?
+                    && name != items[i].name.trim()
                 {
                     let path = &items[i].path;
                     let result = if current
@@ -3166,6 +3200,9 @@ mod tests {
         assert_eq!(row_meta(&many, false, now, 100), "12 msgs  just now");
         let all = row_meta(&many, true, now, 100);
         assert!(all.ends_with("12 msgs  just now") && all.contains('…'), "{all}");
+        // An 80-column terminal leaves the dialog 74.
+        let at_80 = row_meta(&many, true, now, 74);
+        assert!(at_80.contains('…') && !at_80.starts_with("12 msgs"), "{at_80}");
         assert!(row_meta(&many, true, now, 60).starts_with("12 msgs"));
         assert_eq!(row_meta(&one, true, now, 54), "3m ago");
     }
@@ -3178,6 +3215,13 @@ mod tests {
         assert_eq!(empty_message(true, true, false, "Ctrl+N"), "No named sessions found. Press Ctrl+N to show all.");
         assert!(empty_message(false, true, false, "Alt+N").contains("Press Alt+N to show all, or Tab"));
         assert_eq!(empty_message(true, false, true, "Ctrl+N"), "No sessions match. Ctrl+U clears the search.");
+    }
+
+    #[test]
+    fn a_long_preview_keeps_what_it_adds_at_the_end() {
+        let text = format!("{}+ hi", "- old\n".repeat(20_000));
+        let rows = preview_rows(&text, true, 40);
+        assert!(rows.len() == 5001 && rows[5000].contains("+ hi") && rows[2500].contains("middle"));
     }
 
     #[test]
@@ -3306,6 +3350,22 @@ mod tests {
             &Query::parse_filter("anthropic"),
         );
         assert!(other.is_empty());
+    }
+
+    #[test]
+    fn a_whole_model_id_is_the_first_row() {
+        let items = [model("boundless", "Boundless", "boundless/flash-abliterated", "a"), model("boundless", "Boundless", "deepseek/flash", "b")];
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query("DeepSeek/Flash"))[0].0, 1);
+    }
+
+    #[test]
+    fn a_short_model_name_is_the_first_row() {
+        let items = [
+            model("boundless", "Boundless", "flash-abliterated", "a"),
+            model("openrouter", "OpenRouter", "a/deepseek/flash", "b"),
+            model("boundless", "Boundless", "flash-max", "c"),
+        ];
+        assert_eq!(model_picker_rows(&items, ALL_TAB_KEY, false, &parse_model_query("flash"))[0].0, 1);
     }
 
     #[test]
@@ -3659,7 +3719,7 @@ mod trust_tests {
         std::fs::write(dir.join(".pi/settings.json"), "{ not json").unwrap();
         let lines = trust_summary_lines(&dir);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(lines, ["! .pi/settings.json is not valid settings JSON — Typo will not load it; fix it or delete it"]);
+        assert_eq!(lines, ["! .pi/settings.json is not valid JSON; it is not loaded"]);
     }
 
     #[test]

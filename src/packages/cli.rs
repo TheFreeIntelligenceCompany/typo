@@ -186,6 +186,10 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                 },
                 redact(source)
             );
+            // Installing may have made this a folder with project files, which needs trust.
+            if local && command == "install" && !resources::Resources::load(&cwd, None)?.trusted {
+                println!("This folder is not trusted, so Typo does not load the package here yet. Start typo here and run /trust.");
+            }
         }
         "list" => {
             let mut found = false;
@@ -227,7 +231,12 @@ pub(crate) fn run(args: Vec<String>) -> Result<ExitCode, Error> {
                     }
                 }
             }
-            if !found {
+            if !settings.trusted && !resources::runtime_settings(&scope_dir(&agent, &cwd, "project")?)["packages"].is_empty() {
+                println!(
+                    "{}Project packages are left out: this folder is not trusted. Show them with `typo list --approve`, or run /trust in Typo.",
+                    if found { "\n" } else { "" }
+                );
+            } else if !found {
                 println!("No packages installed.");
             }
         }

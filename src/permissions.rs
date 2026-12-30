@@ -137,9 +137,10 @@ impl PermissionMode {
     }
 
     /// What it means, beside the name wherever a person chooses one.
-    pub(crate) fn about(self) -> &'static str {
+    pub(crate) fn about(self, classifier_connected: bool) -> &'static str {
         match self {
             Self::Unrestricted => "never asks",
+            Self::Auto if !classifier_connected => "asks: no classifier",
             Self::Auto => "asks if in doubt",
             Self::Ask => "asks before changes",
             Self::ReadOnly => "changes nothing",
@@ -254,11 +255,14 @@ impl PermissionRule {
             }
             all
         };
-        // A `deny` or `ask` rule for the shell also covers starting a background command.
+        // A `deny` or `ask` rule for the shell also covers starting a background command, and
+        // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
         let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
+        // The same rules for `read` cover every other tool that opens the file.
+        let reads = (!allow && opens_files(tool_name, arguments, self.path.is_some())).then_some("read");
         if !alternatives(&self.tool)
             .iter()
-            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name)))
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).chain(reads).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
         {
             return false;
         }
@@ -274,7 +278,14 @@ impl PermissionRule {
             {
                 return false;
             }
-            let candidates = path_arguments(arguments);
+            let mut candidates = path_arguments(arguments);
+            // A website call names a folder and publishes the files in it.
+            if !allow && tool_name == "create_website" && !arguments["files"].is_object() {
+                match published_files(&cwd.join(arguments["dir"].as_str().unwrap_or(""))) {
+                    Some(files) => candidates.extend(files.into_iter().map(|file| (file, true))),
+                    None => return self.command.is_none(),
+                }
+            }
             let covers = |(candidate, text): &(String, bool)| {
                 // Only a path given as text can be approved; a number still names a file to deny.
                 (*text || !allow)
@@ -323,6 +334,49 @@ fn path_arguments(arguments: &Value) -> Vec<(String, bool)> {
         arguments[key].members().for_each(&mut add);
     }
     found
+}
+
+/// Whether one of Typo's own tools, other than `read`, gives the content of the files it names, or
+/// something made from it, to the model or a service. A `deny` or `ask` rule for `read` covers these
+/// calls too. `grep` over a folder leaves out single files instead ([`kept_from_grep`]), and an
+/// `edit` answers with whether a text is in the file, so both follow only rules that name a path.
+/// A new tool that opens files belongs here; a test compares this with the tools' arguments.
+fn opens_files(tool_name: &str, arguments: &Value, path_rule: bool) -> bool {
+    let names_file = || path_arguments(arguments).iter().any(|(path, _)| !path.trim().is_empty());
+    match tool_name {
+        "grep" | "edit" => path_rule,
+        // With `content` the path is only a label.
+        "share_document" => !arguments["content"].is_string() && names_file(),
+        "look_at_image" | "image_to_svg" | "preview_media" | "preview_3d_model" | "capture_screenshot"
+        | "create_video" | "agent_drive_save" | "mobile_device" => names_file(),
+        "create_website" => !arguments["files"].is_object(),
+        _ => false,
+    }
+}
+
+/// The files `create_website` would publish from `folder`: it skips hidden names, links and
+/// `node_modules`. None when there are too many to look at; it refuses such a folder as well.
+// ponytail: a file only in the project's `artifacts/`, which is never published, counts here too.
+fn published_files(folder: &Path) -> Option<Vec<String>> {
+    let (mut files, mut folders, mut seen) = (Vec::new(), vec![folder.to_path_buf()], 0);
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > 5_000 {
+                return None;
+            }
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(kind) if kind.is_file() => files.push(entry.path().to_string_lossy().into_owned()),
+                _ => {}
+            }
+        }
+    }
+    Some(files)
 }
 
 /// The other names a call answers to for `deny` and `ask` rules and for hooks:
@@ -450,6 +504,56 @@ fn unusable_restriction(file: &Value) -> Option<String> {
     None
 }
 
+/// What a rules file says that Typo does not follow: a key it does not know, a condition it
+/// cannot read, an `allow` entry it leaves out. Nothing is blocked for these; the person is told.
+/// A project's `allow` list never applies, so `own` says whether to look at it.
+fn not_followed(file: &Value, own: bool) -> Vec<String> {
+    let note = |key: &str| matches!(key, "reason" | "description" | "comment") || key.starts_with(['$', '_', '/']);
+    let mut said = Vec::new();
+    for (key, _) in file.entries() {
+        if !note(key)
+            && !matches!(key, "mode" | "permissionMode" | "allow" | "ask" | "deny" | "classifierModel" | "classifierThreshold")
+        {
+            said.push(format!("Typo does not know \"{key}\", so it is ignored. Rules go in \"deny\", \"ask\" and \"allow\"."));
+        }
+    }
+    for list in ["deny", "ask", "allow"].into_iter().filter(|list| own || *list != "allow") {
+        for rule in file[list].members() {
+            let wrong = rule.entries().find_map(|(key, value)| match key {
+                "tool" | "path" | "command" if value.as_str().is_none_or(|s| s.trim().is_empty()) => {
+                    Some(format!("\"{key}\" must be a text"))
+                }
+                "tool" | "path" | "command" => None,
+                key if note(key) && (list != "allow" || !key.starts_with(['$', '_', '/'])) => None,
+                key => Some(format!("Typo does not know \"{key}\"")),
+            });
+            let effect = if list == "allow" {
+                if PermissionRule::from_allow_json(rule).is_some() {
+                    continue;
+                }
+                "is ignored"
+            } else if wrong.is_some() {
+                "covers more than it says"
+            } else {
+                continue;
+            };
+            let why = wrong.unwrap_or_else(|| "it names no tool, path or command".to_owned());
+            said.push(format!(
+                "the \"{list}\" rule {} {effect}, because {why}. A rule can have \"tool\", \"path\", \"command\" and \"reason\".",
+                crate::subagent::answer::short(&rule.dump(), 100)
+            ));
+        }
+    }
+    said
+}
+
+/// The rules that keep files out of a `grep` call's results: every `deny` rule, and each `ask`
+/// rule that did not already raise a question about this call.
+pub(crate) fn kept_from_grep(deny: &[PermissionRule], ask: &[PermissionRule], arguments: &Value, cwd: &Path) -> Vec<PermissionRule> {
+    let unasked = ask.iter().filter(|rule| rule.path.is_some() && !rule.matches_in("grep", arguments, cwd, false));
+    deny.iter().chain(unasked).cloned().collect()
+}
+
 /// Whether a `deny` rule keeps `file` from being read or searched. `grep` over a folder asks
 /// this about each file it finds, because the call itself only names the folder.
 pub(crate) fn hidden_from_search(deny: &[PermissionRule], file: &Path, cwd: &Path) -> bool {
@@ -476,6 +580,10 @@ fn glob_matches_fs(pattern: &str, text: &str) -> bool {
     if !CASE_INSENSITIVE_FS {
         return glob_matches(pattern, text);
     }
+    glob_matches_any_case(pattern, text)
+}
+
+fn glob_matches_any_case(pattern: &str, text: &str) -> bool {
     let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
     match glob::Pattern::new(pattern) {
         Ok(pat) => pattern == "*" || pat.matches_with(text, options),
@@ -655,8 +763,6 @@ pub struct PermissionPolicy {
     pub mode: PermissionMode,
     /// Whether the user chose `mode` in `settings.json` or the global `permissions.json`.
     pub mode_configured: bool,
-    /// `allow` entries left out because part of them was not understood.
-    pub skipped_allow: usize,
     pub classifier_model: Option<String>,
     pub classifier_threshold: f64,
     pub deny: Vec<PermissionRule>,
@@ -678,7 +784,6 @@ impl Default for PermissionPolicy {
             warnings: Vec::new(),
             mode: PermissionMode::Unrestricted,
             mode_configured: false,
-            skipped_allow: 0,
             classifier_model: None,
             classifier_threshold: DEFAULT_CLASSIFIER_THRESHOLD,
             deny: Vec::new(),
@@ -752,6 +857,11 @@ fn only_reads(tool_name: &str, arguments: &Value, own: bool) -> bool {
     }
     if tool_name == crate::workflows::TOOL_NAME {
         return matches!(arguments["action"].as_str(), Some("list" | "status"));
+    }
+    // An agent telling the one that started it something needs no yes. Any other target does:
+    // a message can continue a finished agent, which spends money.
+    if tool_name == "send_message" {
+        return arguments["to"].as_str().is_some_and(|to| crate::bus::Recipient::parse_target(to) == crate::bus::Recipient::Coordinator);
     }
     // Waiting for an agent changes nothing; stopping one does.
     is_read_only_tool(tool_name) && !(tool_name == "wait_subagent" && arguments["action"] == "abort")
@@ -1080,7 +1190,45 @@ pub(crate) fn same_open_file(file: &std::fs::File, path: &Path) -> bool {
         || cfg!(not(any(unix, windows)))
 }
 
+/// The agent folder a store was made for, and when.
+type SharedStore = (PathBuf, std::time::Instant, std::rc::Rc<CredentialStore>);
+thread_local! {
+    /// Outer `None`: every check looks the credential files up again.
+    static SHARED_STORE: std::cell::RefCell<Option<Option<SharedStore>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Run `work`, which reads many files in a row on this thread. Finding the credential files takes
+/// far longer than reading a small file, so meanwhile they are looked up once a second and not
+/// for every file. Each file is still checked against them.
+pub(crate) fn sharing_credential_store<T>(work: impl FnOnce() -> T) -> T {
+    struct End(Option<Option<SharedStore>>);
+    impl Drop for End {
+        fn drop(&mut self) {
+            SHARED_STORE.set(self.0.take());
+        }
+    }
+    let _end = End(SHARED_STORE.replace(Some(None)));
+    work()
+}
+
 impl CredentialStore {
+    /// A new one, or inside `sharing_credential_store` one that is less than a second old.
+    fn shared(agent_dir: &Path) -> std::rc::Rc<Self> {
+        SHARED_STORE.with_borrow_mut(|shared| {
+            if let Some(Some((dir, made, store))) = shared
+                && dir == agent_dir
+                && made.elapsed() < std::time::Duration::from_secs(1)
+            {
+                return store.clone();
+            }
+            let store = std::rc::Rc::new(Self::new(agent_dir));
+            if let Some(shared) = shared {
+                *shared = Some((agent_dir.to_owned(), std::time::Instant::now(), store.clone()));
+            }
+            store
+        })
+    }
+
     fn new(agent_dir: &Path) -> Self {
         let mut roots: Vec<PathBuf> = crate::path_input::home_dir().into_iter().collect();
         let lower = agent_dir.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
@@ -1146,7 +1294,7 @@ impl CredentialStore {
 /// without a file identity.
 pub(crate) fn is_credential_handle(file: &std::fs::File, agent_dir: Option<&Path>) -> bool {
     let Some(agent_dir) = agent_dir.filter(|d| !d.as_os_str().is_empty()) else { return false };
-    let store = CredentialStore::new(agent_dir);
+    let store = CredentialStore::shared(agent_dir);
     handle_id(file).is_some_and(|id| store.ids.contains(&id))
 }
 
@@ -1176,7 +1324,7 @@ fn is_credential_path(path: &str, recursive: bool, reading: bool, cwd: &Path, ag
     let (Some(agent_dir), Ok(resolved)) = (agent_dir, crate::tools::resolve_path(cwd, path)) else {
         return false;
     };
-    let store = CredentialStore::new(agent_dir);
+    let store = CredentialStore::shared(agent_dir);
     let real = real_path(&resolved);
     if store.is_file(&real) || is_ssh_private_key(&real) || (recursive && store.is_dir(&real)) {
         return true;
@@ -1510,11 +1658,103 @@ fn walks_folders(segments: &[Vec<String>]) -> bool {
             match word.rsplit(SEPARATORS).next().unwrap_or(word) {
                 "tar" | "zip" | "rsync" | "rg" => true,
                 "cp" => flag(&['r', 'R', 'a'], &["--recursive", "--archive"]),
-                "grep" | "egrep" | "fgrep" | "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
+                "grep" | "egrep" | "fgrep" | "zgrep" | "ggrep" => {
+                    flag(&['r', 'R'], &["--recursive", "--dereference-recursive"])
+                        // `-d recurse`, `--directories=recurse`
+                        || after.iter().any(|w| w.starts_with("--d") && w.contains("=rec"))
+                        || after.windows(2).any(|w| w[1].starts_with("rec") && (w[0].starts_with("--d") || w[0].starts_with('-') && w[0].ends_with('d')))
+                }
+                "rm" | "chmod" | "chown" | "scp" => flag(&['r', 'R'], &["--recursive"]),
                 _ => false,
             }
         })
     })
+}
+
+/// The folders named to tools that show what a folder holds and whose names are also everyday
+/// words or subcommands: `diff`, `git diff`, `ag`, `ditto`, `find -exec` and others. Unlike in
+/// [`walks_folders`], the tool must stand where a command starts, and only its own words count
+/// (with the values of variables in them), so `git diff && ls ..` is left alone.
+fn shown_folders(segments: &[Vec<String>]) -> std::collections::HashSet<String> {
+    // Programs and shell words after which another program may stand.
+    const BEFORE: &[&str] = &[
+        "sudo", "doas", "env", "nice", "nohup", "time", "timeout", "gtimeout", "stdbuf", "command", "exec", "xargs", "eval", "git",
+        "bash", "sh", "zsh", "busybox", "if", "then", "else", "elif", "while", "until", "do", "!", "{",
+    ];
+    const SHOWS: &[&str] = &[
+        "diff", "colordiff", "gdiff", "difft", "ditto", "pax", "7z", "7za", "7zz", "gtar", "bsdtar", "ag", "ack", "ug", "ugrep", "rga",
+        "grep", "gzip", "pigz", "zstd", "find", "gfind",
+    ];
+    // Programs that show only names, sizes or counts of the files they are given.
+    const NAMES_ONLY: &[&str] = &["ls", "stat", "du", "echo", "printf", "basename", "dirname", "file", "test", "wc", "touch"];
+    let name = |w: &str| w.rsplit(SEPARATORS).next().unwrap_or(w).to_owned();
+    let is_flag = |w: &str| w.len() > 1 && w.starts_with('-');
+    let shows = |program: Option<&String>| program.is_some_and(|p| !NAMES_ONLY.contains(&name(p).as_str()));
+    let mut shown: Vec<Vec<String>> = Vec::new();
+    for (n, segment) in segments.iter().enumerate() {
+        let Some(at) = segment.iter().enumerate().position(|(i, w)| {
+            let time = |c: char| c.is_ascii_digit() || c == '.' || c == 's' || c == 'm';
+            !(BEFORE.contains(&name(w).as_str()) || is_flag(w) || w.contains('=') || w.starts_with(|c: char| c.is_ascii_digit()) && w.chars().all(time)
+                // The value of a flag: `sudo -u me`, `git -C folder`.
+                || i > 0 && is_flag(&segment[i - 1]) && !SHOWS.contains(&name(w).as_str()))
+        }) else { continue };
+        let after = &segment[at + 1..];
+        let after_git = segment[..at].iter().any(|w| name(w) == "git");
+        match name(&segment[at]).as_str() {
+            "diff" | "colordiff" | "gdiff" | "difft" | "ditto" | "pax" | "7z" | "7za" | "7zz" | "gtar" | "bsdtar" => shown.push(after.to_vec()),
+            // These search the current folder when none is named, so a `cd` counts too.
+            tool if matches!(tool, "ag" | "ack" | "ug" | "ugrep" | "rga") || tool == "grep" && after_git && after.iter().any(|w| w == "--no-index") => {
+                shown.push(after.to_vec());
+                shown.push(segments.iter().flat_map(|s| cd_targets(s, false)).map(|(target, _)| target).collect());
+            }
+            "gzip" | "pigz" | "zstd" if after.iter().any(|w| w == "--recursive" || is_flag(w) && !w.starts_with("--") && w.contains('r')) => {
+                shown.push(after.to_vec());
+            }
+            "find" | "gfind" => {
+                let run = after.iter().position(|w| matches!(w.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
+                // `find x | xargs cat`: the program is the first word that is not an option or its value.
+                let piped = segments[n + 1..].iter().find_map(|s| {
+                    let x = s.iter().position(|w| name(w) == "xargs")?;
+                    s[x + 1..].iter().find(|w| !is_flag(w) && !w.contains(['{', '%']) && !w.starts_with(|c: char| c.is_ascii_digit()))
+                });
+                // `-name '*.md'` and `-type d` find no credential file.
+                let mut names = after.windows(3).filter(|w| matches!(w[1].as_str(), "-name" | "-iname") && !matches!(w[0].as_str(), "!" | "-not")).map(|w| &w[2]).peekable();
+                let options = glob::MatchOptions { case_sensitive: false, ..Default::default() };
+                let harmless = after.windows(2).any(|w| w[0] == "-type" && w[1] == "d")
+                    || names.peek().is_some()
+                        && names.all(|pattern| glob::Pattern::new(pattern).is_ok_and(|p| {
+                            !CREDENTIAL_FILES.iter().chain(WALLET_FILES).chain(&["agent-drive-0.json"]).any(|file| p.matches_with(file, options))
+                        }));
+                if !harmless && (shows(run.and_then(|i| after.get(i + 1))) || shows(piped)) {
+                    // The folders stand before the first test; `-L` and `-H` may come before them.
+                    let start = after.iter().position(|w| !matches!(w.as_str(), "-L" | "-H" | "-P" | "-E" | "-X" | "-x" | "-s")).unwrap_or(after.len());
+                    shown.push(after[start..].iter().take_while(|w| !w.starts_with(['-', '!', '('])).cloned().collect());
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut known = std::collections::HashSet::new();
+    let mut next = 0;
+    while next < shown.len() {
+        let names: Vec<String> = shown[next].iter().flat_map(|w| w.split('$').skip(1))
+            .map(|v| v.trim_start_matches('{').chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect())
+            .collect();
+        for variable in names {
+            // Each variable reads the whole command.
+            if known.len() >= 64 || variable.is_empty() || !known.insert(variable.clone()) {
+                continue;
+            }
+            shown.push(segments.iter().flatten().filter_map(|w| w.strip_prefix(&variable)?.strip_prefix('=')).map(str::to_owned).collect());
+            for segment in segments {
+                if let Some(at) = segment.windows(2).position(|w| w[0] == "for" && w[1] == variable) {
+                    shown.push(segment[at + 2..].to_vec());
+                }
+            }
+        }
+        next += 1;
+    }
+    shell_words(&shown).into_iter().collect()
 }
 
 /// The words `rm -r`, `chmod -R` and `chown -R` can act on, when they are the only tools in the
@@ -1738,7 +1978,13 @@ impl<'a> ShellCheck<'a> {
 
     fn scan(&mut self, command: &str, powershell: bool, cwd: &Path) -> Scan {
         let mut segments = shell_segments(command, powershell, true);
+        let whole = segments.len();
         segments.extend(shell_segments(command, powershell, false));
+        // Quoted text runs only after `-c` or `eval` and in a substitution; elsewhere it is a
+        // message or a pattern.
+        let runs_text = command.contains("$(") || command.contains('`')
+            || segments.iter().flatten().any(|w| w == "eval" || w.starts_with('-') && !w.starts_with("--") && w.ends_with('c'));
+        let shown = shown_folders(if runs_text { &segments } else { &segments[..whole] });
 
         // Every folder the command might run in: the tool's cwd and each `cd`/`pushd` target.
         // The union is used for every word, which ignores ordering and subshell scope but errs
@@ -1819,7 +2065,7 @@ impl<'a> ShellCheck<'a> {
                 variable_hint |= hint || word.contains(['*', '?', '[']);
                 continue;
             }
-            let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word));
+            let walked = recursive && changed.as_ref().is_none_or(|changed| changed.contains(word)) || shown.contains(word);
             let Some(expanded) = expand_braces(word) else { return Scan::GaveUp };
             for word in expanded {
                 if (unknown_dir || unknown_for_one && !word.contains(SEPARATORS)) && credential_name(&word)
@@ -1932,6 +2178,25 @@ enum Scan {
 }
 
 impl PermissionPolicy {
+    /// The policy a session in `cwd` starts with. `flag` is its `--permission-mode`.
+    pub(crate) fn at_start(agent_dir: &Path, cwd: &Path, project_trusted: bool, resources: &crate::resources::Resources, flag: Option<&str>) -> Self {
+        let mut policy = Self::load(
+            agent_dir,
+            cwd,
+            project_trusted,
+            flag.or(resources.setting("permissionMode").as_str()),
+            resources.setting("permissionClassifierModel").as_str(),
+            resources.setting("permissionClassifierThreshold").as_f64(),
+        );
+        // A flag outranks project settings in this session, but not in its agents.
+        if project_trusted
+            && let Some(mode) = resources.project_settings["permissionMode"].as_str().and_then(PermissionMode::parse)
+        {
+            policy.project_mode = Some(policy.project_mode.map_or(mode, |was| was.stricter(mode)));
+        }
+        policy
+    }
+
     /// Load effective permission policy from `settings.json`,
     /// `~/.typo/agent/permissions.json`, and (when `project_trusted`)
     /// `<cwd>/.pi/permissions.json`. Project config can ONLY tighten security.
@@ -1964,7 +2229,7 @@ impl PermissionPolicy {
 
         // Global user permissions.json (full authority: mode, allow, ask, deny, classifier)
         let global = crate::resources::config(agent_dir, "permissions.json");
-        policy.check_file(&agent_dir.join("permissions.json"), &global);
+        policy.check_file(&agent_dir.join("permissions.json"), &global, true);
         if let Ok(global) = global
             && global.is_object()
         {
@@ -1998,11 +2263,8 @@ impl PermissionPolicy {
             for rule in global["deny"].members().filter_map(PermissionRule::from_json) {
                 policy.deny.push(rule);
             }
-            for rule in global["allow"].members() {
-                match PermissionRule::from_allow_json(rule) {
-                    Some(rule) => policy.allow.push(rule),
-                    None => policy.skipped_allow += 1,
-                }
+            for rule in global["allow"].members().filter_map(PermissionRule::from_allow_json) {
+                policy.allow.push(rule);
             }
             for rule in global["ask"].members().filter_map(PermissionRule::from_json) {
                 policy.ask.push(rule);
@@ -2024,7 +2286,7 @@ impl PermissionPolicy {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Value::Null),
                 Err(error) => Err(error.into()),
             };
-            policy.check_file(&project_path, &project);
+            policy.check_file(&project_path, &project, false);
             if let Ok(project) = project
                 && project.is_object()
             {
@@ -2077,8 +2339,8 @@ impl PermissionPolicy {
     }
 
     /// A rules file that cannot be understood may hold deny rules, so every
-    /// tool is refused until it is fixed.
-    fn check_file(&mut self, path: &Path, parsed: &Result<Value, Error>) {
+    /// tool is refused until it is fixed. Smaller slips are only reported. `own`: not a project's.
+    fn check_file(&mut self, path: &Path, parsed: &Result<Value, Error>, own: bool) {
         let problem = match parsed {
             Err(error) => Some(error.to_string()),
             // A missing file reads as null or an empty object.
@@ -2108,6 +2370,8 @@ impl PermissionPolicy {
                 path.display(),
                 problem.trim_start_matches(&format!("{}: ", path.display()))
             ));
+        } else if let Ok(value) = parsed {
+            self.warnings.extend(not_followed(value, own).into_iter().map(|what| format!("{}: {what}", path.display())));
         }
     }
 
@@ -2319,28 +2583,58 @@ impl PermissionPolicy {
         loaded.session_allowed_tools = std::mem::take(&mut self.session_allowed_tools);
         let still = if loaded.mode == mode { "still" } else { "now" };
         *self = loaded;
-        let broken: String = self.broken.iter().chain(&self.warnings).map(|why| format!("\n{why}")).collect();
+        let broken: String = self.problems().map(|why| format!("\n{why}")).collect();
         format!("Rules reloaded. Mode is {still} {}.\n{}{broken}", self.mode.named(), self.approvals_text())
     }
 
-    pub fn format_summary(&self) -> String {
+    /// The `ask` rules that apply in the current mode: none in `unrestricted`.
+    pub(crate) fn ask_in_force(&self) -> Vec<PermissionRule> {
+        if self.mode == PermissionMode::Unrestricted { Vec::new() } else { self.ask.clone() }
+    }
+
+    /// What is wrong with the rules files, one sentence each.
+    fn problems(&self) -> impl Iterator<Item = &String> {
+        self.broken.iter().chain(&self.warnings)
+    }
+
+    /// `classifier_connected` comes from [`classifier_connected`].
+    pub fn format_summary(&self, classifier_connected: bool) -> String {
+        let classifier = match (&self.classifier_model, classifier_connected) {
+            (model, true) => format!(
+                "{} (threshold {:.0}%)",
+                model.as_deref().unwrap_or("auto (first available classifier)"),
+                self.classifier_threshold * 100.0
+            ),
+            (Some(model), false) => format!("{model} is not connected. {NO_CLASSIFIER}"),
+            (None, false) => format!("none connected. {NO_CLASSIFIER}"),
+        };
         format!(
-            "Permission mode: {}\nClassifier model: {} (threshold {:.0}%)\nRules: {} deny, {} allow, {} ask{}\n{}",
+            "{}Permission mode: {}\nClassifier model: {classifier}\nRules: {} deny, {} allow, {} ask\n{}",
+            self.problems().map(|why| format!("{why}\n")).collect::<String>(),
             self.mode.named(),
-            self.classifier_model
-                .as_deref()
-                .unwrap_or("auto (first available classifier)"),
-            self.classifier_threshold * 100.0,
             self.deny.len(),
             self.allow.len(),
             self.ask.len(),
-            match self.skipped_allow {
-                0 => String::new(),
-                n => format!("\n{n} allow rule{} skipped: use only tool, path, command and reason.", if n == 1 { "" } else { "s" }),
-            },
             self.approvals_text()
         )
     }
+}
+
+/// What Ask when risky does while no classifier can answer.
+pub(crate) const NO_CLASSIFIER: &str =
+    "Ask when risky (auto) asks about every edit and command you have not allowed. `typo classify --list` shows the models you can connect.";
+
+/// Whether `auto` mode has a classifier to ask: one is found and has credentials.
+pub(crate) fn classifier_connected(
+    policy: &PermissionPolicy,
+    default_classifier: Option<&str>,
+    providers: &ProviderRegistrations,
+) -> bool {
+    decision::resolve_classifier_model(policy.classifier_model.as_deref(), default_classifier, providers).is_ok_and(|model| {
+        // A model named in settings is found without credentials.
+        decision::list_classifiers(true, providers)
+            .is_ok_and(|ready| ready.iter().any(|m| m["provider"] == model["provider"] && m["id"] == model["id"]))
+    })
 }
 
 /// Build the System-1 classifier questions used to evaluate a tool call in `auto` mode.
@@ -2805,10 +3099,11 @@ pub(crate) fn prompt_user_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     cancel: &crate::provider::Cancellation,
     reply: &crate::provider::Cancellation,
 ) -> Result<PromptChoice, Error> {
-    approval(None, cwd, tool_name, arguments, reason, &|| cancel.aborted(), Some(reply))
+    approval(None, cwd, tool_name, arguments, reason, once_only, &|| cancel.aborted(), Some(reply))
 }
 
 /// The same dialog for a subagent's call, naming the agent. "For this session"
@@ -2819,9 +3114,10 @@ pub(crate) fn prompt_child_approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
 ) -> Result<PromptChoice, Error> {
-    approval(Some(agent), cwd, tool_name, arguments, reason, stopped, None)
+    approval(Some(agent), cwd, tool_name, arguments, reason, once_only, stopped, None)
 }
 
 /// Questions waiting for the panel to let them through, in the order they were asked.
@@ -2875,6 +3171,8 @@ fn approval(
     tool_name: &str,
     arguments: &Value,
     reason: &str,
+    // The question comes back for the next call whatever is chosen, so no "Allow all".
+    once_only: bool,
     stopped: &dyn Fn() -> bool,
     // Ctrl+C stops this reply, for a user who has changed their mind about all of it.
     reply: Option<&crate::provider::Cancellation>,
@@ -2932,24 +3230,34 @@ fn approval(
         }
         message.push_str(&note);
     }
-    let opt_once = "Allow once".to_owned();
     let opt_session = session_choice(agent.is_some(), tool_name);
     if in_background(tool_name, arguments) {
         message.push_str("\nIt keeps running after Esc. /shells stops it.");
     }
     // The line that says how to take that back. An agent's grant ends with the agent.
-    if agent.is_none() {
-        message.push_str("\n\"Allow all\" can be taken back in /panel > 7 Permissions.");
+    if agent.is_none() && !once_only {
+        message.push_str(&take_back_line(&opt_session));
     }
-    let opt_deny = "Deny".to_owned();
-    let refs = [opt_once.as_str(), opt_session.as_str(), opt_deny.as_str()];
+    let refs = answers(&opt_session, once_only);
     crate::sound::play_attention(crate::sound::Cue::Success);
     let _asking = crate::working_indicator::Asking::start();
-    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, 2, stopped, reply)? {
-        Some(chosen) if chosen == opt_once => Ok(PromptChoice::AllowOnce),
+    match crate::session_picker::approval_dialog(&title, preview, &message, &refs, refs.len() - 1, stopped, reply)? {
+        Some(chosen) if chosen == ALLOW_ONCE => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
         _ => Ok(PromptChoice::Deny),
     }
+}
+
+const ALLOW_ONCE: &str = "Allow once";
+
+/// The choices of an approval question. Deny is always the last.
+fn answers(session: &str, once_only: bool) -> Vec<&str> {
+    if once_only { vec![ALLOW_ONCE, "Deny"] } else { vec![ALLOW_ONCE, session, "Deny"] }
+}
+
+/// Names the choice as the dialog shows it.
+fn take_back_line(choice: &str) -> String {
+    format!("\n\"{choice}\" can be taken back in /panel > 7 Permissions.")
 }
 
 /// The tools that one "Allow all" answer covers.
@@ -2960,17 +3268,21 @@ pub(crate) fn one_grant(tool: &str) -> Vec<String> {
     }
 }
 
-/// What the second choice really covers: every call of that tool, not this one file or command.
-fn session_choice(agent: bool, tool: &str) -> String {
-    let what = match tool {
+/// What a yes for the whole session really covers: every call of that tool, not this one file or command.
+pub(crate) fn session_scope(tool: &str) -> String {
+    match tool {
         "edit" | "write" => "all file changes".to_owned(),
         "bash" | "powershell" => format!("all {tool} commands"),
         "background_shell" => "all background commands".to_owned(),
         "subagent" => "starting any agent".to_owned(),
         "workflow" => "saving and running any workflow".to_owned(),
         other => format!("all {other} calls"),
-    };
-    format!("Allow {what} {}", if agent { "by this agent" } else { "until you exit" })
+    }
+}
+
+/// The second choice of a question in the terminal.
+fn session_choice(agent: bool, tool: &str) -> String {
+    format!("Allow {} {}", session_scope(tool), if agent { "by this agent" } else { "until you exit" })
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -2980,6 +3292,7 @@ fn approval(
     _tool_name: &str,
     _arguments: &Value,
     _reason: &str,
+    _once_only: bool,
     _stopped: &dyn Fn() -> bool,
     _reply: Option<&crate::provider::Cancellation>,
 ) -> Result<PromptChoice, Error> {
@@ -2989,9 +3302,151 @@ fn approval(
 #[cfg(test)]
 mod tests {
     #[test]
+    fn a_deny_or_ask_rule_names_its_tool_in_any_case_and_an_allow_rule_does_not() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let policy = |mode| PermissionPolicy { mode, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        let call = json::object! {command: "touch made.txt", path: "a.txt", action: "start"};
+        for (name, tool) in [("Bash", "bash"), ("Write", "write"), ("{Edit,WRITE}", "write"), ("BASH", "background_shell"), ("[!B]ash", "bash")] {
+            for written in [json::JsonValue::from(name), json::object! {tool: name}] {
+                let deny = PermissionPolicy { deny: vec![rule(written.clone())], ..policy(PermissionMode::Unrestricted) };
+                assert!(matches!(deny.evaluate_static(tool, &call), PolicyVerdict::Deny { .. }), "{written}");
+                let ask = PermissionPolicy { ask: vec![rule(written.clone())], ..policy(PermissionMode::Ask) };
+                assert!(matches!(ask.evaluate_static(tool, &call), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{written}");
+            }
+        }
+        let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };
+        assert!(matches!(allow.evaluate_static("bash", &call), PolicyVerdict::Ask { .. }));
+    }
+
+    /// A tool that takes a path and is in neither list fails here: decide whether it reads the file.
+    #[test]
+    fn a_rule_on_reading_a_path_holds_for_every_tool_that_opens_it() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let root = std::env::temp_dir().join(format!("typo-read-rule-{}-{}", std::process::id(), crate::session::millis()));
+        std::fs::create_dir_all(root.join("site/sub")).unwrap();
+        std::fs::create_dir_all(root.join("clean")).unwrap();
+        for file in ["secret.txt", "open.txt", "site/sub/key.txt", "clean/index.html"] {
+            std::fs::write(root.join(file), "needle\n").unwrap();
+        }
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let read = |path: &str| rule(json::object! {tool: "read", path: path});
+        let policy = |deny: Vec<PermissionRule>, ask: Vec<PermissionRule>, mode| PermissionPolicy { mode, deny, ask, cwd: Some(root.clone()), ..Default::default() };
+        let denied = |policy: &PermissionPolicy, tool: &str, args: &json::JsonValue| matches!(policy.evaluate_static(tool, args), PolicyVerdict::Deny { .. });
+
+        let mut defs: Vec<json::JsonValue> = crate::freepi::tools::definitions();
+        defs.extend(crate::doc_panel::tool_definitions());
+        defs.extend(crate::tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members().cloned());
+        // These show names only, or only write to the path.
+        let no_content = ["ls", "find", "write", "agent_drive_get"];
+        let deny = policy(vec![read("secret.txt")], vec![], PermissionMode::Unrestricted);
+        let mut readers = 0;
+        for def in &defs {
+            let tool = def["function"]["name"].as_str().unwrap();
+            for (key, schema) in def["function"]["parameters"]["properties"].entries() {
+                let one = ["path", "local_path", "image_path", "start_image", "end_image"].contains(&key);
+                let list = ["paths", "reference_images", "reference_videos"].contains(&key);
+                if !one && !list {
+                    continue;
+                }
+                assert_eq!(schema["type"], if list { "array" } else { "string" }, "{tool} {key}");
+                for path in ["secret.txt", "./site/../secret.txt"] {
+                    let value = if list { json::array!["open.txt", path] } else { path.into() };
+                    let mut args = json::JsonValue::new_object();
+                    args[key] = value;
+                    assert_eq!(denied(&deny, tool, &args), !no_content.contains(&tool), "{tool} {args}");
+                }
+                readers += 1;
+            }
+        }
+        assert!(readers > 12, "{readers}");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.txt"), root.join("link.txt")).unwrap();
+            assert!(denied(&deny, "share_document", &json::object! {path: "link.txt"}));
+        }
+
+        // The folder of a website, and only when a file in it is covered.
+        let site = policy(vec![read("site/**")], vec![], PermissionMode::Unrestricted);
+        assert!(denied(&site, "create_website", &json::object! {name: "abc", dir: "site"}));
+        assert!(denied(&site, "create_website", &json::object! {name: "abc"}));
+        assert!(!denied(&site, "create_website", &json::object! {name: "abc", dir: "clean"}));
+
+        // An `ask` rule asks, and `grep` leaves the file out of a search it was not asked about.
+        let ask = policy(vec![], vec![read("secret.txt")], PermissionMode::Ask);
+        for tool in ["share_document", "preview_media", "grep"] {
+            assert!(matches!(ask.evaluate_static(tool, &json::object! {path: "secret.txt"}), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{tool}");
+        }
+        let kept = |args: json::JsonValue| super::hidden_from_search(&super::kept_from_grep(&[], &ask.ask, &args, &root), &root.join("secret.txt"), &root);
+        assert!(kept(json::object! {pattern: "needle"}));
+        assert!(!kept(json::object! {pattern: "needle", path: "secret.txt"}));
+        // `unrestricted` asks nothing, so a search leaves nothing out for an `ask` rule either.
+        assert_eq!(ask.ask_in_force().len(), 1);
+        assert!(PermissionPolicy { mode: PermissionMode::Unrestricted, ..ask.clone() }.ask_in_force().is_empty());
+
+        // A rule without a path follows calls that open a file, not text the model wrote itself.
+        let all = policy(vec![rule("read".into())], vec![], PermissionMode::Unrestricted);
+        assert!(denied(&all, "share_document", &json::object! {path: "open.txt"}));
+        for (tool, args) in [
+            ("share_document", json::object! {content: "# Plan"}),
+            ("share_document", json::object! {content: "# Plan", path: "plan.md"}),
+            ("edit", json::object! {path: "open.txt"}),
+            ("grep", json::object! {pattern: "x", path: "open.txt"}),
+        ] {
+            assert!(!denied(&all, tool, &args), "{tool} {args}");
+        }
+
+        // `allow` for `read` gives nothing to the other tools.
+        let allow = PermissionPolicy { allow: vec![rule(json::object! {tool: "read"})], ..policy(vec![], vec![], PermissionMode::Ask) };
+        for tool in ["edit", "look_at_image", "create_website"] {
+            assert!(matches!(allow.evaluate_static(tool, &json::object! {path: "open.txt"}), PolicyVerdict::Ask { .. }), "{tool}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_question_that_comes_back_offers_no_allow_all_and_ends_with_deny() {
+        assert_eq!(super::answers("Allow all", true), ["Allow once", "Deny"]);
+        assert_eq!(super::answers("Allow all", false), ["Allow once", "Allow all", "Deny"]);
+    }
+
+    #[test]
+    fn the_status_says_when_no_classifier_is_connected() {
+        let mut policy = super::PermissionPolicy::default();
+        assert!(policy.format_summary(true).contains("Classifier model: auto (first available classifier) (threshold 85%)"));
+        assert!(policy.format_summary(false).contains("Classifier model: none connected. Ask when risky (auto) asks about every"));
+        policy.classifier_model = Some("typesafe/jev".into());
+        assert!(policy.format_summary(false).contains("Classifier model: typesafe/jev is not connected."));
+    }
+
+    #[test]
+    fn the_take_back_line_names_the_choice_on_screen() {
+        let choice = super::session_choice(false, "subagent");
+        assert!(super::take_back_line(&choice).contains("\"Allow starting any agent until you exit\""));
+    }
+
+    #[test]
     fn a_tool_named_like_the_reviewers_verdict_tool_is_not_exempt_by_name() {
         assert!(is_read_only_tool("submit_plan"));
         assert!(!is_read_only_tool("submit_review"));
+    }
+
+    #[test]
+    fn only_a_message_to_the_parent_goes_without_a_question() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let mut policy = PermissionPolicy { mode: PermissionMode::Ask, cwd: Some(std::env::temp_dir()), ..Default::default() };
+        for to in ["coordinator", "Parent"] {
+            let call = json::object! {to: to, message: "hi"};
+            assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Allow { .. }), "{to}");
+            assert!(matches!(policy.evaluate_foreign("send_message", &call), PolicyVerdict::Ask { .. }), "{to}");
+        }
+        for to in ["sa-1", "siblings", "workspace"] {
+            let call = json::object! {to: to, message: "hi"};
+            assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Ask { .. }), "{to}");
+        }
+        policy.ask.push(PermissionRule { tool: "send_message".into(), path: None, command: None, reason: None });
+        let call = json::object! {to: "coordinator", message: "hi"};
+        assert!(matches!(policy.evaluate_static("send_message", &call), PolicyVerdict::Ask { .. }));
     }
 
     #[test]
@@ -3122,7 +3577,7 @@ mod tests {
             "Rules reloaded. Mode is still Ask me first (ask).\nAllowed until you exit: edit. Take one back with /permissions forget edit."
         );
         assert_eq!(policy.mode, PermissionMode::Ask);
-        assert!(policy.format_summary().contains("Allowed until you exit: edit."));
+        assert!(policy.format_summary(true).contains("Allowed until you exit: edit."));
         let stricter = PermissionPolicy { mode: PermissionMode::ReadOnly, ..Default::default() };
         assert!(policy.reloaded(stricter).starts_with("Rules reloaded. Mode is now Look only (read-only)."));
         assert_eq!(super::session_choice(false, "edit"), "Allow all file changes until you exit");
@@ -3220,6 +3675,7 @@ mod tests {
                 matches!(&verdict, super::PolicyVerdict::Deny { reason } if reason.contains("permissions.json")),
                 "{broken}: {verdict:?}"
             );
+            assert!(policy.format_summary(true).starts_with(policy.broken.as_deref().unwrap()), "status says it first");
         }
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -3239,12 +3695,27 @@ mod tests {
             let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
             let verdict = policy.evaluate_static("bash", &json::object! {command:"echo unapproved"});
             assert!(matches!(verdict, super::PolicyVerdict::Ask { .. }), "{rule}: {verdict:?}");
-            assert!(policy.format_summary().contains("1 allow rule skipped"));
+            assert!(policy.broken.is_none() && policy.warnings.len() == 1, "{rule}: {:?}", policy.warnings);
+            assert!(policy.format_summary(true).contains("is ignored, because"), "{rule}");
         }
         std::fs::write(dir.join("permissions.json"), r#"{"mode":"ask","allow":[{"tool":"bash","command":"git *","description":"git"}]}"#).unwrap();
         let policy = super::PermissionPolicy::load(&dir, &dir, false, None, None, None);
         assert!(matches!(policy.evaluate_static("bash", &json::object! {command:"git status"}), super::PolicyVerdict::Allow { .. }));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_misspelled_key_in_a_rules_file_is_reported_and_blocks_nothing() {
+        let said = |file: &str, own| super::not_followed(&json::parse(file).unwrap(), own);
+        let file = r#"{"deny":[{"tool":"write","pth":"secrets/*"}],"ask":[{"tool":"bash","command":["x"]}],"allow":[{"tool":"bash","comand":"git *"}],"denied":["bash"]}"#;
+        let warnings = said(file, true).join("\n");
+        for part in ["\"denied\", so it is ignored", "know \"pth\"", "covers more than it says", "\"command\" must be a text", "know \"comand\"", "\"allow\" rule"] {
+            assert!(warnings.contains(part), "{part}: {warnings}");
+        }
+        assert!(!said(file, false).join("\n").contains("\"allow\" rule"), "a project's allow list never applies");
+        let accepted = r#"{"$schema":"x","mode":"ask","permissionMode":"ask","reason":"r","description":"d","comment":"c","classifierModel":"m","classifierThreshold":0.9,
+            "deny":["bash",{"tool":"read","path":"a","reason":"r","description":"d","comment":"c"}],"ask":[{"command":"x"}],"allow":["read",{"tool":"bash","command":"git *","comment":"c"}]}"#;
+        assert_eq!(said(accepted, true), Vec::<String>::new());
     }
 
     #[test]
@@ -4476,6 +4947,36 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn tools_that_show_a_folder_are_refused_on_the_agent_folder_and_only_there() {
+        let (root, agent, work) = credential_sandbox("shown");
+        let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
+        for command in [
+            "diff -rN ../agent /var/empty", "diff ../agent src", "git diff --no-index /var/empty ../agent", "git -C src diff /var/empty ../../agent",
+            "git --no-pager diff --no-index .. src", "sudo -u me diff -r .. src", "if ! diff -r src ..; then echo x; fi",
+            "D=../agent; diff -r $D src", "for d in src ../agent; do diff -r \"$d\" x; done", "bash -c \"diff -r ../agent src\"", "echo $(diff -r .. src)",
+            "cd ../agent && diff -r . /var/empty",
+            "grep -d recurse key ..", "grep -nd recurse key ../agent", "grep --directories=recurse key ..", "grep --dereference-recursive key ..",
+            "git grep --no-index key ../agent", "ag key ..", "cd .. && ag key", "timeout 10 ack key ../agent",
+            "ditto ../agent copy", "7z a x.7z ../agent", "bsdtar cf - ..", "gzip -rc ../agent", "pax -w ../agent",
+            "find ../agent -type f -exec cat {} +", "find -L .. -name '*.json' -exec cat {} \\;", "find .. -type f | xargs cat", "find .. -type f -print0 | xargs -0 -n 1 cat",
+        ] {
+            assert!(shell(command).is_some(), "should block: {command}");
+        }
+        for command in [
+            "diff -r src d", "git diff", "git diff HEAD~1 -- src", "git diff && ls ..", "cd .. && diff work/a work/b", "diff a b; ls /", "npm run diff && ls ..",
+            "git commit -m 'explain the diff / patch view and ag / ack'", "git log --grep diff; ls ..", "ls .. | diff - list.txt",
+            "cat > notes.md <<'EOF'\n- diff / patch\nThe find / replace box\nEOF",
+            "grep -d skip key src; ls ..", "ag key src", "git grep key; ls ..", "gzip -k a.txt; ls ..", "7z x a.7z; ls ..", "ditto src copy; ls ..",
+            "find . -type f -exec cat {} +", "find .. -name '*.md' -exec grep -l key {} +", "find .. -maxdepth 1 -type d | xargs ls", "find .. -type f -exec ls -l {} +",
+            "find .. -name node_modules -prune -o -name '*.ts' -print | xargs grep key", "find src -name a.rs -exec cp {} .. \\;", "find .. -name notes.txt",
+        ] {
+            assert_eq!(shell(command), None, "should allow: {command}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn tools_that_only_change_files_walk_their_own_targets() {
         let (root, agent, work) = credential_sandbox("heredoc");
         let shell = |command: &str| credential_violation_in("bash", &object! { command: command }, &work, Some(&agent));
@@ -4605,6 +5106,15 @@ ls -ld /git/server"#;
         let handle = std::fs::File::open(work.join("hl")).unwrap();
         assert!(is_credential_handle(&handle, Some(&agent)));
         assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
+        // Reading many files in a row looks the credential files up once, and checks each file.
+        sharing_credential_store(|| {
+            for _ in 0..2 {
+                assert!(is_credential_handle(&handle, Some(&agent)));
+                assert!(is_credential_path("hl", false, true, &work, Some(&agent)));
+                assert!(!is_credential_handle(&std::fs::File::open(work.join("secret.txt")).unwrap(), Some(&agent)));
+            }
+        });
+        assert!(SHARED_STORE.with_borrow(Option::is_none));
         let _ = std::fs::remove_dir_all(&root);
     }
 }

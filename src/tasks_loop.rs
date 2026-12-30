@@ -401,22 +401,10 @@ impl TodoList {
             .count();
         let total = self.items.len();
         if let Some(g) = goal {
-            let header = if total > 0 {
-                format!(
-                    " ◆ Goal ({done}/{total} done · step {}/{}): {}",
-                    g.continuations_used + 1,
-                    g.max_continuations + 1,
-                    g.objective
-                )
-            } else {
-                format!(
-                    " ◆ Goal (step {}/{}): {}",
-                    g.continuations_used + 1,
-                    g.max_continuations + 1,
-                    g.objective
-                )
-            };
-            rows.push(header);
+            let tasks = (total > 0).then(|| format!("{done}/{total} done"));
+            let at = tasks.into_iter().chain(g.follow_up()).collect::<Vec<_>>().join(" · ");
+            let at = if at.is_empty() { at } else { format!(" ({at})") };
+            rows.push(format!(" ◆ Goal{at}: {}", g.objective));
         } else {
             let current = self
                 .items
@@ -464,6 +452,13 @@ pub struct GoalState {
     /// The user denied a tool approval in this prompt: no more automatic follow-ups
     /// until the user sends another message. The goal stays active.
     pub user_stopped: bool,
+}
+
+impl GoalState {
+    /// `follow-up 2/8`: how often Typo has gone on by itself, once it has.
+    pub(crate) fn follow_up(&self) -> Option<String> {
+        (self.continuations_used > 0).then(|| format!("follow-up {}/{}", self.continuations_used, self.max_continuations))
+    }
 }
 
 /// The notice when a goal finishes: tasks reported verified, nothing tracked, or out of
@@ -1194,7 +1189,11 @@ impl CronScheduler {
         let mut lines = vec![format!("Active loops ({}):", self.jobs.len())];
         for job in self.jobs.values() {
             let state = if job.enabled { "active" } else { "paused" };
-            let in_s = job.next_fire_ms.saturating_sub(now_ms) / 1000;
+            let next = if job.enabled {
+                format!(" · next in {}s", job.next_fire_ms.saturating_sub(now_ms) / 1000)
+            } else {
+                String::new()
+            };
             let max_str = job
                 .max_runs
                 .map(|m| format!("/{m}"))
@@ -1205,8 +1204,8 @@ impl CronScheduler {
                 .map(|n| format!(" ({n})"))
                 .unwrap_or_default();
             lines.push(format!(
-                "  • {}{label} [{} · {state} · runs {}{max_str} · next in {}s]: {}",
-                job.id, job.schedule_raw, job.runs, in_s, job.prompt
+                "  • {}{label} [{} · {state} · runs {}{max_str}{next}]: {}",
+                job.id, job.schedule_raw, job.runs, job.prompt
             ));
         }
         lines.join("\n")
@@ -1329,6 +1328,19 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
     ]
 }
 
+/// The id a person means: `1` is `cron-1`.
+pub(crate) fn loop_id(typed: &str) -> String {
+    let typed = typed.trim();
+    if !typed.is_empty() && typed.bytes().all(|b| b.is_ascii_digit()) {
+        format!("cron-{typed}")
+    } else {
+        typed.to_owned()
+    }
+}
+
+/// What to type after a `/loop` verb that came without a loop.
+pub(crate) const LOOP_WHICH: &str = "Say which loop: /loop pause <id>, /loop resume <id> or /loop delete <id|all>. /loop list shows the ids.";
+
 /// Parse `/loop <schedule> <prompt>` where `<schedule>` is either an interval
 /// token (`5m`, `30s`, `2h`) or a 5-field cron expression (`*/5 * * * *`).
 pub(crate) fn parse_loop_command(arg: &str) -> Result<(String, String), Error> {
@@ -1364,6 +1376,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_paused_loop_has_no_next_run_and_a_number_names_it() {
+        let mut crons = CronScheduler::default();
+        let job = crons.create("10m", "say pong", None, None, 0).unwrap();
+        assert!(crons.format_list(0).contains("next in"));
+        crons.update(&loop_id("1"), None, None, Some(false), None, 0).unwrap();
+        assert!(!crons.format_list(0).contains("next in"));
+        assert_eq!((job.id.as_str(), loop_id("all")), ("cron-1", "all".to_owned()));
+    }
+
+    #[test]
     fn interval_units_have_exact_values() {
         for (raw, expected) in [
             ("1500ms", Some(1_500)),
@@ -1379,6 +1401,17 @@ mod tests {
         ] {
             assert_eq!(parse_interval_ms(raw), expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn the_goal_line_counts_follow_ups_only_once_there_are_some() {
+        let mut goal = GoalState::new("Ship it".into(), 8);
+        let mut list = TodoList::default();
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal: Ship it");
+        list.execute(&object! { action: "set", items: [{ title: "Test", status: "pending" }] }).unwrap();
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal (0/1 done): Ship it");
+        goal.continuations_used = 2;
+        assert_eq!(list.panel_lines(Some(&goal))[0], " ◆ Goal (0/1 done · follow-up 2/8): Ship it");
     }
 
     #[test]

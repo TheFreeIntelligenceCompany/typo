@@ -151,8 +151,11 @@ with tempfile.TemporaryDirectory() as folder:
         # Renamed and removed without leaving its screen: the message has the new name.
         send("name\r")
         expect(b"Name \xc2\xb7 Vault")
+        # Enter on the untouched field keeps the name and goes back.
         send("\r")
-        expect(b"Enter")
+        expect(b"Provider options")
+        send("\r")
+        expect(b"Name \xc2\xb7 Vault")
         send("\x15Safe\r")
         expect(b"Renamed Vault to Safe.")
         send("remove\r")

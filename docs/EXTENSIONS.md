@@ -517,11 +517,12 @@ Add `--json` to `check` or `list` for scripts, and `-a` or `-na` to include or l
 
 - **A file fails to load** (syntax error, missing import, no default function): Typo does not start, and prints the file and the reason. Fix it or start with `typo -ne`.
 - **A file takes longer than 30 seconds to load:** Typo stops it and names it.
-- **A handler throws:** Typo reports the file and the message and carries on; in the terminal it is a notice starting with `Error:`. A `tool_call` handler that throws fails that call. In RPC mode the report is an `extension_error` line.
+- **A handler throws:** Typo reports the file and the message and carries on; in the terminal it is a notice starting with `Error:`. A `tool_call` handler that throws fails that call. When a `tool_result` handler throws, the model gets the result without that handler's change, as in Pi. In RPC mode the report is an `extension_error` line.
 - **A handler does nothing:** `typo extension check` warns about an event name that does not exist, a tool without `execute` and a command name that cannot be typed. A `tool_call` handler that returns something without `block` is reported the first time.
-- **Work after the handler returned** (a timer, a promise you did not wait for): `notify`, `setStatus`, `setWidget`, `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` still work in the terminal. Dialogs do not open and return as if cancelled, and `setEditorText` does nothing. Keep the handler running for those.
+- **Work after the handler returned** (a timer, a promise you did not wait for): `notify`, `setStatus`, `setWidget`, `pi.appendEntry`, `pi.setSessionName` and `pi.setLabel` still work in the terminal. Dialogs do not open and return as if cancelled, and `setEditorText` does nothing. Keep the handler running for those. An error thrown there is reported the same way, in the terminal with the file and line, and `/extensions` lists it.
 - **Two dialogs at once:** the second cancels the first. `await` one before opening the next.
 - **A handler or tool never returns:** a `session_start` handler has 30 seconds and a `session_shutdown` handler 10, not counting time a dialog waits for you; after that Typo reports the extension and goes on. Elsewhere there is no time limit. Esc stops the turn, command or shortcut; a handler that ignores the abort signal is left behind after 1 second. A handler stuck in a loop blocks Node, so Typo ends the extension process; in RPC mode `abort` does this too. Run `/reload` in the terminal to start it again. `/reload` is for the terminal only: an RPC or ACP client restarts Typo. If a file no longer loads, `/reload` says so and the extensions from before keep running.
+- **The extension process has ended** (a stuck handler, or `process.exit`): Typo goes on without your extensions and says so once. What an extension could stop or change is not done unchecked: with a `tool_call` or `tool_result` handler no tool runs, and with an `input`, `before_agent_start`, `context`, `context_with_system`, `before_provider_request`, `before_provider_headers` or `message_end` handler a message is not sent and stays in the message box. `/reload` starts the extensions again.
 - **Node.js is missing or older than 24:** `typo extension list` and `check` say that 24 or newer is needed, as does a session that finds no `node` at all. Install it, or use `typo -ne`. If a session fails to load extensions in some other way, check `node --version`.
 - **`console.log`** and `console.error` write to standard error. So does `process.stdout`: ending or destroying it leaves Typo's connection open. Use `ctx.ui.notify` for messages to the user.
 
@@ -541,7 +542,7 @@ typo list
 typo remove ./my-extensions
 ```
 
-`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them, and `typo extension list` warns about the copy.
+`typo install` adds it for your user; `-l` adds it to the project's `.pi/settings.json`, which Typo reads once the folder is trusted (`/trust`). `typo remove` takes the path you installed or the entry as `typo list` shows it. A package can carry skills, prompt templates and themes too. Do not list `typebox` or the `pi` packages under `dependencies`; Typo provides them, and `typo extension list` warns about the copy.
 
 ## Differences from Pi
 

@@ -75,6 +75,8 @@ pub(crate) struct Source {
     pub skills: Vec<Skill>,
     pub skill_problems: Vec<(String, String)>,
     pub policy: PermissionPolicy,
+    /// Whether Ask when risky has a classifier to ask.
+    pub classifier: bool,
     pub trusted: bool,
     pub cost: Cost,
     /// The chat runs on FreePi, so its credits are shown.
@@ -106,6 +108,7 @@ impl Source {
                 .map(|d| (d.message.clone(), d.path.display().to_string()))
                 .collect(),
             policy: agent.permissions.clone(),
+            classifier: agent.classifier_connected(),
             trusted: agent.prompt_resources.trusted,
             cost: Cost::default(),
             freepi: agent.connection.as_ref().is_some_and(|c| crate::freepi::is_freepi_provider(&c.provider)),

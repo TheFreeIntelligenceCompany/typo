@@ -31,8 +31,14 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
     let Some(Ok(status)) = &ctx.git.status else { return Vec::new() };
     let staged = status.files.iter().filter(|f| f.staged()).count();
     let conflict = status.files.iter().any(File::conflict);
-    let commit = (!conflict && !status.files.is_empty()).then(|| {
-        let what = if staged > 0 { format!("commit {staged}") } else { "commit all".to_owned() };
+    let commit = (!conflict && (status.merging || !status.files.is_empty())).then(|| {
+        let what = if staged > 0 {
+            format!("commit {staged}")
+        } else if status.files.is_empty() {
+            "finish merge".to_owned()
+        } else {
+            "commit all".to_owned()
+        };
         Action::new("C", &what, Act::AskCommit)
     });
     let mut files: Vec<&File> = status.files.iter().collect();

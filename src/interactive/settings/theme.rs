@@ -53,6 +53,20 @@ fn available_themes(agent: &Agent) -> Vec<String> {
     names
 }
 
+/// The names and descriptions `/theme ` completes: those of the picker, the one in use first.
+pub(crate) fn completion_themes(agent: &Agent) -> Vec<(String, String)> {
+    let current = agent.extension_commands().active_theme().or_else(|| agent.settings.theme.clone());
+    let mut names = available_themes(agent);
+    names.sort_by_key(|name| current.as_deref() != Some(name.as_str()));
+    names
+        .into_iter()
+        .map(|name| {
+            let about = builtin_description(&name).unwrap_or("Custom theme").to_owned();
+            (name, about)
+        })
+        .collect()
+}
+
 /// One line per theme, the same on first run and in `/theme`.
 fn builtin_description(name: &str) -> Option<&'static str> {
     match name {
@@ -610,6 +624,36 @@ pub(super) fn select(
     }
 }
 
+/// What `/theme` answers: the choice, and the project setting that beats it, if any.
+fn with_override(agent: &Agent, chosen: String) -> String {
+    match project_override(agent, &chosen) {
+        Some(note) => format!("{chosen}. {note}"),
+        None => chosen,
+    }
+}
+
+/// What to say when the trusted project's own theme beats the one just saved.
+pub(super) fn project_override(agent: &Agent, chosen: &str) -> Option<String> {
+    let resources = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted)).ok()?;
+    override_note(resources.trusted, &resources.project_settings, chosen)
+}
+
+fn override_note(trusted: bool, project: &json::JsonValue, chosen: &str) -> Option<String> {
+    let theirs = project["theme"].as_str().filter(|theirs| trusted && *theirs != chosen)?;
+    Some(format!("This folder's .pi/settings.json sets theme {theirs}, which wins at the next start here"))
+}
+
+#[cfg(test)]
+mod override_tests {
+    #[test]
+    fn a_project_theme_that_wins_is_named() {
+        let project = json::object! {theme:"paper"};
+        assert!(super::override_note(true, &project, "nord").unwrap().contains("theme paper"));
+        assert!(super::override_note(true, &project, "paper").is_none());
+        assert!(super::override_note(false, &project, "nord").is_none());
+    }
+}
+
 /// Interactive `/theme [name]` slash command with live full-screen preview.
 pub(super) fn command(
     agent: &mut Agent,
@@ -635,12 +679,12 @@ pub(super) fn command(
             })?;
         let saved = apply(agent, sink, setting, &matched)?;
         let _ = Markdown::for_agent(agent);
-        return Ok(Some(saved));
+        return Ok(Some(with_override(agent, saved)));
     }
     let mut term = Terminal::open(crate::terminal::Mode::Selector)?;
     let chosen = select(agent, sink, &mut term, setting)?;
     let _ = Markdown::for_agent(agent);
-    Ok(chosen)
+    Ok(chosen.map(|chosen| with_override(agent, chosen)))
 }
 
 /// First-run color mode chooser shown once on a fresh fullscreen launch.

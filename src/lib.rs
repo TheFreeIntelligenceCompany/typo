@@ -441,9 +441,10 @@ pub type Error = Box<dyn std::error::Error>;
 /// What stops part of Typo from working, said once at start: rules that refuse every tool,
 /// hooks that are not installed as written, and `mcp.json` files that could not be used.
 pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
-    let mcp = agent.mcp_view().1.into_iter();
-    // The others come from extensions, which have already been reported.
-    let mcp = mcp.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"));
+    #[cfg(any(unix, windows))]
+    let settings = interactive::settings::file_problems(&agent.settings.shell.cwd, agent.prompt_resources.project_files_trusted);
+    #[cfg(not(any(unix, windows)))]
+    let settings: Vec<String> = Vec::new();
     // The project's file was only read if it is trusted.
     let harnesses = resources::agent_dir().map(|dir| {
         let trusted = agent.prompt_resources.project_files_trusted;
@@ -451,9 +452,18 @@ pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
     });
     agent.permissions.broken.iter().chain(&agent.permissions.warnings).cloned()
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| format!("hooks: {warning}")))
-        .chain(mcp)
+        .chain(mcp_config_errors(agent))
+        .chain(settings)
+        .chain(agent.prompt_resources.coordinators.warnings())
         .chain(harnesses.unwrap_or_default())
         .collect()
+}
+
+/// The `mcp.json` entries that could not be used. The other MCP errors come from extensions,
+/// which have already been reported.
+pub(crate) fn mcp_config_errors(agent: &agent::Agent) -> impl Iterator<Item = String> + use<> {
+    let errors = agent.mcp_view().1.into_iter();
+    errors.filter(|error| error.contains("mcp.json")).map(|error| format!("config error: {error}"))
 }
 
 /// How long a signalled server waits for a client that takes none of its output.
@@ -487,17 +497,26 @@ pub(crate) fn stop_on_signals(
 #[cfg_attr(not(unix), allow(unused_variables))]
 fn unless_signalled<T: Send + 'static>(
     agent: &mut agent::Agent,
+    // Said once on stderr if it takes long: a caller that leaves its input open looks like a hang.
+    waiting: Option<&str>,
     read: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, Error> {
     let (sent, received) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let _ = sent.send(read());
     });
+    let started = std::time::Instant::now();
+    let mut waiting = waiting;
     loop {
         match received.recv_timeout(std::time::Duration::from_millis(50)) {
             Ok(value) => return Ok(value),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             Err(error) => return Err(error.into()),
+        }
+        if started.elapsed().as_secs() >= 5
+            && let Some(text) = waiting.take()
+        {
+            eprintln!("{text}");
         }
         #[cfg(unix)]
         if terminal::process_signal() != 0 {
@@ -739,14 +758,15 @@ fn run_args(mut args: Args) -> Result<(), Error> {
     };
     let mut stdin = Vec::new();
     if !io::stdin().is_terminal() {
-        stdin = unless_signalled(&mut agent, || {
+        let waiting = "Waiting for the end of the piped input. If there is none, add `< /dev/null` to the command.";
+        stdin = unless_signalled(&mut agent, Some(waiting), || {
             let mut bytes = Vec::new();
             io::stdin().read_to_end(&mut bytes).map(|_| bytes)
         })??;
     }
     // An @file may be a pipe that nothing has written to yet.
     let files = args.file_args.clone();
-    let (file_text, mut images) = unless_signalled(&mut agent, move || {
+    let (file_text, mut images) = unless_signalled(&mut agent, None, move || {
         input::attachments(&files).map_err(|error| error.to_string())
     })??;
     let prompts = input::prompts(
@@ -772,11 +792,20 @@ fn run_args(mut args: Args) -> Result<(), Error> {
         }
         return interactive::run(agent, &args, prompts, images, &migrated_credentials);
     }
+    // The chat shows this at startup; a script's run says it on stderr. A resumed conversation
+    // whose model is gone goes on quietly here, as in Pi.
+    if let Some(message) = agent.model_fallback_message.as_ref().filter(|message| message.starts_with("Your default model")) {
+        eprintln!("Warning: {message}");
+    }
     if json_mode {
-        sink.emit(match &agent.session {
+        let header = sink.emit(match &agent.session {
             Some(s) => s.header.clone(),
             None => session::memory_header(args.session_id.as_deref())?,
-        })?
+        });
+        if sink.reader_gone() {
+            return Ok(());
+        }
+        header?
     }
     let started = agent.session_event(
         json::object! {"type":"session_start",reason:"startup"},
@@ -818,6 +847,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
                     .prompt(prompt, std::mem::take(&mut images), &mut sink)
                     .map(|_| ()),
             )?;
+            // The last reply in the history answers something older: print nothing and fail.
+            if agent.prompt_blocked {
+                return Err("The prompt was not sent to the model.".into());
+            }
         }
         if let Some(said) = agent.spend_stopped() {
             // What the model already wrote is printed; then the reason, and its own exit code.
@@ -921,6 +954,10 @@ fn run_args(mut args: Args) -> Result<(), Error> {
             std::process::exit(128 + signal);
         }
     }
+    // `--mode json | head -1`: the run stopped because nobody reads it, and it was cleaned up.
+    if sink.reader_gone() {
+        return Ok(());
+    }
     result
 }
 
@@ -939,22 +976,35 @@ pub fn run_cli() -> ExitCode {
 }
 
 /// `println!` panics when the reader has gone (`typo cron list | head -1`). That ends the
-/// program quietly with success, as `--list-models` does; every other panic is unchanged.
+/// program quietly with success, as `--list-models` does. Output that cannot be written for
+/// another reason, such as a full disk, is an error on one line. Every other panic is unchanged.
 fn quiet_closed_pipes() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         // ponytail: matches the standard library's message and the Unix "Broken pipe" text;
         // another platform's wording keeps the ordinary panic.
-        let closed = info.payload().downcast_ref::<String>().is_some_and(|text| {
-            text.starts_with("failed printing to std") && text.contains("Broken pipe")
-        });
-        if !closed {
-            report(info);
-        } else if std::thread::current().name() == Some("main") {
-            background_shells::manager().stop_all();
-            std::process::exit(0);
+        // On a terminal the ordinary panic goes on, which puts the terminal's settings back.
+        let unwritten = info.payload().downcast_ref::<String>().and_then(|text| unwritten(text))
+            .filter(|cause| cause.contains("Broken pipe") || !io::stdout().is_terminal());
+        match unwritten {
+            Some(cause) if std::thread::current().name() == Some("main") => {
+                background_shells::manager().stop_all();
+                if cause.contains("Broken pipe") {
+                    std::process::exit(0);
+                }
+                // `eprintln!` would panic again where that is what cannot be written.
+                let _ = io::Write::write_fmt(&mut io::stderr(), format_args!("Error: could not write the output: {cause}\n"));
+                std::process::exit(1);
+            }
+            Some(cause) if cause.contains("Broken pipe") => {}
+            _ => report(info),
         }
     }));
+}
+
+/// Why `println!` or `eprintln!` failed, from its panic message.
+fn unwritten(panic: &str) -> Option<&str> {
+    panic.strip_prefix("failed printing to std")?.split_once(": ").map(|(_, cause)| cause)
 }
 
 /// The arguments as strings, or an error naming the first bad one by position only: echoing it
@@ -969,6 +1019,31 @@ fn utf8_arguments(arguments: impl IntoIterator<Item = std::ffi::OsString>) -> Re
                 .map_err(|_| format!("Error: argument {} is not valid UTF-8", i + 1))
         })
         .collect()
+}
+
+/// `typo logout` takes nothing: a mistyped or `--help` argument must not sign anyone out.
+fn logout(args: &[String]) -> Result<ExitCode, Error> {
+    if asks_help(args) {
+        println!("Usage: typo logout\n\nSign out of your FreePi account on this computer and end its sessions.");
+        return Ok(ExitCode::SUCCESS);
+    }
+    takes_at_most(args, 0, "typo logout")?;
+    let said = freepi::auth::run_logout(&resources::agent_dir()?)?;
+    println!("{said}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Whether a command's arguments ask for its help, so it must not act.
+pub(crate) fn asks_help(args: &[String]) -> bool {
+    args.iter().any(|a| a == "-h" || a == "--help")
+}
+
+/// Refuse a command's extra arguments before it changes anything.
+pub(crate) fn takes_at_most(args: &[String], count: usize, command: &str) -> Result<(), Error> {
+    match args.get(count) {
+        Some(extra) => Err(format!("Unexpected argument \"{extra}\" for `{command}`. Nothing was changed.").into()),
+        None => Ok(()),
+    }
 }
 
 /// Run the full `typo` CLI with an explicit argument list (excluding argv[0]).
@@ -1053,12 +1128,7 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
         workflows::run_cli(args.collect())
     } else if args.peek().is_some_and(|arg| arg == "logout") {
         args.next();
-        resources::agent_dir()
-            .and_then(|dir| freepi::auth::run_logout(&dir))
-            .map(|msg| {
-                println!("{msg}");
-                ExitCode::SUCCESS
-            })
+        logout(&args.collect::<Vec<_>>())
     } else {
         run_args(parse_args(args)).map(|()| ExitCode::SUCCESS)
     };
@@ -1069,7 +1139,10 @@ pub fn run_cli_with(arguments: impl IntoIterator<Item = String>) -> ExitCode {
     // So do commands still being waited for, such as a `!command` key that `/provider` looked
     // up in the background.
     #[cfg(unix)]
-    proc::end_running();
+    {
+        interactive::panel::finish_commit_before_exit();
+        proc::end_running();
+    }
     match result {
         Ok(code) => code,
         // Ctrl+C at a first-start question: leave without a message.
@@ -1995,6 +2068,15 @@ mod argument_tests {
         assert_eq!(error, "Error: argument 2 is not valid UTF-8");
         assert_eq!(super::utf8_arguments(["a".into(), "b".into()]).unwrap(), ["a", "b"]);
     }
+
+    #[test]
+    fn a_failed_print_is_told_from_other_panics() {
+        assert_eq!(
+            super::unwritten("failed printing to stdout: No space left on device (os error 28)"),
+            Some("No space left on device (os error 28)")
+        );
+        assert_eq!(super::unwritten("index out of bounds: the len is 0"), None);
+    }
 }
 
 #[cfg(test)]
@@ -2185,5 +2267,16 @@ mod truncated_attempt_tests {
         assert!(truncated_attempt_kept_from_the_model(entries("length", "x", false).iter()).is_none());
         // Hidden for another reason, not an output limit: not this path's business.
         assert!(truncated_attempt_kept_from_the_model(entries("error", "x", true).iter()).is_none());
+    }
+}
+
+#[cfg(test)]
+mod logout_tests {
+    #[test]
+    fn a_stray_argument_is_refused_before_anything_is_done() {
+        let extra = ["--bogus".to_owned()];
+        assert!(super::takes_at_most(&extra, 0, "typo logout").unwrap_err().to_string().contains("--bogus"));
+        assert!(super::takes_at_most(&[], 0, "typo logout").is_ok());
+        assert!(super::asks_help(&["--help".to_owned()]));
     }
 }

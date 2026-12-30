@@ -198,7 +198,15 @@ pub(super) fn load(
     if doc.has_key("autoEnableCodemode") && !doc["autoEnableCodemode"].is_boolean() {
         errors.push(format!("{source}: autoEnableCodemode must be a boolean"));
     }
+    if doc.has_key("servers") && !doc.has_key("mcpServers") {
+        errors.push(format!("{source}: \"servers\" is not read; put the servers under \"mcpServers\""));
+    }
     for (name, cfg) in doc["mcpServers"].entries() {
+        if cfg["disabled"] == true {
+            errors.push(format!(
+                "{source}: server \"{name}\": \"disabled\" is not read; use \"enabled\": false to turn it off"
+            ));
+        }
         if let Err(e) = validate(name, cfg, scope) {
             errors.push(format!("{source}: {e}"));
             continue;
@@ -541,4 +549,23 @@ pub fn run(args: &[String]) -> Result<std::process::ExitCode, Error> {
     } else {
         std::process::ExitCode::SUCCESS
     })
+}
+
+#[cfg(test)]
+mod config_key_tests {
+    #[test]
+    fn keys_that_are_not_read_are_named() {
+        let dir = std::env::temp_dir().join(format!("typo-mcp-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let problems = |text: &str| {
+            std::fs::write(dir.join("mcp.json"), text).unwrap();
+            let mut errors = Vec::new();
+            super::load(&dir, "global", &mut Vec::new(), &mut errors);
+            errors.join("\n")
+        };
+        assert!(problems(r#"{"servers":{"a":{"command":"true"}}}"#).contains("\"mcpServers\""));
+        assert!(problems(r#"{"mcpServers":{"h":{"command":"true","disabled":true}}}"#).contains("\"enabled\": false"));
+        assert_eq!(problems(r#"{"autoEnableCodemode":true}"#), "");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

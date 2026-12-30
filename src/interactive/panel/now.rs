@@ -33,7 +33,7 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             "goal".into(),
             (Tone::Good, "◎"),
             format!("Goal: {}", first(&goal.objective)),
-            (Tone::Dim, format!("step {} of {}", goal.continuations_used + 1, goal.max_continuations + 1)),
+            (Tone::Dim, goal.follow_up().unwrap_or_else(|| "no follow-ups yet".into())),
             vec![Action::open("open"), Action::new("X", "clear goal", Act::ClearGoal).ask("Clear this goal?", "Typo stops following up on it. The current turn finishes.", "clear")],
         );
     }
@@ -79,7 +79,11 @@ pub(super) fn items(ctx: &Ctx) -> Vec<Item> {
             group: "Ended".into(),
             mark: (Tone::Dim, "$"),
             title: first(&shell.command),
-            note: (Tone::Dim, shell.status.label()),
+            // The reason for a failure is long; it is in the detail pane.
+            note: (Tone::Dim, match shell.status {
+                crate::background_shells::ShellStatus::Failed(_) => "failed".to_owned(),
+                _ => shell.status.label(),
+            }),
             actions: vec![Action::open("open")], meter: None
         });
     }
@@ -142,6 +146,9 @@ pub(super) fn detail(ctx: &Ctx, id: &str) -> Vec<Line> {
         ("shell", id) => match crate::background_shells::manager().get(id) {
             Some(shell) => {
                 let mut lines = vec![dim(shell.cwd.display().to_string()), head(format!("$ {}", shell.command)), plain("")];
+                if let crate::background_shells::ShellStatus::Failed(why) = &shell.status {
+                    lines.extend([(Tone::Bad, why.clone()), plain("")]);
+                }
                 if shell.output_lines.is_empty() {
                     lines.push(dim("No output yet."));
                 }

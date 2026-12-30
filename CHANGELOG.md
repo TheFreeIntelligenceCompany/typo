@@ -2,6 +2,169 @@
 
 ## Unreleased
 
+## 0.1.57
+
+- **Fixed: a mistyped key in `keybindings.json` no longer turns the action off.** The default key stays, and Typo names unknown actions, unusable keys and two actions on one key at start and after `/reload`.
+- **Fixed: `/settings` says when a project sets an option.** The row says that `.pi/settings.json` wins after a reload.
+- **Fixed: a broken `coordinators.json` is named** at start, after `/reload` and in `/coordinator`, so you know your profiles were not loaded.
+- **Fixed: unusable `theme`, `retry` and `journal` values in `settings.json` are named.**
+- **Fixed: an unknown theme in a project's settings is named**, with the file to fix.
+- **Fixed: a `settings.json` you are not allowed to read** now says to check the file, not its JSON.
+- **Fixed: a folder with only `.pi/coordinators.json` now asks for your trust,** and "Never trust" keeps the file from loading. Such a file can choose the model, tools and prompt.
+- **Fixed: more shell commands are refused when they would show Typo's saved keys,** such as `diff -r`, `git diff --no-index`, `grep -d recurse`, `ag`, `7z` and `find -exec` on the agent folder or a folder above it.
+- **Fixed: a misspelled key in `permissions.json` is reported** at start, on `/permissions reload` and in `/permissions status`, with the rule it is in and what happens to that rule.
+- **Fixed: a question about an agent's multi-line command says that it has several lines,** not that it holds invisible characters.
+- **Fixed: `typo guide permissions` says that SSH private keys are refused to the file tools only.** A shell command that you allow can read them.
+- **Fixed: warnings and messages from `SessionStart`, `SessionEnd` and `Notification` hooks are shown.** The screen used to be painted over them. In the inline chat, `/new` also shows "New session started." again.
+- **Fixed: when a `PreToolUse` hook changes a tool call, the chat shows what it now uses,** and the model is told, so it no longer guesses why the output is different.
+- **Fixed: while a `Stop` hook runs, the working line says so,** with Esc to stop it. The screen used to look finished.
+- **Fixed: in `typo mcp serve`, a `typo_prompt` call refused for its model or thinking level no longer leaves an empty conversation** in `typo_sessions`.
+- **Fixed: in an editor, "MCP server not connected" starts on its own line,** not at the end of the reply.
+- **Fixed: the RPC guide says how to answer a confirm dialog** (`confirmed`) and how to dismiss any dialog (`cancelled`).
+- **Fixed: your own message shows every `$` you typed,** as in `for i in $(seq 1 9); do echo $i; done`.
+- **Fixed: agent and workflow reports and `/tree` keep the `**` of code,** such as `a ** b`.
+- **Fixed: the footer keeps `agent:NAME` in view down to 40 columns,** leaving out counts and the model name.
+- **Fixed: `/aside off` also closes the answer box, and drops an answer still on its way.** The box says how to hide it.
+- **Fixed: the goal line shows `follow-up 2/8` once Typo has gone on by itself,** instead of `step 1/9` beside the task count.
+- **Fixed: switching from full screen to regular in `/settings` keeps the conversation on screen.**
+- **Fixed: in regular mode, a long table whose rows do not start with `|` is shown once,** when it is complete. It used to be printed again and again while it was written.
+- **Fixed: in regular mode, a long reply is no longer repeated when you resize the window while it is written.** Lines already shown keep their line breaks, and the reply goes on in the new width.
+- **Fixed: in regular mode, making the window smaller no longer fills tmux's scrollback with copies of the message box** and the line above it.
+- **Fixed: if Typo is killed while `/undo` restores files, the next start in that folder says so.** `/undo back` then puts every file and folder back as it was, also from a new session, and names any file that something else is in the way of.
+- **Fixed: `/journal` knows what you took back with `/undo`,** so it no longer tells you to commit it.
+- **Fixed: the model knows what your `/workflow run` did,** also when it failed or you stopped it. The report is saved in the conversation and shown again by `/resume`.
+- **Fixed: when Typo's output cannot be written, as on a full disk, it says so in one line** and ends with exit code 1 instead of crashing.
+- **Fixed: a long progress line that rewrites itself no longer pushes earlier output out of a `!` result,** and such output is not called truncated.
+- **Fixed: your saved default model starts again** even when it is not one of your favourites. `--models` still limits a run to the models you name.
+- **Fixed: `/model name` picks the model with that name,** such as `vendor/name`, not a look-alike like `name-abliterated`.
+- **Fixed: the panel's Schedule and Skills pages scroll in a small window** with PgDn and PgUp.
+- **Fixed: the permission mode message fits 80 columns,** including `/permissions save`.
+- **Fixed: Enter on a provider's unchanged Name field keeps the name.**
+- **Fixed: side questions (`? question`) are answered by your chat model when the automatically picked one is refused.** A failure now stays under your question, readable, and says what to do.
+- **Fixed: `/aside` says its list is choosing the model for side questions,** not your chat model.
+- **Fixed: `!git commit` without `-m` no longer hangs.** A `!` command that opens a full-screen editor or viewer is stopped and tells you what to do; editors with their own window still work.
+- **Fixed: progress that rewrites its line shows as one line,** and a background command shows the line it is still writing.
+- **Fixed: a failed background command no longer squeezes the other rows in `/panel`;** open it to read why.
+- **Fixed: `!!` output no longer counts in the context percentage,** as it is never sent to the model.
+- **Fixed: a paused loop no longer counts down in `/loop list`.** `/loop pause`, `resume` and `delete` accept `1` for `cron-1`, and say what to type when no loop is named.
+- **Fixed: in full screen, live reasoning appears once,** in the chat, not again above the message box.
+- **Fixed: `/resume`, `/fork`, `/clone` and `/import` say when they stopped running agents,** and the stopped agent's record says you switched sessions.
+- **Fixed: the agent card of a worker fixing a review shows the problem** instead of "… [truncated]".
+- **Fixed: the footer keeps `agent:NAME` and `coord:NAME` in view,** shortening token counts and the model name first.
+- **Fixed: the automatic compaction line names Esc once.**
+- **Fixed: the import and missing-folder questions show their title once.**
+- **Fixed: Esc on a tool while a background command runs shows the tool once,** then the note about `/shells`.
+- **Fixed: `/reload` starts your extensions again after their process has ended,** for example after Esc stopped one that was stuck.
+- **Fixed: a message no longer vanishes after the extensions have stopped.** Typo says so once and goes on without them. If an extension could change what you send, the message stays in the box; if one checks tool calls, no tool runs until `/reload`.
+- **Fixed: an extension that fails while handling a tool's result is reported in the terminal.** The model gets that result unchanged.
+- **Fixed: a late error in an extension is a notice with the file and line,** instead of text written over the message box. `/extensions` lists it too.
+- **Fixed: `typo list` and `typo install -l` say when a project's packages are left out** because the folder is not trusted.
+- **Fixed: `typo remove` accepts a package as `typo list` shows it.**
+- **Fixed: when an MCP server lists a tool Typo cannot use, the error names the tool and what is missing.**
+- **Fixed: `/doc save` no longer replaces your unsaved edit with text the model wrote.** It says that your edit is set aside and that `/doc <file>` shows it, to be saved then.
+- **Fixed: two `/doc` comments sent one after the other both take effect,** also when Typo changes the document while a comment is being answered. The second answer used to undo the first.
+- **Fixed: leaving Typo asks before an unsaved `/doc` edit is lost,** in one question together with running work. This also covers `Ctrl+D` and `Ctrl+C` twice; when everything is saved, nothing is asked.
+- **Fixed: the line about an unsaved `/doc` edit stays while the edit is out of sight,** also after `/doc close` and `/doc`.
+- **Fixed: `/doc` comments and edits are kept when you open the same or another file, start or resume a session, or reload.** `/doc <file>` shows them again, `/doc <title>` a document that came from no file. A comment you were still typing is kept too.
+- **Fixed: `/theme ` completion lists your own themes,** with the one in use first, so Enter does not switch away from it.
+- **Fixed: `/skill:name` followed by a new line loads the skill,** with the rest as what you asked.
+- **Fixed: workflow reports and `/workflow show` end cut text with `…`.** `/workflow status <run-id>` has the full output.
+- **Fixed: `/workflow run` names the word it refused** and shows how to quote a value with spaces.
+- **Fixed: a session started with `@file` is listed by what you asked,** not by the file's path.
+- **Fixed: `typo -p` says on stderr when your input did not fit the model** and the answer comes from a summary.
+- **Fixed: `typo --mode json ... | head -1` ends quietly** instead of failing with "Broken pipe".
+- **Fixed: an empty `@file` gets a warning** that it was not attached.
+- **Fixed: `typo preview --help` shows the shell commands,** not the `/preview` ones.
+- **Fixed: `/doc` says when a comment's edit is not saved to the file.** Type `/doc save` to write it; closing the panel or opening another file keeps it, and `/doc <file>` shows it again.
+- **Fixed: a command typed after a `/doc` comment runs as a command** instead of being sent as another comment.
+- **Fixed: in regular mode `/doc` no longer offers the mouse wheel or a close mark,** which do nothing there. Use Shift+↑↓ and Alt+X.
+- **Fixed: on a short terminal `/doc` asks you to enlarge it** instead of pushing the footer off the screen.
+- **Fixed: resizing no longer scrolls the selected `/doc` paragraph out of view.**
+- **Fixed: `/doc up`, `down`, `top` and `bottom` say when no document is open.**
+- **Fixed: `/panel changes` says "detached HEAD"** instead of "on not on a branch".
+- **Fixed: a commit refused because of conflicts tells you to resolve them** instead of pointing to a key that is not there.
+- **Fixed: a `deny` or `ask` rule on reading a file now holds for every Typo tool that opens it,** such as `share_document`, `look_at_image` and `agent_drive_save`, and for the files `create_website` would publish. Only `read` and `grep` followed it before.
+- **Fixed: in an editor (`typo acp`), the choice for the whole session names what it covers.** For `write` and `edit` it now reads "Allow all file changes for this session".
+- **Fixed: `/panel permissions` says that in Ask me first Typo may answer routine questions from its own agents for you.**
+- **Fixed: when `typo mcp serve` refuses a tool because nobody can approve it, it says how to allow it.** Start it with `--permission-mode unrestricted` or add a rule to `permissions.json`.
+- **Fixed: stopping `/journal now` saves nothing,** and a summary the model could not write says which model failed. A working line shows while it is written; press Esc to stop.
+- **Fixed: many waiting messages or `!` lines no longer push each other off a short window.** The first few show with how many more wait; Alt+Up takes them back.
+- **Fixed: after a stopped or unreachable request, ↑ brings back the message you sent,** and Typo does not suggest ↑ when the message box is not empty.
+- **Fixed: slow session hooks no longer look like a freeze** on `/new`, `/resume`, `/fork` and `/clone`. A working line shows; Esc stops a `SessionStart` hook.
+- **Fixed: `/reload` says "Reloading…"** while slow extensions load.
+- **Fixed: Esc during a `UserPromptSubmit` hook puts your message back in the box** and says it was not sent, instead of saying a hook blocked it.
+- **Fixed: `/undo` says "Remove only" for a file it would delete,** not "Restore only", and then says it removed that file.
+- **Fixed: a large `/undo` no longer looks frozen.** It shows how many files are done, Esc stops it with every file as it was, apart from ones edited meanwhile, which keep the edit and are named, and Ctrl+C pressed meanwhile no longer closes Typo.
+- **Fixed: `/undo` and checkpoints are much faster with many changed files.** Restoring 3,000 files takes seconds, not minutes.
+- **Fixed: an `/undo` that fails or is stopped also leaves folders as they were,** with their permissions and the empty ones.
+- **Fixed: Typo waits as long as a provider asks before trying again.** If that is over a minute, it stops and tells you how long to wait.
+- **Fixed: a session file that cannot be written is explained:** which file, and to check that you can write to it.
+- **Fixed: a provider that goes quiet is no longer called unreachable.** Typo says how long it waited; try again or choose another model with `/model`.
+- **Fixed: a server error or error page is one sentence in the chat,** not a page of HTML.
+- **Fixed: a web page in place of a reply says so.** Check the address in `/provider`.
+- **Fixed: a reply that breaks off and is tried again says so,** so the copies do not read as the model repeating itself.
+- **Fixed: answering a plan with "Build as planned." or "build" ends planning,** so Typo no longer asks "You asked for a plan first" afterwards.
+- **Fixed: a `deny` or `ask` rule works however you write the tool's name.** `Bash` or `Write` in `permissions.json` used to do nothing, without a word.
+- **Fixed: a question from one of your `ask` rules no longer offers "Allow all … until you exit",** because the rule asks again next time. Choose `Allow once` or `Deny`.
+- **Fixed: Ask when risky says when no classifier is connected** and that it asks each time, in `/permissions` and `/panel permissions`. Run `typo classify --list` to see the models you can connect.
+- **Fixed: saving a permission mode says when this project's files hold a stricter one,** and `/panel permissions` marks that mode.
+- **Fixed: `/permissions status` starts with what is wrong in a broken `permissions.json`.**
+- **Fixed: an agent's question says "Left to you: …"** before the reason Typo did not answer it itself.
+- **Fixed: Esc now stops everything that was waiting.** Queued commands and `!` lines no longer run afterwards: a single one returns to the box, otherwise they are listed and Up finds them.
+- **Fixed: commands you queue are shown above the message box, and Alt+Up takes them back.**
+- **Fixed: a message queued while a reply was failing returns to the message box.** Press Enter to send it.
+- **Fixed: `/session` and `/name` show the whole conversation while Typo is working.**
+- **Fixed: a message from a background agent is still shown after you resume a conversation.**
+- **Fixed: after Ctrl+C on a workflow, the hint says Esc or Ctrl+C stops it.**
+- **Fixed: cut command output no longer gives a wrong count of earlier lines.**
+- **Fixed: a long table in a regular-mode reply is printed once, with its header.** Typo says it is writing the table until it is complete.
+- **Fixed: a `/doc` comment whose answer is cut off or unreadable says so and leaves the document as it was.** Larger documents now get room for the whole answer.
+- **Fixed: text pasted while writing a `/doc` comment goes into the comment.**
+- **Fixed: `/doc` keeps the indentation of nested lists.**
+- **Fixed: on a very narrow terminal `/doc` asks you to widen it instead of showing a cut box.** Alt+X still closes it.
+- **Fixed: a commit refused in `/panel changes` shows the end of the hook's output,** where the failure usually is.
+- **Fixed: leaving Typo while a `/panel` commit is running waits up to 30 seconds for it and tells you the result.** Ctrl+C stops waiting.
+- **Fixed: `/panel changes` says a merge is in progress and can finish it,** even when no file differs.
+- **Fixed: a pasted commit message keeps its subject and body on separate lines.**
+- **Fixed: `mcp.json` with `servers` or `disabled` now says what to write instead.** Use `mcpServers`, and `"enabled": false`.
+- **Fixed: prompt templates that could never run are named at start.** Rename one with a space or a built-in command's name; write text into an empty one.
+- **Fixed: a settings.json that cannot be read now says why and where.** Correct that spot and type `/reload`.
+- **Fixed: `/reload` names broken `mcp.json` entries.**
+- **Fixed: `/reload` says when `permissionMode` in settings.json differs from the mode in use.** Type `/permissions <mode>` to change it.
+- **Fixed: a setting with a value Typo cannot use is now named, with what it accepts.**
+- **Added: `typo -p` says when it waits for piped input.** A script that leaves the input open no longer looks stuck; add `< /dev/null`.
+- **Fixed: `"defaultTools": "read"` no longer takes every tool away.** Typo reads it as the list `["read"]` and asks you to write it that way.
+- **Fixed: a reply is no longer cut in two by a second Thinking block.**
+- **Fixed: your sent message shows what you typed.** `__init__`, `a**2` and `17*23` no longer lose characters, and lines keep their indentation.
+- **Fixed: a question now names the "Allow ..." choice it says you can take back.**
+- **Fixed: a renamed file in `/panel changes` says its old name and shows only the edited lines.**
+- **Fixed: before replacing a very large file you can see what will be written.** Press PgDn to reach the end.
+- **Fixed: clearing a name in `/resume` and pressing Enter removes it.**
+- **Fixed: `/resume` shows each conversation's folder in an 80-column terminal.** Press Tab to see all folders.
+- **Fixed: the trust question shows the whole warning about a broken `.pi/settings.json`.**
+- **Fixed: typing a model's exact ID in `/model` selects that model.**
+- **Fixed: `typo logout --help` or a mistyped argument no longer signs you out.** The same goes for `cron`, `trigger`, `timp` and `workflow delete`: asking for help or adding a stray word changes nothing.
+- **Fixed: a prompt blocked by a hook now fails `-p` and `--mode json` (exit 1)** instead of looking successful. Cron and triggers record the run as failed.
+- **Fixed: `typo trigger fire --data … name` works in either order,** and `--data` without a value starts no run.
+- **Fixed: `typo cron add` refuses a model from a provider it does not know,** and warns when the provider's model list lacks the name or `--tools` names an unknown tool. Such a job used to fail on every run without a word beforehand.
+- **Fixed: a default model that is not available is no longer replaced silently.** Typo names it and the one used instead; choose another with `/model`.
+- **Fixed: `/settings` says when the permission mode shown is only for this session,** and what new sessions start on.
+- **Fixed: `/theme` says when this folder's `.pi/settings.json` will override your choice** at the next start.
+- **Fixed: closing the terminal at an approval question is no longer recorded as you denying it.**
+- **Fixed: a message you send while another Typo works in the conversation stays in the box,** so you can send it after `/resume` or `/new`.
+- **Fixed: exporting an unsaved conversation to HTML says what to do:** use `/export name.jsonl`.
+- **Fixed: a conversation of only `!` commands is listed by its first command** instead of "(no messages)".
+- **Fixed: you can type while `/compact` or `/workflow run` is at work.** The message box works as during a reply: your text is visible, a message you enter waits until the command ends, `/panel` opens, and a workflow's agents are listed as they run. Esc puts waiting messages back in the box and sends nothing.
+- **Fixed: nothing typed during an extension's command is sent after you stop it.** It comes back to the message box as a draft.
+- **Fixed: a `!` or `!!` command entered during a reply runs as your own command.** It waits above the message box until the reply ends, and is no longer sent to the model as a message.
+- **Fixed: `!` alone shows how to run a command** instead of doing nothing.
+- **Fixed: a question no longer says "You were typing" when you only entered a command.** Its first choice is selected and Enter answers it.
+- **Fixed: a broken agent file is named.** Typo lists it at start with what is wrong, and `/agent` says why it could not be chosen.
+- **Fixed: `/workflow list` names a workflow file it cannot read.** It shows the file and what is wrong with it, so you can correct it.
+- **Fixed: a question from a background agent is shown at once.** Typo now answers it, or asks you, while the prompt is idle. If you are typing, it waits and tells you in one line; send your message and it is read first.
+- **Fixed: Typo knows when background agents have finished.** It no longer says an agent has not reported when it has.
+- **Fixed: an agent can report back without asking you.** A message from an agent to the main conversation no longer needs a yes. Messages to other agents still ask, and now say why. Your own deny and ask rules still apply.
+
 ## 0.1.56
 
 - **The line above the message box says what you are working on.** It shows the conversation's name (`/name`), or else your first message. The name no longer repeats beside the folder at the bottom.

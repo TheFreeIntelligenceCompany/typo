@@ -80,6 +80,10 @@ fn judge(tool: &str, args: &Value, cwd: &Path, mode_only: bool) -> Option<String
     if !mode_only {
         return Some("A permission rule, a hook or a tool Typo does not provide asks for this.".into());
     }
+    // Only a message past the parent gets here; the person decides, and is told why.
+    if tool == "send_message" {
+        return Some("Messaging another agent can continue a finished one, which spends money, so you decide.".into());
+    }
     let Some((_, keys)) = TOOL_KEYS.iter().find(|(name, _)| *name == tool) else {
         return Some(format!("`{}` is not a tool Typo checks for its agents.", super::short(tool, 40)));
     };
@@ -96,6 +100,11 @@ fn judge(tool: &str, args: &Value, cwd: &Path, mode_only: bool) -> Option<String
         return Some("The file is too long to check.".into());
     }
     if hidden_in(tool, args) {
+        let mut others = args.clone();
+        others.remove("command");
+        if tool == "bash" && !hidden_in(tool, &others) && args["command"].as_str().is_some_and(|c| !hides(c, true)) {
+            return Some("The command has several lines or a tab, so Typo cannot check it for you.".into());
+        }
         return Some("The call holds invisible or direction-changing characters.".into());
     }
     let Ok(root) = std::fs::canonicalize(cwd) else {

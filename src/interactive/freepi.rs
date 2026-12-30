@@ -537,10 +537,69 @@ fn tell_skipped(agent: &Agent, fullscreen: bool, result: Result<(), String>) {
     }
 }
 
+const CUT_OFF: &str = "The last undo in this folder was cut off before its end, so some files are from before it and some from after it.";
+const PUT_BACK: &str = "/undo back puts every file back as it was before that undo.";
+
+/// At the start: an undo that a kill or a power loss cut off, and how to put the files back.
+pub(super) fn tell_cut_off(agent: &Agent, fullscreen: bool) {
+    if checkpoints::cut_off(&agent.settings.shell.cwd) {
+        let first = checkpoint_session(agent).err().map_or_else(String::new, |needs| {
+            format!("{} Then ", needs.to_string().trim_start_matches("Can't undo: earlier changes were not saved. "))
+        });
+        emit_notice(fullscreen, format!("{CUT_OFF} {first}{PUT_BACK}"));
+    }
+}
+
 /// Why the last checkpoint could not be made, empty once one was.
 static SKIPPED: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
+/// Run a part of `/undo`. The working line says how far it is, and Esc stops it. Keys pressed
+/// meanwhile are dropped: they must not answer the question that follows, nor close Typo.
+fn watched<T>(label: &str, work: impl FnOnce(checkpoints::Watch) -> T) -> T {
+    use crate::terminal::{Key, Mode, Terminal};
+    let cancel = crate::provider::Cancellation::default();
+    let watch = |what: &str, done: usize, all: usize| {
+        if all > 0 {
+            crate::working_indicator::swap_message(&progress(what, done, all));
+        }
+        // A closed terminal stops it like Esc: the files are put back before Typo ends.
+        !cancel.aborted() && crate::terminal::process_signal() == 0
+    };
+    crate::modal::blank_closed();
+    let label = format!("{label} · Esc to stop");
+    let before = crate::working_indicator::swap_message(&label);
+    let result = super::run_extension(&label, &cancel, || work(&watch));
+    crate::working_indicator::swap_message(&before);
+    if let Ok(mut terminal) = Terminal::open(Mode::InlineEditor) {
+        // A press while files were put back says nothing about Typo itself.
+        while let Ok(Some((key, _))) = terminal.component_input() {
+            if key == Key::Eof {
+                break;
+            }
+        }
+    }
+    result
+}
+
+fn progress(what: &str, done: usize, all: usize) -> String {
+    let count = |n: usize| crate::freepi::credits::format_number(n as i64);
+    let files = if all == 1 { "file" } else { "files" };
+    let stop = match what {
+        checkpoints::PUTTING_BACK => "",
+        checkpoints::RESTORING => " · Esc stops and puts them back",
+        _ => " · Esc to stop",
+    };
+    format!("{what} {} of {} {files}{stop}", count(done), count(all))
+}
+
 pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
+    match run_undo(agent, arg) {
+        Err(error) if error.to_string().starts_with("Undo stopped. ") => Ok(strip_ansi_and_controls(&error.to_string(), false)),
+        ended => ended,
+    }
+}
+
+fn run_undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     checkpoints::settle();
     // One message, not two: the note after a change stays quiet once /undo has answered.
     if missing_for_undo(agent).is_some() {
@@ -560,8 +619,11 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         return Ok(gone);
     }
     let cwd = &agent.settings.shell.cwd;
+    let cut_off = checkpoints::cut_off(cwd);
     let entries = checkpoints::list(cwd, session)?;
-    if entries.is_empty() {
+    let mut earlier = checkpoints::recoveries(cwd, session)?;
+    // A recovery point is something to go back to, also where no message was sent yet.
+    if entries.is_empty() && earlier.is_empty() {
         if let Ok(skipped) = SKIPPED.lock()
             && !skipped.is_empty()
         {
@@ -574,40 +636,44 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     };
     // Newest first, with what the last undo replaced above them and what earlier ones did below.
     let mut shown: Vec<_> = entries.iter().rev().cloned().collect();
-    let mut earlier = checkpoints::recoveries(cwd, session)?;
     if !earlier.is_empty() {
         shown.insert(0, earlier.remove(0));
     }
     shown.append(&mut earlier);
     let submodules = checkpoints::submodules(cwd);
-    let counts = checkpoints::change_counts(cwd, &shown);
-    let labels: Vec<_> = shown
-        .iter()
-        .zip(counts)
-        .map(|(entry, count)| {
-            let changes = match count {
-                Some(0) if !submodules.is_empty() => "  no changes outside submodules".to_owned(),
-                Some(0) => "  no changes".to_owned(),
-                Some(1) => "  1 file".to_owned(),
-                Some(n) => format!("  {n} files"),
-                None => String::new(),
-            };
-            match entry.seq {
-                checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
-                seq if seq > checkpoints::BEFORE_LAST_UNDO => {
-                    format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
+    // Only the list shows them, and counting takes time.
+    let labels = || -> Result<Vec<String>, Error> {
+        let counts = watched("Counting changed files", |watch| checkpoints::change_counts(cwd, &shown, watch))?;
+        Ok(shown
+            .iter()
+            .zip(counts)
+            .map(|(entry, count)| {
+                let changes = match count {
+                    Some(0) if !submodules.is_empty() => "  no changes outside submodules".to_owned(),
+                    Some(0) => "  no changes".to_owned(),
+                    Some(1) => "  1 file".to_owned(),
+                    Some(n) => format!("  {n} files"),
+                    None => String::new(),
+                };
+                match entry.seq {
+                    checkpoints::BEFORE_LAST_UNDO if cut_off => format!("Before the undo that was cut off  {}{changes}", time(entry)),
+                    checkpoints::BEFORE_LAST_UNDO => format!("Before the last undo  {}{changes}", time(entry)),
+                    seq if seq > checkpoints::BEFORE_LAST_UNDO => {
+                        format!("Before undo (back {})  {}{changes}", seq - checkpoints::BEFORE_LAST_UNDO + 1, time(entry))
+                    }
+                    seq => match sent_after(agent, entry.created_at) {
+                        Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
+                        None => format!("#{seq}  {}{changes}", time(entry)),
+                    },
                 }
-                seq => match sent_after(agent, entry.created_at) {
-                    Some(message) => format!("#{seq}  {}{changes}  before \"{message}\"", time(entry)),
-                    None => format!("#{seq}  {}{changes}", time(entry)),
-                },
-            }
-        })
-        .collect();
+            })
+            .collect())
+    };
     let uncovered = (!submodules.is_empty()).then(|| {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         format!("Not covered by undo (submodules): {}", names.join(", "))
     });
+    let told = cut_off.then(|| format!("{CUT_OFF} {PUT_BACK}\n")).unwrap_or_default();
     let back = arg.trim().strip_prefix("back").and_then(|rest| match rest.trim() {
         "" => Some(1),
         n => n.parse::<u32>().ok().filter(|&n| n > 0),
@@ -615,16 +681,17 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     let seq = match arg.trim() {
         "list" => {
             return Ok(format!(
-                "File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
-                labels.join("\n"),
+                "{told}File checkpoints\n{}\n{}Use /undo N to review a restore, /undo back to take the last one back.",
+                labels()?.join("\n"),
                 uncovered.map(|line| format!("{line}\n")).unwrap_or_default()
             ));
         }
         "" => {
+            let labels = labels()?;
             let choices: Vec<_> = labels.iter().map(String::as_str).collect();
             let selected = {
                 // Said here once; the next screen calls it a checkpoint.
-                let mut about = "A checkpoint is how your files were before a message.".to_owned();
+                let mut about = format!("{told}A checkpoint is how your files were before a message.");
                 if let Some(line) = &uncovered {
                     about = format!("{about}\n{line}");
                 }
@@ -652,7 +719,8 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             .filter(|&n| n < checkpoints::BEFORE_LAST_UNDO)
             .ok_or("Usage: /undo [list|back [N]|N]")?,
     };
-    let Some(confirmation) = checkpoints::preview(cwd, session, seq)? else {
+    let chosen = shown.iter().find(|entry| entry.seq == seq).ok_or("Checkpoint not found.")?;
+    let Some(confirmation) = watched("Comparing files", |watch| checkpoints::preview(cwd, chosen, watch))? else {
         let names: Vec<_> = submodules.iter().map(|name| strip_ansi_and_controls(name, false)).collect();
         return Ok(match names.is_empty() {
             true => "Project files already match that checkpoint.".into(),
@@ -661,21 +729,39 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
     };
     // Nothing can be put back: a restore would only save a needless step for /undo back.
     if confirmation.files.is_empty() {
+        const KEEP: &str = "Keep the files as they are now";
+        if cut_off && seq == checkpoints::BEFORE_LAST_UNDO {
+            let choices = ["Decide later", KEEP];
+            let about = strip_ansi_and_controls(&confirmation.summary, true);
+            if select_dialog_with_message("Some files cannot be put back", Some(&about), &choices, None, false)?.as_deref() == Some(KEEP) {
+                checkpoints::keep_files(cwd, &confirmation.checkpoint.reference)?;
+                return Ok("The files stay as they are now.".into());
+            }
+        }
         return Ok(format!("Nothing was restored. {}", strip_ansi_and_controls(&confirmation.summary, true)));
     }
+    let back = seq == checkpoints::BEFORE_LAST_UNDO;
     let message = format!(
-        "{}\nThis also replaces your own edits to these files. /undo back brings them back.",
+        "{}{}\nThis also replaces your own edits to these files. /undo back brings them back.",
+        if back { "" } else { &told },
         strip_ansi_and_controls(&confirmation.summary, true)
     );
     // With a few files, one can be put back alone, so an edit of the user's own survives.
     let names: Vec<String> = confirmation.files.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
     let mut choices = vec!["Cancel".to_owned(), "Restore files".to_owned()];
     if (2..=6).contains(&names.len()) {
-        choices.extend(names.iter().map(|name| format!("Restore only {name}")));
+        choices.extend(names.iter().zip(&confirmation.files).map(|(name, path)| {
+            let what = if confirmation.removals.contains(path) { "Remove" } else { "Restore" };
+            format!("{what} only {name}")
+        }));
+    }
+    if cut_off && back {
+        choices.push("Keep the files as they are now".to_owned());
     }
     let choices: Vec<&str> = choices.iter().map(String::as_str).collect();
     let chosen = select_dialog_with_message(
         &match confirmation.checkpoint.seq {
+            checkpoints::BEFORE_LAST_UNDO if cut_off => "Put the files back as they were before the undo that was cut off?".to_owned(),
             checkpoints::BEFORE_LAST_UNDO => "Take back the last undo?".to_owned(),
             seq if seq > checkpoints::BEFORE_LAST_UNDO => "Take back an earlier undo?".to_owned(),
             seq => format!("Restore project files to checkpoint #{seq}?"),
@@ -685,26 +771,44 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
         None,
         false,
     )?;
-    let only = match chosen.as_deref() {
-        Some("Restore files") => None,
-        Some(choice) => match names.iter().position(|name| choice.strip_prefix("Restore only ") == Some(name)) {
-            Some(index) => Some(confirmation.files[index].as_str()),
-            None => return Ok("Undo cancelled.".into()),
-        },
-        None => return Ok("Undo cancelled.".into()),
+    let only = match chosen.and_then(|chosen| choices.iter().position(|choice| *choice == chosen)) {
+        None | Some(0) => return Ok("Undo cancelled.".into()),
+        Some(1) => None,
+        Some(index) if index == choices.len() - 1 && cut_off && back => {
+            checkpoints::keep_files(cwd, &confirmation.checkpoint.reference)?;
+            return Ok("The files stay as they are now.".into());
+        }
+        Some(index) => Some(confirmation.files[index - 2].as_str()),
     };
-    let result = checkpoints::restore(cwd, session, seq, &confirmation.current_tree_sha, only)?;
+    let result = watched("Checking files", |watch| {
+        checkpoints::restore(cwd, session, &confirmation.checkpoint, &confirmation.current_tree_sha, only, watch)
+    })?;
+    let only_removes = only.is_some_and(|path| confirmation.removals.contains(path));
     let only = only.map(|path| strip_ansi_and_controls(path, false));
-    let done = if let Some(only) = only {
+    let missing: Vec<_> = result.missing.iter().map(|path| strip_ansi_and_controls(path, false)).collect();
+    // Until it is settled, /undo back goes on meaning the undo that was cut off.
+    let then = match result.settled {
+        true => "/undo back brings back what this replaced.",
+        false => "/undo back still goes back to before the undo that was cut off.",
+    };
+    let done = if !missing.is_empty() && only.is_none() && seq == checkpoints::BEFORE_LAST_UNDO {
+        format!(
+            "The undo that was cut off is only partly taken back. Not put back: {}. Move what is in the way, then type /undo back again.",
+            checkpoints::named(&missing)
+        )
+    } else if let Some(only) = only.as_ref().filter(|_| only_removes) {
+        format!("Removed {only}. {}", if result.settled { "/undo back brings it back." } else { then })
+    } else if let Some(only) = only {
         let also = match result.removed.len() {
             0 => String::new(),
             1 => " Removed 1 file that was in the way.".to_owned(),
             n => format!(" Removed {n} files that were in the way."),
         };
-        format!("Restored only {only}.{also} /undo back brings back what this replaced.")
+        format!("Restored only {only}.{also} {then}")
     } else { format!(
-        "{}{} /undo back brings back what this replaced.",
+        "{}{}{} {then}",
         match result.restored.seq {
+            checkpoints::BEFORE_LAST_UNDO if cut_off => "The files are as they were before the undo that was cut off.".to_owned(),
             checkpoints::BEFORE_LAST_UNDO => "Took back the last undo.".to_owned(),
             seq if seq > checkpoints::BEFORE_LAST_UNDO => "Took back an earlier undo.".to_owned(),
             seq => format!("Restored checkpoint #{seq}."),
@@ -713,7 +817,8 @@ pub(super) fn undo(agent: &mut Agent, arg: &str) -> Result<String, Error> {
             0 => String::new(),
             1 => " Removed 1 added file.".to_owned(),
             n => format!(" Removed {n} added files."),
-        }
+        },
+        if missing.is_empty() { String::new() } else { format!(" Not restored: {}.", checkpoints::named(&missing)) },
     ) };
     // Without this the model goes on believing its changes are still on disk.
     let note = object! {customType: "undo", display: false, content: undo_note(seq >= checkpoints::BEFORE_LAST_UNDO, &result.written, &result.removed), details: object! {said: done.as_str()}};
@@ -840,6 +945,14 @@ mod undo_needs_tests {
             super::undo_needs(Some("Undo is off.".into()), false, true).unwrap(),
             "Undo is off. Undo needs your trust in this folder (run /trust)."
         );
+    }
+
+    #[test]
+    fn the_working_line_counts_files_and_promises_only_what_esc_does() {
+        use crate::freepi::checkpoints::{PUTTING_BACK, RESTORING};
+        assert_eq!(super::progress(RESTORING, 1200, 3000), "Restoring 1,200 of 3,000 files · Esc stops and puts them back");
+        assert_eq!(super::progress("Reading", 0, 1), "Reading 0 of 1 file · Esc to stop");
+        assert_eq!(super::progress(PUTTING_BACK, 3, 40), "Putting back 3 of 40 files");
     }
 
     #[test]

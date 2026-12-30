@@ -233,7 +233,7 @@ for mode in ("regular", "fullscreen"):
             expect(b"(cancelled)")
             expect(b"! exit 9")
             expect(b"(exit 9)")
-            expect(b"1990 earlier lines")
+            expect("… earlier lines".encode())
             expect(b"line-1996")
             expect(b"line-2005")
             expect(b"Output truncated. Full output: " + str(full_output).encode())

@@ -1,5 +1,6 @@
 //! `typo cron` through the real binary. Runs need no model: a prompt that a `UserPromptSubmit` hook
-//! blocks still goes through the whole machinery (tick, headless process, log, result).
+//! blocks still goes through the whole machinery (tick, headless process, log, result). Such a run
+//! is recorded as failed.
 #![cfg(unix)]
 use std::process::{Command, Output, Stdio};
 
@@ -118,10 +119,10 @@ fn tick_runs_due_jobs_once_records_the_result_and_keeps_the_log() {
     assert_eq!(env.out(&["tick"]).trim(), "", "a second tick must not start it again");
     let job = &jobs["jobs"][0];
     assert_eq!(job["runs"], 1);
-    assert_eq!(job["last"]["status"], "ok");
+    assert_eq!(job["last"]["status"], "failed (exit 1)");
     assert_eq!(job["enabled"], false, "maxRuns reached");
     let log = env.out(&["logs", "hi"]);
-    assert!(log.contains("blocked for the test") && log.contains("# ok"), "{log}");
+    assert!(log.contains("blocked for the test") && log.contains("# failed"), "{log}");
     assert!(env.out(&["logs", "hi", "--list"]).contains(".log"));
 }
 
@@ -226,7 +227,7 @@ fn manual_runs_stop_at_the_run_limit_and_a_limit_of_zero_means_none() {
     env.block_prompts(0);
     env.out(&["add", "1h", "say hi", "--name", "once", "--max-runs", "1"]);
     env.out(&["add", "1h", "say hi", "--name", "always", "--max-runs", "0"]);
-    env.out(&["run", "once"]);
+    env.typo(&["run", "once"]);
     assert_eq!(env.jobs()["jobs"][0]["enabled"], false);
     env.make_due_from(1);
     env.out(&["tick"]);
@@ -255,7 +256,7 @@ fn runs_in_the_same_second_keep_separate_logs() {
     env.block_prompts(0);
     env.out(&["add", "1h", "say hi", "--name", "hi"]);
     for _ in 0..3 {
-        env.out(&["run", "hi"]);
+        env.typo(&["run", "hi"]);
     }
     assert_eq!(env.out(&["logs", "hi", "--list"]).lines().count(), 3);
 }

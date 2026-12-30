@@ -184,6 +184,10 @@ fn turn_line(s: &State) -> Option<String> {
             Retry::message,
         );
     if s.framed && !retry && !s.stop_key.is_empty() {
+        // Some labels carry their own hint for the unframed line; the time and key follow here.
+        if let Some(label) = message_text.strip_suffix(" · Esc to stop") {
+            message_text = label.to_owned();
+        }
         let stop = if s.agents { " twice to stop all" } else { " to stop" };
         // A command that hangs looks the same as a thinking model unless this says so.
         message_text = match s.commands.first().map(|(_, since)| since.elapsed()) {
@@ -534,6 +538,19 @@ impl Drop for WaitingInLine {
 }
 /// The working line of `/compact` and of an automatic compaction.
 pub(crate) const COMPACTING: &str = "Compacting context · Esc to stop";
+
+/// The working line while a `Stop` hook runs after the reply.
+pub(crate) const STOP_HOOK: &str = "Running your Stop hook · Esc to stop";
+
+/// Show the working line with `label` while `work` runs.
+pub(crate) fn during<T>(label: &str, work: impl FnOnce() -> T) -> T {
+    let before = swap_message(label);
+    let _ = active(true);
+    let done = work();
+    let _ = active(false);
+    swap_message(&before);
+    done
+}
 
 /// The label and whether the line showed, from before an automatic compaction.
 static BEFORE_COMPACTING: Mutex<Option<(String, bool)>> = Mutex::new(None);
@@ -1035,6 +1052,19 @@ mod stream_telemetry_tests {
             format_stream_telemetry(&empty, Duration::from_secs(12)),
             "0 tok yet"
         );
+    }
+
+    #[test]
+    fn a_label_with_a_stop_key_names_it_once() {
+        let mut s = State::default();
+        (s.active, s.framed) = (true, true);
+        s.stop_key = "Esc".into();
+        for label in [COMPACTING, STOP_HOOK] {
+            s.message = label.into();
+            let line = turn_line(&s).unwrap();
+            let line = crate::interactive::strip_ansi_and_controls(&line, false);
+            assert_eq!(line.matches("Esc to stop").count(), 1, "{line}");
+        }
     }
 
     #[test]

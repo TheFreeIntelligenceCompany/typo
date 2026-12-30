@@ -751,7 +751,7 @@ fn create_session(
 }
 
 /// Tells the editor about MCP servers it asked for and did not get: as session
-/// notices where the client shows them, else as a message.
+/// notices where the client shows them, else as a paragraph of its own after the reply.
 fn report_mcp_problems(
     out: &Arc<Mutex<Box<dyn Write + Send>>>,
     session_id: &str,
@@ -762,7 +762,7 @@ fn report_mcp_problems(
         let update = if notices {
             object! { sessionUpdate: "notice", severity: "warning", title: "MCP server not connected", description: problem.as_str() }
         } else {
-            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("MCP server not connected: {problem}\n") } }
+            object! { sessionUpdate: "agent_message_chunk", content: { "type": "text", text: format!("\n\nMCP server not connected: {problem}\n") } }
         };
         emit_session_update(out, session_id, update);
     }
@@ -787,7 +787,7 @@ fn make_acp_permission_prompter(
             .insert(id_key(&Value::from(req_id_str.as_str())), tx);
 
         let title = describe_tool_call(tool_name, arguments);
-        let req = object! {
+        let mut req = object! {
             jsonrpc: "2.0",
             id: req_id_str.as_str(),
             method: "session/request_permission",
@@ -809,7 +809,7 @@ fn make_acp_permission_prompter(
                     },
                     {
                         optionId: "allow_always",
-                        name: format!("Allow `{tool_name}` for this session"),
+                        name: format!("Allow {} for this session", crate::permissions::session_scope(tool_name)),
                         kind: "allow_always",
                     },
                     {
@@ -820,6 +820,10 @@ fn make_acp_permission_prompter(
                 ]
             }
         };
+        // An ask rule or a shared session asks again next time, so no answer for the session.
+        if crate::subagent::ask::once_only() {
+            req["params"]["options"].array_remove(1);
+        }
         if write_frame(&out, &req).is_err() {
             pending_replies
                 .lock()
@@ -1514,11 +1518,13 @@ mod tests {
             }
             stop.abort();
         });
-        let args = object! {command: "ls"};
-        prompter(&"call-7".into(), "bash", &args, "asks", &cancel).unwrap();
+        let args = object! {path: "a.txt"};
+        prompter(&"call-7".into(), "edit", &args, "asks", &cancel).unwrap();
         client.join().unwrap();
         let request = json::parse(std::str::from_utf8(&written.0.lock().unwrap()).unwrap().trim()).unwrap();
         assert_eq!(request["params"]["toolCall"]["toolCallId"], "call-7");
+        // The yes covers `write` too, so the option says so.
+        assert_eq!(request["params"]["options"][1]["name"], "Allow all file changes for this session");
     }
 
     #[test]
@@ -1590,6 +1596,25 @@ mod tests {
             }),
             PromptChoice::Deny
         );
+    }
+
+    #[test]
+    fn a_server_problem_is_its_own_paragraph_after_the_reply() {
+        struct Shared(Arc<Mutex<Vec<u8>>>);
+        impl Write for Shared {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let out: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(Box::new(Shared(bytes.clone()))));
+        report_mcp_problems(&out, "s", false, &["bad: could not start".to_owned()]);
+        let frame = json::parse(String::from_utf8(bytes.lock().unwrap().clone()).unwrap().trim()).unwrap();
+        assert_eq!(frame["params"]["update"]["content"]["text"], "\n\nMCP server not connected: bad: could not start\n");
     }
 
     #[test]

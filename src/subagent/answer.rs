@@ -214,6 +214,16 @@ pub(crate) fn replace_problem(tool: &str, args: &Value, cwd: &Path, known: &Know
     }
 }
 
+/// The lines under a question the user gets: why it was asked, then why Typo did not answer it.
+/// The second says so, or it reads like a refusal beside "Allow once".
+pub(crate) fn shown_reason(reason: &str, why: &str) -> String {
+    match (reason.trim(), why.trim()) {
+        (reason, "") => reason.to_owned(),
+        ("", why) => format!("Left to you: {why}"),
+        (reason, why) => format!("{reason}\nLeft to you: {why}"),
+    }
+}
+
 /// Every fixed rule for one question: [`must_ask_user`], [`replace_problem`] and the batch
 /// rule. Run before the model is asked and again right before its "allow" is given.
 pub(crate) fn hard_rules(tool: &str, args: &Value, cwd: &Path, mode_only: bool, batch_changes: bool, known: &Known) -> Result<bool, String> {
@@ -505,6 +515,13 @@ mod tests {
     use json::object;
     use std::path::PathBuf;
 
+    #[test]
+    fn the_question_says_that_typo_left_the_call_to_the_user() {
+        assert_eq!(shown_reason("Ask mode is on.", "It uses shell features."), "Ask mode is on.\nLeft to you: It uses shell features.");
+        assert_eq!(shown_reason("", "It uses shell features."), "Left to you: It uses shell features.");
+        assert_eq!(shown_reason("Ask mode is on.", " "), "Ask mode is on.");
+    }
+
     fn commit(dir: &Path, message: &str) {
         git(dir, &["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", message]);
     }
@@ -746,6 +763,7 @@ mod tests {
     fn file_paths_are_judged_as_the_tools_open_them() {
         let cwd = project("files");
         let ask = |tool: &str, args: Value| must_ask_user(tool, &args, &cwd, true);
+        assert!(ask("send_message", object! { to: "sa-1", message: "hi" }).unwrap().contains("spends money"));
         assert_eq!(ask("read", object! { path: "src/lib.rs" }), None);
         assert_eq!(ask("read", object! { path: "src/lib.rs", offset: 1, limit: 10 }), None);
         assert_eq!(ask("write", object! { path: "src/new.rs", content: "x" }), None);
@@ -798,6 +816,13 @@ mod tests {
         assert!(ask("write", object! { path: "src/new\n.rs", content: "x" }).is_some(), "a line break in a path");
         assert!(bash(&cwd, "ls\tsrc").is_some(), "a tab in a command is not shown as one");
         assert!(bash(&cwd, "echo 'a\nb'").is_some(), "a line break in a command");
+        for lines in ["echo a\necho b", "echo a\r\necho b", "ls\tsrc", "echo 'a\nb'"] {
+            assert!(bash(&cwd, lines).unwrap().contains("several lines"), "{lines:?}");
+        }
+        for hidden in ["echo a\necho \u{202e}b", "echo a\rb", "echo \u{200b}"] {
+            assert!(bash(&cwd, hidden).unwrap().contains("invisible"), "{hidden:?}");
+        }
+        assert!(ask("bash", object! { command: "echo a\necho b", description: "a\u{200b}" }).unwrap().contains("invisible"));
     }
 
     /// L8: a long file is judged on its own size and shown as its start and end.

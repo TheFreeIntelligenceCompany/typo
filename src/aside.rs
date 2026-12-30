@@ -148,10 +148,9 @@ impl AsideRuntimeContext {
                 .as_ref()
                 .map(|g| {
                     format!(
-                        "{} (step {}/{})",
+                        "{}{}",
                         truncate_chars(&g.objective, 160),
-                        g.continuations_used + 1,
-                        g.max_continuations
+                        g.follow_up().map_or_else(String::new, |at| format!(" ({at})"))
                     )
                 })
                 .unwrap_or_default()
@@ -239,6 +238,35 @@ struct AsideState {
     in_flight: usize,
     busy_label: Option<String>,
     last_error: Option<String>,
+    /// The auto-picked model was refused, so the session model answers from now on.
+    use_session_model: bool,
+    /// Counts the times the box was cleared: an answer asked for before that is dropped.
+    cleared: u64,
+}
+
+impl AsideState {
+    /// Empty the box, and let no request still running put anything back in it.
+    fn clear(&mut self) {
+        self.latest_narration = None;
+        self.latest_qa = None;
+        self.qa_history.clear();
+        self.last_error = None;
+        self.in_flight = 0;
+        self.busy_label = None;
+        self.cleared += 1;
+    }
+
+    /// A request started when `cleared` was `since` has ended. Whether its result still counts.
+    fn finish(&mut self, since: u64) -> bool {
+        if self.cleared != since {
+            return false;
+        }
+        self.in_flight = self.in_flight.saturating_sub(1);
+        if self.in_flight == 0 {
+            self.busy_label = None;
+        }
+        true
+    }
 }
 
 pub struct AsideManager {
@@ -271,7 +299,7 @@ impl AsideManager {
         let mut st = self.state.lock().unwrap();
         st.config.enabled = enabled;
         if !enabled {
-            st.last_error = None;
+            st.clear();
         }
         self.dirty.store(true, Ordering::SeqCst);
         self.wake.notify_all();
@@ -291,11 +319,7 @@ impl AsideManager {
     }
 
     pub fn clear(&self) {
-        let mut st = self.state.lock().unwrap();
-        st.latest_narration = None;
-        st.latest_qa = None;
-        st.qa_history.clear();
-        st.last_error = None;
+        self.state.lock().unwrap().clear();
         self.dirty.store(true, Ordering::SeqCst);
     }
 
@@ -365,7 +389,7 @@ impl AsideManager {
         if q.is_empty() {
             return;
         }
-        {
+        let since = {
             let mut st = self.state.lock().unwrap();
             st.in_flight += 1;
             st.busy_label = Some(format!("Answering: {}", truncate_chars(&q, 48)));
@@ -376,7 +400,8 @@ impl AsideManager {
                 String::new(),
                 Instant::now(),
             ));
-        }
+            st.cleared
+        };
         self.dirty.store(true, Ordering::SeqCst);
 
         let mgr = Arc::clone(self);
@@ -385,9 +410,8 @@ impl AsideManager {
             .spawn(move || {
                 let outcome = mgr.run_question(&ctx, &q);
                 let mut st = mgr.state.lock().unwrap();
-                st.in_flight = st.in_flight.saturating_sub(1);
-                if st.in_flight == 0 {
-                    st.busy_label = None;
+                if !st.finish(since) {
+                    return;
                 }
                 match outcome {
                     Ok((answer, model_label)) => {
@@ -399,18 +423,9 @@ impl AsideManager {
                             st.qa_history.drain(0..excess);
                         }
                     }
+                    // The question stays on screen, with the failure as its answer.
                     Err(err) => {
-                        let clean = crate::interactive::strip_ansi_and_controls(
-                            &err.to_string(),
-                            false,
-                        );
-                        st.last_error = Some(clean.clone());
-                        if let Some((ref cur_q, ref cur_a, _, _)) = st.latest_qa
-                            && cur_q == &q
-                            && cur_a == "Thinking..."
-                        {
-                            st.latest_qa = None;
-                        }
+                        st.latest_qa = Some((q, failure_text(&err.to_string()), String::new(), Instant::now()));
                     }
                 }
                 mgr.dirty.store(true, Ordering::SeqCst);
@@ -426,34 +441,31 @@ impl AsideManager {
         if done.is_some_and(|d| d.load(Ordering::SeqCst)) {
             return;
         }
-        {
+        let since = {
             let mut st = self.state.lock().unwrap();
             if st.in_flight > 0 {
                 return;
             }
             st.in_flight += 1;
             st.busy_label = Some("Summarizing progress...".to_owned());
-        }
+            st.cleared
+        };
         self.dirty.store(true, Ordering::SeqCst);
 
         let cfg = self.config();
         let snapshot = ctx.capture_snapshot();
-        let result = resolve_aside_connection(&cfg, ctx).and_then(|conn| {
-            let model_label = short_model_label(&conn);
+        let result = {
             let system = "You are a concise, calm progress narrator watching an AI coding agent work in a terminal. Give a 1-2 sentence plain-English update on what the agent is currently doing, what files/tests changed recently, and whether it looks healthy or stalled. Keep it under 220 characters. No markdown formatting or bullet lists.";
             let user_msg = format!(
                 "Summarize what the main coding agent is currently doing based on this live telemetry:\n\n{}",
                 snapshot.format_for_prompt()
             );
-            let text = run_one_shot(&conn, system, &user_msg, 180)?;
-            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
-            Ok((clean, model_label))
-        });
+            self.ask(&cfg, ctx, system, &user_msg, 180)
+        };
 
         let mut st = self.state.lock().unwrap();
-        st.in_flight = st.in_flight.saturating_sub(1);
-        if st.in_flight == 0 {
-            st.busy_label = None;
+        if !st.finish(since) {
+            return;
         }
         match result {
             Ok((text, model)) => {
@@ -465,10 +477,7 @@ impl AsideManager {
                 });
             }
             Err(err) => {
-                st.last_error = Some(crate::interactive::strip_ansi_and_controls(
-                    &err.to_string(),
-                    false,
-                ));
+                st.last_error = Some(failure_text(&err.to_string()));
             }
         }
         self.dirty.store(true, Ordering::SeqCst);
@@ -480,8 +489,6 @@ impl AsideManager {
         question: &str,
     ) -> Result<(String, String), Error> {
         let cfg = self.config();
-        let conn = resolve_aside_connection(&cfg, ctx)?;
-        let model_label = short_model_label(&conn);
         let snapshot = ctx.capture_snapshot();
         let history = self.state.lock().unwrap().qa_history.clone();
 
@@ -498,9 +505,34 @@ impl AsideManager {
         }
         user_msg.push_str(&format!("\nUser's side question: {question}"));
 
-        let answer = run_one_shot(&conn, system, &user_msg, 400)?;
-        let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&answer), false);
-        Ok((clean, model_label))
+        self.ask(&cfg, ctx, system, &user_msg, 400)
+    }
+
+    /// One Aside request: the reply and the model that wrote it. A model the person chose is
+    /// never swapped; an auto-picked one that fails gives way to the session model.
+    fn ask(
+        &self,
+        cfg: &AsideConfig,
+        ctx: &AsideRuntimeContext,
+        system: &str,
+        user: &str,
+        limit: u64,
+    ) -> Result<(String, String), Error> {
+        let session = ctx.fallback_connection.clone().filter(|_| cfg.model.is_none());
+        let first = match &session {
+            Some(conn) if self.state.lock().unwrap().use_session_model => conn.clone(),
+            _ => resolve_aside_connection(cfg, ctx)?,
+        };
+        let second = session.filter(|s| (&s.provider, &s.model) != (&first.provider, &first.model));
+        let (reply, used_second) = try_in_turn(first, second, |conn| {
+            let text = run_one_shot(conn, system, user, limit)?;
+            let clean = crate::interactive::strip_ansi_and_controls(&collapse_whitespace(&text), false);
+            Ok((clean, short_model_label(conn)))
+        });
+        if used_second && reply.is_ok() {
+            self.state.lock().unwrap().use_session_model = true;
+        }
+        reply
     }
 
     /// Render the compact Aside panel lines to place above the prompt box.
@@ -576,18 +608,49 @@ impl AsideManager {
 
         if let Some((ref q, ref a, _, _)) = st.latest_qa {
             push_wrapped(&mut lines, &format!("Q: {q}"), crate::canvas::accent, 1);
-            push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            if a.starts_with(FAILED) {
+                push_wrapped(&mut lines, a, crate::canvas::warning, 3);
+                push_wrapped(&mut lines, WAY_OUT, crate::canvas::muted, 2);
+            } else {
+                push_wrapped(&mut lines, &format!("A: {a}"), |s| s.to_owned(), 3);
+            }
         }
 
         if let Some(ref err) = st.last_error {
-            push_wrapped(&mut lines, &format!("Aside error: {err}"), crate::canvas::warning, 1);
+            push_wrapped(&mut lines, err, crate::canvas::warning, 3);
+            push_wrapped(&mut lines, WAY_OUT, crate::canvas::muted, 2);
         }
 
+        // On its own edge: a model name and what is being answered can fill the title.
+        let hide = if st.config.enabled { " /aside off to hide " } else { " /aside clear to hide " };
+        let hide = if crate::width::visible_width(hide) + 3 <= width { hide } else { "" };
         lines.push(crate::canvas::border_accent(&format!(
-            "╰{}╯",
-            "─".repeat(width.saturating_sub(2))
+            "╰─{hide}{}╯",
+            "─".repeat(width.saturating_sub(3 + crate::width::visible_width(hide)))
         )));
         lines
+    }
+}
+
+const FAILED: &str = "Aside error: ";
+const WAY_OUT: &str = "/aside model to choose another";
+
+/// A failed request in words: the provider's own message instead of its JSON.
+fn failure_text(error: &str) -> String {
+    let said = error.find('{').and_then(|at| {
+        let body = json::parse(&error[at..]).ok()?;
+        let said = body["message"].as_str().or(body["error"]["message"].as_str())?;
+        Some(format!("{}{said}", &error[..at]))
+    });
+    let text = said.as_deref().unwrap_or(error);
+    format!("{FAILED}{}", crate::interactive::strip_ansi_and_controls(text, false))
+}
+
+/// Run `first`; if it fails, `second`. Says whether the second one was used.
+fn try_in_turn<C, T>(first: C, second: Option<C>, run: impl Fn(&C) -> Result<T, Error>) -> (Result<T, Error>, bool) {
+    match (run(&first), second) {
+        (Err(_), Some(second)) => (run(&second), true),
+        (result, _) => (result, false),
     }
 }
 
@@ -677,6 +740,16 @@ pub(crate) fn run_one_shot(
     user_prompt: &str,
     output_limit: u64,
 ) -> Result<String, Error> {
+    Ok(run_one_shot_stopped(conn, system, user_prompt, output_limit)?.0)
+}
+
+/// `run_one_shot`, also saying whether the reply ran into its limit and is only a part.
+pub(crate) fn run_one_shot_stopped(
+    conn: &Connection,
+    system: &str,
+    user_prompt: &str,
+    output_limit: u64,
+) -> Result<(String, bool), Error> {
     let messages = array![
         object! { role: "system", content: system },
         object! { role: "user", content: user_prompt }
@@ -694,12 +767,13 @@ pub(crate) fn run_one_shot(
     };
     let mut stream = Stream::default();
     let sink = Events::new(false);
-    let (reply, _) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    let (reply, reason) = provider::complete(conn, &messages, &defs, &options, &mut stream, &sink)?;
+    let cut = reason == "length" || reply["stopReason"] == "length";
     let text = extract_reply_text(&reply);
     if text.trim().is_empty() {
         return Err("Aside model returned an empty response.".into());
     }
-    Ok(text)
+    Ok((text, cut))
 }
 
 pub(crate) fn extract_reply_text(reply: &Value) -> String {
@@ -951,6 +1025,42 @@ mod tests {
         let lines = mgr.render_panel_lines(80);
         assert!(lines.len() >= 3);
         assert!(lines[0].contains("Aside (claude-haiku-4-5"));
+    }
+
+    #[test]
+    fn the_box_says_how_to_hide_it_and_off_drops_a_late_answer() {
+        let mgr = AsideManager::new(AsideConfig { enabled: false, model: None, interval_secs: 20 });
+        let ask = || {
+            let mut st = mgr.state.lock().unwrap();
+            st.in_flight += 1;
+            st.latest_qa = Some(("q".into(), "Thinking...".into(), String::new(), Instant::now()));
+            st.cleared
+        };
+        let since = ask();
+        for width in [24, 25, 40, 100] {
+            let lines = mgr.render_panel_lines(width);
+            assert_eq!(lines.last().unwrap().contains("/aside clear to hide"), width >= 25, "{lines:?}");
+            assert!(lines.iter().all(|line| crate::width::visible_width(line) == width), "{lines:?}");
+        }
+        mgr.set_enabled(false);
+        assert!(!mgr.has_visible_content() && mgr.render_panel_lines(80).is_empty());
+        // A question asked after that is not ended by the answer to the first one.
+        let next = ask();
+        let mut st = mgr.state.lock().unwrap();
+        assert!(!st.finish(since) && st.in_flight == 1);
+        assert!(st.finish(next) && st.in_flight == 0);
+    }
+
+    #[test]
+    fn a_refused_first_model_gives_way_to_the_second() {
+        let refuse = |model: &&str| if *model == "auto" { Err(Error::from("402")) } else { Ok(model.to_string()) };
+        let (reply, second) = try_in_turn("auto", Some("session"), refuse);
+        assert_eq!((reply.unwrap().as_str(), second), ("session", true));
+        assert!(try_in_turn("auto", None, refuse).0.is_err());
+        assert_eq!(
+            failure_text(r#"402: {"message":"Not in your plan","type":"x"}"#),
+            "Aside error: 402: Not in your plan"
+        );
     }
 
     #[test]

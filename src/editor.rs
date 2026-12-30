@@ -1227,8 +1227,14 @@ fn inline_notice(event: EditorEvent, live: bool, viewing: bool) -> bool {
         || (live && matches!(event, EditorEvent::ToggleThinking | EditorEvent::ExpandTools)))
 }
 
-const ESC_OFFER: &str = "Press Esc again to stop";
+// Shared by both wordings of the offer, to find the status again.
+const ESC_OFFER: &str = "again to stop";
 const ESC_CONFIRM: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn esc_offer(ctrl_c_stops: bool) -> String {
+    let keys = if ctrl_c_stops { "Esc or Ctrl+C" } else { "Esc" };
+    format!("Press {keys} {ESC_OFFER}")
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentEsc {
@@ -1276,6 +1282,9 @@ pub(crate) fn unpin_notices() {
     PINNED.lock().unwrap().clear();
 }
 
+/// Returned by the editor instead of a typed line: run a turn that answers waiting agents.
+pub(crate) const ANSWER_AGENTS: &str = "\u{1}answer-agents";
+
 pub struct Editor {
     pub(crate) markdown: Option<crate::interactive::markdown::Markdown>,
     /// Live-turn hooks: while a model turn runs the editor keeps the console
@@ -1286,11 +1295,15 @@ pub struct Editor {
     binary_watch: Option<crate::hot_reload::BinaryFingerprint>,
     pub(crate) room_notices: Vec<crate::freepi::rooms::Notice>,
     pub(crate) room_prompt: Option<String>,
+    /// A model is connected and the session is online: a waiting agent may start a turn.
+    pub(crate) agent_turns: bool,
     /// The executable as started, to notice an auto-update replacing it while the prompt is idle.
     exe_fingerprint: Option<crate::hot_reload::BinaryFingerprint>,
     update_notified: bool,
     /// Set when the submission came from Alt+Enter (a follow-up, not a steer).
     pub(crate) submitted_follow_up: bool,
+    /// Commands and `!` lines still waiting when the next turn starts; that turn takes them.
+    pub(crate) waiting_lines: Vec<String>,
     term: Terminal,
     pub commands: crate::editor_completion::Catalog,
     /// Title, description and single-line flag while this editor is a dialog box (`read_dialog`).
@@ -1370,6 +1383,20 @@ impl Editor {
             self.subagents.as_ref().map_or(0, |agents| agents.running_agents()),
             crate::background_shells::manager().running_count(),
         )
+    }
+
+    /// Leaving now would lose an edit in the document panel, so it goes through /quit, which asks.
+    fn unsaved_edit(&self) -> bool {
+        self.doc_panel.as_ref().is_some_and(|doc| doc.leaving_loses().is_some())
+    }
+
+    /// Inline, a line that waited for a turn joins the chat when its own turn comes.
+    /// Full screen, that turn shows it.
+    pub(crate) fn echo_line(&mut self, line: &str) -> std::io::Result<()> {
+        if self.viewport.is_some() || self.term.is_fullscreen() {
+            return Ok(());
+        }
+        self.finish_prompt(&crate::editor_layout::Frame::default(), line)
     }
 
     fn finish_prompt(
@@ -1524,9 +1551,11 @@ impl Editor {
             binary_watch: crate::hot_reload::dev_reload_watch(),
             room_notices: Vec::new(),
             room_prompt: None,
+            agent_turns: false,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
+            waiting_lines: Vec::new(),
             widget_host: None,
             widget_revision: 0,
             shown_working: 0,
@@ -1600,9 +1629,11 @@ impl Editor {
             binary_watch: crate::hot_reload::dev_reload_watch(),
             room_notices: Vec::new(),
             room_prompt: None,
+            agent_turns: false,
             exe_fingerprint: crate::hot_reload::BinaryFingerprint::capture_current(),
             update_notified: false,
             submitted_follow_up: false,
+            waiting_lines: Vec::new(),
             widget_host: None,
             widget_revision: 0,
             shown_working: 0,
@@ -1782,7 +1813,7 @@ impl Editor {
             }
             None => {
                 self.take_erase();
-                self.paint.extend_from_slice(bytes);
+                crate::editor_layout::push_output(&mut self.paint, bytes);
             }
         }
     }
@@ -1868,9 +1899,43 @@ impl Editor {
         }
     }
 
+    /// Whether a waiting agent may start a turn: never over typed text, or a goal the user paused.
+    fn may_answer_agents(&self, draft_empty: bool) -> bool {
+        self.turn.is_none()
+            && self.agent_turns
+            && draft_empty
+            && !self.goal.as_ref().is_some_and(|goal| goal.lock().unwrap().as_ref().is_some_and(|goal| goal.user_stopped))
+    }
+
+    /// Say quietly that agents have sent something, when no turn is about to show it.
+    fn note_agent_messages(&mut self) -> bool {
+        let Some(subagents) = self.subagents.clone() else { return false };
+        let fresh = subagents.poll_inbox();
+        if self.may_answer_agents(self.drawn_draft.trim().is_empty()) && subagents.reply_wanted(false) {
+            return true;
+        }
+        let mut noted = false;
+        // Stop requests are the control itself, not something anybody wrote.
+        for env in fresh.iter().filter(|env| env.topic.as_deref() != Some("abort")) {
+            let from = if env.from.handle.is_empty() { &env.from.agent_id } else { &env.from.handle };
+            let from = crate::interactive::strip_ansi_and_controls(from, false);
+            self.show_status_later(&if subagents.wants_reply(env) {
+                format!("{from} is waiting for a reply · send a message and it is read with yours")
+            } else {
+                format!("Message from {from} · read with your next message")
+            });
+            noted = true;
+        }
+        noted
+    }
+
     /// The echo printed on submit lies outside the transcript view, so give the
     /// view its own copy of the prompt that starts a turn.
     pub(crate) fn show_turn_prompt(&mut self, source: &str) {
+        // A turn that answers agents has no prompt of the user's to show.
+        if source.is_empty() {
+            return;
+        }
         let Some(viewport) = &mut self.viewport else {
             return;
         };
@@ -1912,10 +1977,11 @@ impl Editor {
         let agents = if running == 1 { "agent" } else { "agents" };
         match answer {
             AgentEsc::NoAgents => {}
-            AgentEsc::Offer => self.show_status_replacing(
-                ESC_OFFER,
-                &format!("{ESC_OFFER} {running} {agents}"),
-            ),
+            AgentEsc::Offer => {
+                // Name the key that was pressed: Ctrl+C also stops a command of Typo's own.
+                let ctrl_c = self.turn.as_ref().is_some_and(|turn| turn.interrupt_stops);
+                self.show_status_replacing(ESC_OFFER, &format!("{} {running} {agents}", esc_offer(ctrl_c)))
+            }
             AgentEsc::Stop => {
                 let _ = std::thread::Builder::new()
                     .name("typo-abort-subagents".into())
@@ -2055,7 +2121,7 @@ impl Editor {
     /// Erase a released turn frame's rows before writing over them.
     fn take_erase(&mut self) {
         if std::mem::take(&mut self.erase_pending) {
-            self.paint.extend_from_slice(b"\x1b[J");
+            self.paint.extend_from_slice(crate::editor_layout::ERASE_BELOW);
         }
     }
 
@@ -2117,6 +2183,7 @@ impl Editor {
         let mut doc_hit = None;
         if let Some(doc_panel) = &self.doc_panel {
             let _ = doc_panel.take_dirty();
+            doc_panel.set_mouse_captured(self.viewport.is_some());
             if let Some(rendered) = doc_panel.render_panel(width, height) {
                 let start = rows.len();
                 for row in rendered.rows {
@@ -2223,6 +2290,7 @@ impl Editor {
             frame_border.as_ref().map(|(start, end)| (start.as_str(), end.as_str())),
             &mut self.paint,
         )?;
+        crate::interactive::transcript::BOX_ROWS.store(frame.rows(), std::sync::atomic::Ordering::Relaxed);
         if ad_seen {
             crate::freepi::ads::banner_drawn();
         }
@@ -2860,6 +2928,13 @@ impl Editor {
         }
         Ok(())
     }
+    /// Typo's own change to how replies are drawn, made before a turn, needs no redraw after it:
+    /// that redraw would drop a message that was not sent, and why.
+    pub(crate) fn sync_display(&mut self) {
+        if let Some(host) = &self.widget_host {
+            self.last_display = host.transcript_display.lock().unwrap().clone();
+        }
+    }
     pub fn replace_header(&mut self, messages: Vec<(bool, String)>) {
         if let Some(viewport) = &mut self.viewport {
             viewport.keep_notes = true;
@@ -2926,6 +3001,14 @@ impl Editor {
             self.history.pop_front();
         }
         self.history.push_back(text.to_owned());
+    }
+
+    /// Make `text` the entry the next ↑ finds, also for a box already open over a reply.
+    pub(crate) fn recall_next(&mut self, text: &str) {
+        self.add_history(text);
+        if let Some(state) = &mut self.continued_input {
+            state.history_index = self.history.len();
+        }
     }
 
     pub fn read(
@@ -3138,6 +3221,9 @@ impl Editor {
                         }
                         return Ok(Key::Edit(EditKey::RefreshWidgets));
                     }
+                }
+                if editor.turn.is_none() && editor.note_agent_messages() {
+                    return Ok(Key::Edit(EditKey::RefreshWidgets));
                 }
                 if editor.stop_agents_offered.is_some_and(|at| at.elapsed() >= ESC_CONFIRM) {
                     editor.withdraw_stop_offer();
@@ -3737,10 +3823,16 @@ impl Editor {
                             doc_panel.backspace_comment();
                             true
                         }
-                        Key::Text(ch) if !ch.is_control() => {
-                            doc_panel.push_comment_char(ch);
+                        Key::Paste if doc_panel.is_composing() => {
+                            // An extension editor may have read the paste already.
+                            let text = match captured_paste.take() {
+                                Some(text) => text,
+                                None => self.term.paste()?,
+                            };
+                            doc_panel.paste_comment(&text);
                             true
                         }
+                        Key::Text(ch) if !ch.is_control() => doc_panel.push_comment_char(ch),
                         _ => false,
                     }
                 } else {
@@ -3993,6 +4085,12 @@ impl Editor {
                         self.finish_prompt(&frame, &submitted)?;
                         return Ok(Some(submitted));
                     }
+                    if self.may_answer_agents(before.trim().is_empty() && after.trim().is_empty())
+                        && self.subagents.as_ref().is_some_and(|s| s.reply_wanted(true))
+                    {
+                        frame.clear(&mut self.term.output)?;
+                        return Ok(Some(ANSWER_AGENTS.to_owned()));
+                    }
                     action = previous;
                 }
                 Key::Resize => {
@@ -4040,14 +4138,14 @@ impl Editor {
                     // Full screen, the frame stays as it is until the turn repaints it.
                     let stays = self.viewport.is_some()
                         && !before.trim_start().starts_with(['/', '!']);
-                    // Nothing repaints it while `/compact` runs, so the command leaves the box now.
-                    let leaves = self.term.is_fullscreen()
-                        && format!("{before}{after}").split_whitespace().next() == Some("/compact");
-                    if leaves || (!self.widgets.is_empty() && !stays) {
-                        let text = if leaves { String::new() } else { format!("{before}{after}") };
-                        let cursor = before.len().min(text.len());
+                    if !self.widgets.is_empty() && !stays {
+                        let text = format!("{before}{after}");
                         let empty = crate::editor_layout::Widgets::default();
-                        self.draw_draft(&text, cursor, &pastes, &mut frame, Some(&empty))?;
+                        self.draw_draft(&text, before.len(), &pastes, &mut frame, Some(&empty))?;
+                    }
+                    // What was sent is no draft: a question the command opens may be answered.
+                    if self.dialog.is_none() {
+                        crate::session_picker::DRAFT_HELD.store(false, std::sync::atomic::Ordering::SeqCst);
                     }
                     self.submitted_follow_up = matches!(key, Key::Edit(EditKey::FollowUp));
                     before.push_str(&after);
@@ -4080,8 +4178,8 @@ impl Editor {
                     return Ok(None);
                 }
                 Key::Delete if before.is_empty() && after.is_empty() => {
-                    // With work running, Ctrl+D is /quit, which asks first.
-                    if !single_line && self.dialog.is_none() && self.running_work().is_some() {
+                    // With work running or an edit not saved, Ctrl+D is /quit, which asks first.
+                    if !single_line && self.dialog.is_none() && (self.running_work().is_some() || self.unsaved_edit()) {
                         self.finish_prompt(&frame, "/quit")?;
                         return Ok(Some("/quit".into()));
                     }
@@ -4109,6 +4207,10 @@ impl Editor {
                     if self.last_interrupt.is_some_and(|last| {
                         now.duration_since(last) < std::time::Duration::from_millis(500)
                     }) {
+                        if !single_line && self.dialog.is_none() && self.unsaved_edit() {
+                            self.finish_prompt(&frame, "/quit")?;
+                            return Ok(Some("/quit".into()));
+                        }
                         return Ok(None);
                     }
                     self.last_interrupt = Some(now);
@@ -4125,8 +4227,9 @@ impl Editor {
                     } else if before.is_empty() && after.is_empty() {
                         // Ctrl+C is often meant as "stop": say which key stops what.
                         let stops = work.map_or_else(String::new, |work| format!(" and stops {work}"));
-                        let hint = format!("Esc stops the reply. Ctrl+C twice quickly exits Typo{stops}.");
-                        self.show_status_replacing("Esc stops the reply.", &crate::canvas::dim(&hint));
+                        let what = if self.turn.as_ref().is_some_and(|turn| turn.own_work) { "Esc stops it." } else { "Esc stops the reply." };
+                        let hint = format!("{what} Ctrl+C twice quickly exits Typo{stops}.");
+                        self.show_status_replacing(what, &crate::canvas::dim(&hint));
                     }
                     apply_changes(
                         vec![EditorChange::Set(String::new())],
@@ -4950,6 +5053,21 @@ mod tests {
         assert_eq!(sent.as_deref(), Some("hi"));
     }
 
+    /// A sent command is no draft: the question it opens must not say that text comes back.
+    #[cfg(unix)]
+    #[test]
+    fn a_sent_command_is_not_a_held_draft() {
+        // Other tests draw their own editors, which set the same flag: one clean run is enough.
+        assert!((0..50).any(|_| {
+            let (mut editor, root) = key_editor("held");
+            let sent = submit_keys(&mut editor, &["/", "x", " ", "y", "\r"], |_, _, _, _| Ok(Vec::new()));
+            let held = crate::session_picker::DRAFT_HELD.load(std::sync::atomic::Ordering::SeqCst);
+            std::fs::remove_dir_all(root).unwrap();
+            assert_eq!(sent.as_deref(), Some("/x y"));
+            !held
+        }));
+    }
+
     /// When idle too, Enter on an empty box sends nothing.
     #[cfg(unix)]
     #[test]
@@ -5606,5 +5724,11 @@ mod agent_esc_tests {
         // The agents finished in between: the next Esc is an ordinary one.
         assert_eq!(agent_esc(&mut offered, 0, at(11)), AgentEsc::NoAgents);
         assert_eq!(agent_esc(&mut offered, 1, at(12)), AgentEsc::Offer);
+    }
+
+    #[test]
+    fn the_stop_offer_names_ctrl_c_only_where_it_stops() {
+        assert_eq!(super::esc_offer(true), "Press Esc or Ctrl+C again to stop");
+        assert_eq!(super::esc_offer(false), "Press Esc again to stop");
     }
 }

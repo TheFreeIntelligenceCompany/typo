@@ -3,6 +3,7 @@
 //! Labels, order, values, and defaults follow Pi 1.0.0's settings selector.
 //! The install telemetry preference is stored locally.
 mod theme;
+pub(crate) use theme::completion_themes;
 
 use super::{Agent, Error, Events};
 use crate::session_picker::{
@@ -405,6 +406,133 @@ const SETTINGS: &[Setting] = &[
     },
 ];
 
+/// The values Typo cannot use in the user's and a trusted project's `settings.json`.
+pub(crate) fn file_problems(cwd: &std::path::Path, project_trusted: bool) -> Vec<String> {
+    let project = project_trusted.then(|| (".pi/settings.json", cwd.join(".pi")));
+    let user = crate::resources::agent_dir().ok().map(|dir| ("settings.json", dir));
+    user.into_iter()
+        .chain(project)
+        .flat_map(|(file, dir)| {
+            // A file that cannot be read at all is reported elsewhere.
+            let doc = crate::resources::config(&dir, "settings.json").unwrap_or(Value::Null);
+            value_problems(&doc).into_iter().map(move |problem| format!("{file}: {problem}"))
+        })
+        .collect()
+}
+
+/// One line for each known key whose value cannot be used. The value itself is never quoted,
+/// and unknown keys are left alone. `theme`, `permissionMode`, `sessionSpendLimit` and
+/// `httpIdleTimeoutMs` are checked where they are read.
+fn value_problems(doc: &Value) -> Vec<String> {
+    fn one_of(value: &Value, choices: &[&str]) -> bool {
+        value.as_str().is_some_and(|text| choices.contains(&text))
+    }
+    fn listed(choices: &[&str]) -> String {
+        let quoted: Vec<_> = choices.iter().map(|choice| format!("\"{choice}\"")).collect();
+        match quoted.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+            _ => quoted.concat(),
+        }
+    }
+    let mut problems: Vec<String> = Vec::new();
+    let mut check = |key: &str, ok: bool, wanted: &str| {
+        let line = format!("\"{key}\" must be {wanted}");
+        if !ok && !problems.contains(&line) {
+            problems.push(line);
+        }
+    };
+    let levels = &crate::thinking::LEVELS[..];
+    for setting in SETTINGS {
+        if let [group, _] = setting.path {
+            let value = &doc[*group];
+            check(group, value.is_null() || value.is_object(), "an object, written in { }");
+        }
+        let value = setting.path.iter().fold(doc, |value, key| &value[*key]);
+        if value.is_null() {
+            continue;
+        }
+        let key = setting.path.join(".");
+        match setting.kind {
+            Kind::Bool => check(&key, value.is_boolean(), "true or false, without quotes"),
+            Kind::Int => check(&key, value.as_u64().is_some(), "a number, without quotes"),
+            Kind::Quiet => check(&key, value.is_boolean() || *value == "header", "true, false or \"header\""),
+            Kind::Trust => {
+                let choices = ["ask", "always", "never"];
+                check(&key, one_of(value, &choices), &listed(&choices));
+            }
+            Kind::Wheel => check(&key, value.is_number() || *value == "auto", "a number or \"auto\""),
+            Kind::HttpIdle => {}
+            Kind::Text => match (setting.id, setting.choices) {
+                ("permission-mode" | "spend-limit" | "theme", _) => {}
+                ("model-thinking", _) => check(
+                    &key,
+                    value.is_object() && value.entries().all(|(_, level)| one_of(level, levels)),
+                    &format!("an object whose values are {}", listed(levels)),
+                ),
+                // These also take the older spellings their own readers take.
+                ("sound", Choices::Static(choices)) => check(
+                    &key,
+                    value.is_boolean() || value.as_str().and_then(crate::sound::SoundLevel::parse).is_some(),
+                    &listed(choices),
+                ),
+                ("hot-reload-policy", Choices::Static(choices)) => check(
+                    &key,
+                    value.as_str().and_then(crate::hot_reload::HotReloadPolicy::parse).is_some(),
+                    &listed(choices),
+                ),
+                ("service-tier", Choices::Static(choices)) => {
+                    let known = value.as_str().map(|text| text.trim().to_ascii_lowercase()).is_some_and(|text| {
+                        choices.contains(&text.as_str()) || matches!(text.as_str(), "" | "default" | "standard" | "auto" | "none")
+                    });
+                    check(&key, known, &listed(choices));
+                }
+                (_, Choices::Static(choices)) => check(&key, one_of(value, choices), &listed(choices)),
+                _ => {}
+            },
+        }
+    }
+    // Keys without a row in `/settings`.
+    let value = &doc["theme"];
+    check("theme", value.is_null() || value.is_string(), "a theme name in quotes");
+    for group in ["retry", "journal"] {
+        let value = &doc[group];
+        check(group, value.is_null() || value.is_object(), "an object, written in { }");
+        let value = &value["enabled"];
+        check(&format!("{group}.enabled"), value.is_null() || value.is_boolean(), "true or false, without quotes");
+    }
+    let value = &doc["retry"]["maxRetries"];
+    check("retry.maxRetries", value.is_null() || value.as_u32().is_some(), "a number, without quotes");
+    for key in ["baseDelayMs", "maxAgentDelayMs"] {
+        let value = &doc["retry"][key];
+        check(&format!("retry.{key}"), value.is_null() || value.as_u64().is_some(), "a number, without quotes");
+    }
+    let value = &doc["journal"]["intervalMinutes"];
+    let ok = value.is_null() || value.as_u64().is_some_and(|n| (1..=1440).contains(&n));
+    check("journal.intervalMinutes", ok, "a number from 1 to 1440, without quotes");
+    let value = &doc["defaultThinkingLevel"];
+    check("defaultThinkingLevel", value.is_null() || one_of(value, levels), &listed(levels));
+    for key in ["defaultTools", "enabledModels"] {
+        let value = &doc[key];
+        let ok = value.is_null() || value.is_array() && value.members().all(Value::is_string);
+        check(key, ok, "a list, such as [\"name\"]");
+    }
+    for key in ["maxSubagents", "maxSubagentsTotal"] {
+        let value = &doc[key];
+        check(key, value.is_null() || value.as_u64().is_some_and(|n| n > 0), "a number above 0, without quotes");
+    }
+    // The spellings `auto_update::Mode` reads.
+    let value = &doc["autoUpdate"];
+    let known = value.as_str().is_some_and(|text| {
+        matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "" | "install" | "on" | "true" | "1" | "yes" | "auto" | "notify" | "off" | "false" | "0" | "no" | "never"
+                | "disabled" | "disable" | "none"
+        )
+    });
+    check("autoUpdate", value.is_null() || value.is_boolean() || known, &listed(&["install", "notify", "off"]));
+    problems
+}
+
 fn value(agent: &Agent, setting: &Setting) -> String {
     let settings = &agent.settings;
     match setting.id {
@@ -489,6 +617,48 @@ fn value(agent: &Agent, setting: &Setting) -> String {
     }
 }
 
+/// The row shows this session's mode; say so when new sessions start in another.
+fn permission_mode_description(agent: &Agent) -> String {
+    let description = SETTINGS.iter().find(|s| s.id == "permission-mode").map_or("", |s| s.description);
+    let (cwd, trusted) = (&agent.settings.shell.cwd, agent.prompt_resources.trusted);
+    let (Ok(dir), Ok(resources)) = (crate::resources::agent_dir(), crate::resources::Resources::load(cwd, Some(trusted))) else {
+        return description.to_owned();
+    };
+    let mut start = crate::permissions::PermissionPolicy::at_start(&dir, cwd, trusted, &resources, None);
+    start.ask_if_settings_unreadable(&dir, cwd, trusted);
+    with_session_mode(description, agent.permissions.mode, &start)
+}
+
+// The text stays while the list is open, so it says how things stood when it opened.
+fn with_session_mode(description: &str, session: crate::permissions::PermissionMode, start: &crate::permissions::PermissionPolicy) -> String {
+    // With a mode Typo does not know, a new session refuses every tool and says why.
+    if session == start.mode || start.broken.is_some() {
+        return description.to_owned();
+    }
+    let held = start.mode != crate::permissions::PermissionMode::Unrestricted && start.project_mode == Some(start.mode);
+    format!(
+        "{description} When opened, only this session was on {}; new sessions {} {}",
+        session.as_str(),
+        // A looser choice in this row does not reach past the project's.
+        if held { "here start on" } else { "start on" },
+        if held { format!("{}, set by this project.", start.mode.as_str()) } else { format!("{}. Changing this row sets both.", start.mode.as_str()) },
+    )
+}
+
+/// The row's text when the trusted project's `settings.json` sets the same key, which then wins
+/// over what is chosen here. `theme` and the spending limit say so when they are changed, and
+/// the other keys skipped are only read from the user's own file.
+fn project_description(setting: &Setting, description: &str, project: &Value) -> Option<String> {
+    let skipped = matches!(
+        setting.id,
+        "theme" | "spend-limit" | "default-project-trust" | "idle-compaction" | "free-mode-at-startup" | "cache-warming-mode"
+    );
+    let value = setting.path.iter().fold(project, |value, key| &value[*key]);
+    (!skipped && !value.is_null()).then(|| {
+        format!("This project's .pi/settings.json sets this and wins after a reload. {description}")
+    })
+}
+
 fn wheel_choices(current: &str) -> Vec<String> {
     crate::wheel_scroll::WheelScrollLines::parse_label(current).choices()
 }
@@ -560,6 +730,12 @@ impl SettingsHandler for Handler<'_> {
             "theme" => {
                 let result = theme::select(self.agent, self.sink, term, self.active[index]);
                 self.agent.settings.theme_preview = None;
+                if let Ok(Some(chosen)) = &result
+                    && let Some(note) = theme::project_override(self.agent, chosen)
+                {
+                    let markdown = crate::interactive::markdown::Markdown::for_agent(self.agent);
+                    self.sink.notice(&crate::interactive::notice_text(&markdown, &format!("{note}.")))?;
+                }
                 result
             }
             _ => Ok(None),
@@ -775,12 +951,32 @@ pub(super) fn show(agent: &mut Agent, sink: &Events) -> Result<(), Error> {
         .ok()
         .and_then(|dir| crate::freepi::credentials::load_credential(&dir, &crate::freepi::base_url()))
         .is_some();
+    let mode_description = permission_mode_description(agent);
+    // Empty unless the folder is trusted.
+    let project = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
+        .map_or(Value::Null, |resources| resources.project_settings);
+    let project_notes: Vec<Option<String>> = active
+        .iter()
+        .map(|setting| {
+            let description = match setting.id {
+                "model-thinking" => &thinking_description,
+                "permission-mode" => &mode_description,
+                _ => setting.description,
+            };
+            project_description(setting, description, &project)
+        })
+        .collect();
     let mut rows: Vec<_> = active
         .iter()
-        .map(|setting| SettingRow {
+        .zip(&project_notes)
+        .map(|(setting, project_note)| SettingRow {
             label: setting.label,
-            description: if setting.id == "model-thinking" {
+            description: if let Some(note) = project_note {
+                note
+            } else if setting.id == "model-thinking" {
                 &thinking_description
+            } else if setting.id == "permission-mode" {
+                &mode_description
             } else if setting.id == "free-mode-at-startup" && !freepi_account {
                 FREE_MODE_SIGNED_OUT
             } else {
@@ -823,6 +1019,74 @@ const FREE_MODE_SIGNED_OUT: &str =
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrong_values_are_named_by_key_and_accepted_forms_are_not() {
+        let bad = json::parse(
+            r#"{"compaction":false,"defaultThinkingLevel":"hgih","sound":"loud","tuiMode":"full",
+                "autoUpdate":"sk-secret","maxSubagents":"3","defaultTools":"read"}"#,
+        )
+        .unwrap();
+        let problems = value_problems(&bad).join("\n");
+        for key in ["compaction", "defaultThinkingLevel", "sound", "tuiMode", "autoUpdate", "maxSubagents", "defaultTools"] {
+            assert!(problems.contains(&format!("\"{key}\" must be")), "{key}: {problems}");
+        }
+        assert!(!problems.contains("sk-secret"));
+        let good = json::parse(
+            r#"{"compaction":{"enabled":false},"defaultThinkingLevel":"high","sound":true,"tuiMode":"regular",
+                "autoUpdate":false,"maxSubagents":3,"defaultTools":["+grep"],"quietStartup":"header",
+                "fullscreenWheelScrollLines":"auto","serviceTier":"default","theme":"x","somethingElse":1}"#,
+        )
+        .unwrap();
+        assert_eq!(value_problems(&good), Vec::<String>::new());
+    }
+
+    #[test]
+    fn unusable_theme_retry_and_journal_values_are_named() {
+        let bad = json::parse(r#"{"theme":5,"retry":{"maxRetries":"x","enabled":"yes"},"journal":{"enabled":"yes","intervalMinutes":-1}}"#)
+            .unwrap();
+        let problems = value_problems(&bad).join("\n");
+        for key in ["theme", "retry.maxRetries", "retry.enabled", "journal.enabled", "journal.intervalMinutes"] {
+            assert!(problems.contains(&format!("\"{key}\" must be")), "{key}: {problems}");
+        }
+        // The example in docs/CONFIGURATION.md.
+        let good = json::parse(
+            r#"{"theme":"paper","retry":{"enabled":true,"maxRetries":3,"baseDelayMs":1000,"maxAgentDelayMs":60000},
+                "journal":{"enabled":true,"intervalMinutes":15,"model":"auto"}}"#,
+        )
+        .unwrap();
+        assert_eq!(value_problems(&good), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_row_the_project_sets_says_so() {
+        let project = json::parse(r#"{"hideThinkingBlock":false,"theme":"paper","idleCompaction":false}"#).unwrap();
+        let note = |id| {
+            let setting = SETTINGS.iter().find(|setting| setting.id == id).unwrap();
+            project_description(setting, "About.", &project)
+        };
+        assert!(note("hide-thinking").unwrap().contains(".pi/settings.json sets this"));
+        assert!(note("collapse-changelog").is_none());
+        assert!(note("theme").is_none() && note("idle-compaction").is_none());
+    }
+
+    #[test]
+    fn a_session_only_permission_mode_is_not_shown_as_the_saved_one() {
+        use crate::permissions::{PermissionMode::{Ask, ReadOnly, Unrestricted}, PermissionPolicy};
+        let root = std::env::temp_dir().join(format!("typo-settings-mode-{}", std::process::id()));
+        let (home, cwd) = (root.join("home"), root.join("work"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(cwd.join(".pi")).unwrap();
+        let text = |session| with_session_mode("x.", session, &PermissionPolicy::load(&home, &cwd, true, None, None, None));
+        assert!(text(Ask).contains("new sessions start on unrestricted. Changing this row sets both."));
+        // The rules files choose the mode of a new session too.
+        std::fs::write(home.join("permissions.json"), r#"{"mode":"ask"}"#).unwrap();
+        assert_eq!(text(Ask), "x.");
+        assert!(text(Unrestricted).contains("new sessions start on ask. Changing this row sets both."));
+        std::fs::write(cwd.join(".pi/permissions.json"), r#"{"mode":"read-only"}"#).unwrap();
+        assert!(text(ReadOnly) == "x." && text(Ask).ends_with("new sessions here start on read-only, set by this project."));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn free_mode_at_startup_names_the_command_that_signs_in() {

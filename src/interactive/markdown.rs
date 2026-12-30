@@ -21,6 +21,9 @@ pub(crate) struct Markdown {
     /// rendering only the escaped character. Pi exposes this as
     /// `preserveBackslashEscapes`.
     preserve_backslash_escapes: bool,
+    /// Show `**`, `__`, `~~` and `![...](...)` as typed: what a person sent is
+    /// not rewritten, so `__init__` and `a**2` stay whole.
+    literal_delimiters: bool,
     /// Render `$...$`, `$$...$$`, `\\(...\\)` and `\\[...\\]` as math.
     render_latex: bool,
     /// Base text style used for content that Pi renders with a default style,
@@ -155,6 +158,7 @@ impl Markdown {
             hyperlinks: hyperlinks(),
             preserve_ordered_list_markers: false,
             preserve_backslash_escapes: false,
+            literal_delimiters: false,
             render_latex: true,
             default_style: None,
             faint_dim: false,
@@ -372,6 +376,9 @@ impl Markdown {
                 let user = kind == "user";
                 role_theme.preserve_ordered_list_markers = user;
                 role_theme.preserve_backslash_escapes = user;
+                role_theme.literal_delimiters = user;
+                // `$(cmd) … $x` in a command the person typed is not a formula.
+                role_theme.render_latex = self.render_latex && !user;
                 let color = if user { "userMessageText" } else { "thinkingText" };
                 role_theme.default_style = Some(DefaultStyle {
                     color: self.colors.get(color).cloned(),
@@ -868,6 +875,24 @@ fn restore_backslash_escapes(source: &str) -> String {
     source.replace(ESCAPE_SENTINEL, "\\")
 }
 
+/// `text` without the `**` around bold words. The stars of code, such as `a ** b` or `2**3`, stay.
+pub(super) fn without_bold(text: &str) -> String {
+    let mut stars: Vec<usize> = Parser::new(text)
+        .into_offset_iter()
+        .filter(|(event, range)| matches!(event, Event::Start(Tag::Strong)) && text[range.clone()].starts_with("**"))
+        .filter(|(_, range)| !text[..range.start].ends_with(char::is_alphanumeric))
+        .flat_map(|(_, range)| [range.start, range.end - 2])
+        .collect();
+    stars.sort_unstable();
+    let mut out = String::with_capacity(text.len());
+    let mut from = 0;
+    for at in stars {
+        out.push_str(&text[from..at]);
+        from = at + 2;
+    }
+    out + &text[from..]
+}
+
 fn protect_single_tildes(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     let mut chars = source.chars().peekable();
@@ -1319,6 +1344,25 @@ impl<'a> Document<'a> {
                 _ => {}
             }
         }
+        if self.theme.literal_delimiters {
+            let element = &self.source[range.clone()];
+            let strike = if element.starts_with("~~") { 2 } else { 1 };
+            let typed = match event {
+                Event::Start(Tag::Emphasis) => Some(&element[..1]),
+                Event::End(TagEnd::Emphasis) => Some(&element[element.len() - 1..]),
+                Event::Start(Tag::Strong) => Some(&element[..2]),
+                Event::End(TagEnd::Strong) => Some(&element[element.len() - 2..]),
+                Event::Start(Tag::Strikethrough) => Some(&element[..strike]),
+                Event::End(TagEnd::Strikethrough) => Some(&element[element.len() - strike..]),
+                Event::Start(Tag::Image { .. }) => Some("!["),
+                Event::End(TagEnd::Image) => Some(&element[element.rfind("](").or_else(|| element.rfind(']')).unwrap_or(element.len())..]),
+                _ => None,
+            };
+            if let Some(typed) = typed {
+                self.push_text(typed);
+                return;
+            }
+        }
         match event {
             Event::Start(tag) => match tag {
                 Tag::Heading { level, .. } => {
@@ -1513,7 +1557,14 @@ impl<'a> Document<'a> {
                 }
                 self.span("Code", "", &printable(&text));
             }
-            Event::SoftBreak | Event::HardBreak => self.line.push('\n'),
+            Event::SoftBreak | Event::HardBreak => {
+                self.line.push('\n');
+                // What a person sent keeps its indentation; in a list or quote the layout sets it.
+                if self.theme.literal_delimiters && self.lists.is_empty() && self.quotes == 0 {
+                    let next = self.source[range.start..].split_once('\n').map_or("", |(_, next)| next);
+                    self.line.push_str(&" ".repeat(next.len() - next.trim_start_matches(' ').len()));
+                }
+            }
             Event::Rule => {
                 self.flush();
                 self.begin();
@@ -1614,6 +1665,18 @@ mod tests {
             let out = visible(&theme.render(source, 100, "assistant", false));
             assert!(!out.contains(['`', '*']), "{source:?} -> {out:?}");
         }
+    }
+
+    #[test]
+    fn your_own_message_keeps_the_characters_you_typed() {
+        let theme = Markdown::with_styles(false);
+        for source in ["def __init__(self):", "return a**2 + b**2  # sum", "Which is bigger, 17*23 or 19*21?", "~~strike~~ ![img](x.png) _x_", "for i in $(seq 1 9); do echo old$i > f$i; done"] {
+            let out = visible(&theme.render(source, 80, "user", false));
+            assert!(out.contains(source), "{source:?} -> {out:?}");
+        }
+        assert!(!visible(&theme.render("**bold**", 80, "assistant", false)).contains('*'));
+        let code = visible(&theme.render("def f(x):\n    if x:\n        return 1", 80, "user", false));
+        assert!(code.contains("     if x:") && code.contains("         return 1"), "{code:?}");
     }
 
     #[test]

@@ -72,6 +72,8 @@ pub struct Stream {
     /// Validated FreePi skill profile from the latest successful native response.
     /// This is intentionally transient and is not serialized with the stream.
     pub(crate) freepi_skill_profile: Option<String>,
+    /// The `Retry-After` of a refused request, in milliseconds.
+    pub(crate) retry_after_ms: Option<f64>,
     pub(super) pi_messages: crate::pi_messages::Response,
     pub scripted: Option<Value>,
     pub(super) responses: crate::responses::Response,
@@ -1272,6 +1274,15 @@ pub fn read(
     if let Some(said) = unframed.as_deref().and_then(error_instead_of_stream) {
         return Err(said.into());
     }
+    // A wrong address or a sign-in page: trying again or another model will not help.
+    if unframed.as_deref().is_some_and(|body| body.trim_start().starts_with('<')) {
+        let id = model["provider"].as_str().unwrap_or("");
+        return Err(if crate::freepi::is_freepi_provider(id) {
+            "FreePi returned a web page instead of a reply. Check your connection, then try again.".into()
+        } else {
+            format!("{} returned a web page instead of a reply. Check its address in /provider.", crate::provider_names::shown_name(id)).into()
+        });
+    }
     if model["api"] == "pi-messages" {
         return Err(format!(
             "{} stream ended without a terminal event",
@@ -1303,6 +1314,13 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_web_page_in_place_of_a_reply_says_so_and_is_not_retried() {
+        let error = run("openai-completions", b"\n<!DOCTYPE html>\n<html>Sign in to the network</html>\n").unwrap_err();
+        assert!(error.contains("returned a web page") && error.contains("/provider"), "{error}");
+        assert!(!crate::retry::retryable(&error), "{error}");
+    }
 
     fn run(api: &str, body: &[u8]) -> Result<(), String> {
         let model = json::object! {provider:"p", id:"m", api:api};

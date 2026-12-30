@@ -276,6 +276,9 @@ fn mutate(
     if !settings.is_object() || settings.has_key("packages") && !settings["packages"].is_array() {
         return Err("Expected settings.packages to be an array".into());
     }
+    // `typo list` shows entries as stored, which is relative to the settings folder.
+    let as_listed = remove && !settings["packages"].members().any(matches);
+    let matches = |v: &Value| if as_listed { source_str(v) == Some(source) } else { matches(v) };
     if remove {
         if !settings["packages"].members().any(matches) {
             return Err(format!("No matching package found for {source}").into());

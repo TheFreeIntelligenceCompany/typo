@@ -375,6 +375,13 @@ fn open_manager(
                 .rows
                 .push(render_tab_bar(&tab_labels, active_tab, inner_w));
             modal.rows.push(String::new());
+            for warning in store.warnings() {
+                let warning = strip_ansi_and_controls(&warning, false);
+                for line in session_picker::wrap_with_hang(&warning, "", "", inner_w) {
+                    modal.rows.push(crate::canvas::warning(&line));
+                }
+                modal.rows.push(String::new());
+            }
 
             if is_new_tab {
                 modal.rows.push(crate::canvas::muted(
@@ -1598,7 +1605,7 @@ fn pick_model_for_agent(
         }),
         _ => None,
     };
-    match session_picker::select_model(&picker_items, "", current)? {
+    match session_picker::select_model("Select model", &picker_items, "", current)? {
         Some(ModelPick::Selected { index, .. }) => {
             let chosen = &models[index];
             let p = chosen["provider"].as_str().unwrap_or("").to_owned();

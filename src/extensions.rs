@@ -842,6 +842,27 @@ fn write_message(writer: &Mutex<BufWriter<ChildStdin>>, message: &Value) -> Resu
 
 /// The program that runs the extensions has ended, as after Esc stopped one that hung.
 const EXITED: &str = "Extension host exited. To start the extensions again, run /reload in the terminal; over RPC or ACP, restart Typo.";
+/// Why a prompt is not sent once that program has ended. See [`Extensions::without_host`].
+const UNSENT: &str = "Your message was not sent: the extensions have stopped, and one of them can change what is sent.";
+/// Events whose handlers cannot change or stop what is sent or run. An exited host misses
+/// them; every other event it listened to fails, so nothing goes on unchecked.
+const MISSABLE_EVENTS: [&str; 25] = [
+    "after_provider_response", "agent_before_settle", "agent_end", "agent_settled", "agent_start",
+    "mcp_servers_change", "message_start", "message_update", "model_select", "provider_stream_event",
+    "resources_discover", "session_compact", "session_compact_failed", "session_info_changed",
+    "session_shutdown", "session_start", "session_tree", "thinking_level_select", "tool_execution_end",
+    "tool_execution_start", "tool_execution_update", "turn_end", "turn_start", "ui_prompt_end", "ui_prompt_start",
+];
+/// Events whose handlers can change what a prompt sends to the model.
+const PROMPT_EVENTS: [&str; 7] = [
+    "input", "before_agent_start", "context", "context_with_system", "before_provider_request",
+    "before_provider_headers", "message_end",
+];
+
+/// Whether a request failed because the program that runs the extensions has ended.
+pub(crate) fn host_gone(error: &str) -> bool {
+    error == EXITED || error.starts_with(UNSENT)
+}
 
 pub(crate) struct Host {
     child: Mutex<Child>,
@@ -864,6 +885,8 @@ pub(crate) struct Host {
     late_events: Arc<Mutex<HashSet<String>>>,
     /// The extension whose file is being loaded, and since when.
     loading: Loading,
+    /// The person has been told that this host exited.
+    exit_told: std::sync::atomic::AtomicBool,
 }
 type Loading = Arc<Mutex<Option<(String, std::time::Instant)>>>;
 const LOAD_LIMIT: Duration = Duration::from_secs(30);
@@ -924,14 +947,14 @@ impl Host {
     }
     #[cfg(any(unix, windows))]
     pub fn resize_widgets(&self, width: usize, height: usize) -> Result<(), Error> {
-        self.send(&object! {op:"widget_resize",columns:width,rows:height})
+        self.tell(&object! {op:"widget_resize",columns:width,rows:height})
     }
     pub(crate) fn terminal_capabilities(&self, capabilities: Value) -> Result<(), Error> {
-        self.send(&object! {op:"terminal_capabilities",capabilities:capabilities})
+        self.tell(&object! {op:"terminal_capabilities",capabilities:capabilities})
     }
     #[cfg(any(unix, windows))]
     pub(crate) fn footer_provider_count(&self, count: usize) -> Result<(), Error> {
-        self.send(&object! {op:"footer_provider_count",count:count})
+        self.tell(&object! {op:"footer_provider_count",count:count})
     }
     #[cfg(any(unix, windows))]
     pub(crate) fn completion_query(&self, mut message: Value) -> Result<u64, Error> {
@@ -1294,6 +1317,12 @@ eval(source.toString('utf8'));"#,
                 }
             }
             reader.lock().unwrap().take();
+            // Nothing may wait for a host that is gone: no key, and no widget it drew.
+            input_updates.store(false, std::sync::atomic::Ordering::Release);
+            {
+                let mut layout = widget_updates.lock().unwrap();
+                *layout = (layout.0.wrapping_add(1), Value::Null);
+            }
             hook_reader.lock().unwrap().clear();
             hook_stream_reader.lock().unwrap().clear();
         });
@@ -1316,7 +1345,18 @@ eval(source.toString('utf8'));"#,
             hook_streams,
             late_events,
             loading,
+            exit_told: Default::default(),
         })
+    }
+    pub(crate) fn exited(&self) -> bool {
+        self.routes.lock().unwrap().is_none()
+    }
+    /// Keep the host up to date. One that has exited has nothing to keep.
+    fn tell(&self, message: &Value) -> Result<(), Error> {
+        match self.send(message) {
+            Err(error) if host_gone(&error.to_string()) => Ok(()),
+            sent => sent,
+        }
     }
     /// Whether the host's event loop still handles requests.
     fn responds(&self) -> bool {
@@ -2289,7 +2329,7 @@ impl Commands {
 
     pub(crate) fn dispose_print_context(&self) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"dispose_print_context"})?;
+            host.tell(&object! {op:"dispose_print_context"})?;
         }
         Ok(())
     }
@@ -2345,7 +2385,7 @@ impl Commands {
     pub fn clear_widgets(&self) -> Result<(), Error> {
         if let Some(host) = &self.host {
             let published = host.widget_layout.lock().unwrap().0 > 0;
-            if !published && !host.has_input_listeners() {
+            if host.exited() || !published && !host.has_input_listeners() {
                 return Ok(());
             }
             host.request(
@@ -2358,7 +2398,7 @@ impl Commands {
     }
     pub(crate) fn set_tools_expanded(&self, expanded: bool) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"tools_expanded",expanded:expanded})?;
+            host.tell(&object! {op:"tools_expanded",expanded:expanded})?;
         }
         Ok(())
     }
@@ -2500,7 +2540,7 @@ impl Commands {
             if let Some(host) = &self.host {
                 let effective =
                     crate::resources::merge_settings(&settings.global, &settings.project);
-                host.send(&object! {op:"runtime_state",fields:{settings:effective}})?;
+                host.tell(&object! {op:"runtime_state",fields:{settings:effective}})?;
             }
         }
         Ok(())
@@ -2533,16 +2573,19 @@ impl Commands {
         update: impl FnMut(Value) -> Result<(), Error>,
         select_session: &mut HandleSessionAction<'_>,
     ) -> Result<(), Error> {
-        self.host
-            .as_ref()
-            .ok_or("Missing extension host")?
-            .request_with_session_actions(
-                object! {op:"command",name:name,args:args,context:context},
-                cancel,
-                update,
-                Some(select_session),
-                None,
-            )?;
+        let host = self.host.as_ref().ok_or("Missing extension host")?;
+        host.request_with_session_actions(
+            object! {op:"command",name:name,args:args,context:context},
+            cancel,
+            update,
+            Some(select_session),
+            None,
+        )
+        .inspect_err(|error| {
+            if host_gone(&error.to_string()) {
+                host.exit_told.store(true, Ordering::Relaxed);
+            }
+        })?;
         Ok(())
     }
     #[cfg(any(unix, windows))]
@@ -2743,7 +2786,7 @@ impl Commands {
 
     pub(crate) fn rpc_model_changed(&self, model: &Value) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"runtime_state",fields:{model:model.clone()}})?;
+            host.tell(&object! {op:"runtime_state",fields:{model:model.clone()}})?;
         }
         Ok(())
     }
@@ -2881,6 +2924,33 @@ fn take_sequential_mode(function: &mut Value) -> bool {
 impl Extensions {
     pub(crate) fn has_host(&self) -> bool {
         self.host.is_some()
+    }
+
+    fn exited(&self) -> bool {
+        self.host.as_ref().is_some_and(|host| host.exited())
+    }
+
+    /// Whether a prompt can go on after the host exited: not when a handler could have
+    /// changed it. Otherwise returns what to tell the person, once.
+    pub(crate) fn without_host(&self, terminal: bool) -> Result<Option<String>, Error> {
+        let Some(host) = self.host.as_ref().filter(|host| host.exited()) else {
+            return Ok(None);
+        };
+        let restart = if terminal { "To start them again, run /reload." } else { "To start them again, restart Typo." };
+        if PROMPT_EVENTS.iter().any(|event| self.listens(event)) {
+            return Err(format!("{UNSENT} {restart}").into());
+        }
+        if host.exit_told.swap(true, Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let tools = if self.unchecked_tools().is_some() { " It runs no tools, because an extension checks them." } else { "" };
+        Ok(Some(format!("The extensions have stopped, and Typo goes on without them.{tools} {restart}")))
+    }
+
+    /// Why no tool may run: the extension that checks calls or their results has stopped.
+    pub(crate) fn unchecked_tools(&self) -> Option<&'static str> {
+        (self.exited() && (self.listens("tool_call") || self.listens("tool_result")))
+            .then_some("Not run: an extension checks tool calls, and the extensions have stopped. The user can start them again with /reload in the terminal; over RPC or ACP, by restarting Typo.")
     }
 
     fn unknown_builtin_errors(resources: &Resources) -> Vec<String> {
@@ -3327,7 +3397,7 @@ impl Extensions {
     }
     fn patch_runtime(&self, fields: impl FnOnce() -> Value) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"runtime_state",fields:fields()})?;
+            host.tell(&object! {op:"runtime_state",fields:fields()})?;
         }
         Ok(())
     }
@@ -3406,6 +3476,9 @@ impl Extensions {
     }
 
     pub fn listens(&self, event: &str) -> bool {
+        if MISSABLE_EVENTS.contains(&event) && self.exited() {
+            return false;
+        }
         self.events.contains(event)
             || self
                 .host
@@ -3520,14 +3593,14 @@ impl Extensions {
     }
     pub(crate) fn update_resource_commands(&self, commands: &[Value]) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"resource_commands",commands:commands})?;
+            host.tell(&object! {op:"resource_commands",commands:commands})?;
         }
         Ok(())
     }
 
     pub(crate) fn add_themes(&self, themes: &Value) -> Result<(), Error> {
         if let Some(host) = &self.host {
-            host.send(&object! {op:"add_themes",themes:themes.clone()})?;
+            host.tell(&object! {op:"add_themes",themes:themes.clone()})?;
         }
         Ok(())
     }
@@ -3628,6 +3701,73 @@ mod execution_mode_tests {
         }
         let mut function = object! {name:"probe"};
         assert!(!take_sequential_mode(&mut function));
+    }
+}
+
+#[cfg(test)]
+mod host_exit_tests {
+    use super::*;
+
+    const EXTENSION: &str = r#"export default pi => {
+        pi.on("turn_start", () => { setTimeout(() => { throw new Error("late failure"); }, 1); });
+        pi.on("tool_result", () => { throw new Error("no redaction"); });
+    };"#;
+
+    fn wait(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(20), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn an_exited_host_leaves_typo_usable_and_nothing_unchecked() {
+        let dir = std::env::temp_dir().join(format!("typo-host-exit-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ext.mjs"), EXTENSION).unwrap();
+        let args = typo::Args {
+            extension: vec![dir.join("ext.mjs").to_str().unwrap().to_owned()],
+            no_extensions: true,
+            project_trust_override: Some(true),
+            ..Default::default()
+        };
+        let resources = Resources::for_session(&dir, &args).unwrap();
+        let host = Extensions::initialize(&resources, &args, std::iter::empty(), &[]).unwrap().0.unwrap();
+        let cancel = Cancellation::default();
+        let context = || object! {mode:"tui",entries:[]};
+
+        // A handler that throws is shown in the terminal, not only on standard error.
+        let mut shown = String::new();
+        host.request(
+            object! {op:"event",event:{"type":"tool_result",toolName:"bash",toolCallId:"1",input:{},content:[]},context:context()},
+            &cancel,
+            |event| {
+                shown.push_str(event["message"].as_str().unwrap_or_default());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(shown.starts_with("Error:") && shown.contains("no redaction"), "{shown}");
+        host.request(object! {op:"lifecycle",event:{"type":"turn_start"},context:context()}, &cancel, |_| Ok(())).unwrap();
+        wait("the late error is kept for /extensions", || {
+            let report = host.request(object! {op:"report_extensions"}, &cancel, |_| Ok(())).unwrap();
+            report["errors"].dump().contains("late failure")
+        });
+
+        let mut extensions = Extensions { host: Some(host.clone()), ..Default::default() };
+        extensions.events.extend(["turn_start", "session_shutdown", "tool_call"].map(str::to_owned));
+        assert!(extensions.listens("turn_start") && extensions.unchecked_tools().is_none());
+        host.child.lock().unwrap().kill().unwrap();
+        wait("the exit is noticed", || host.exited());
+        assert!(!extensions.listens("turn_start") && !extensions.listens("session_shutdown"));
+        extensions.update_thinking("off").unwrap();
+        assert!(extensions.unchecked_tools().is_some());
+        assert!(extensions.without_host(true).unwrap().unwrap().contains("/reload"));
+        assert_eq!(extensions.without_host(true).unwrap(), None);
+        extensions.events.insert("context".to_owned());
+        assert!(host_gone(&extensions.without_host(true).unwrap_err().to_string()));
+        fs::remove_dir_all(dir).unwrap();
     }
 }
 

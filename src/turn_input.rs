@@ -37,6 +37,12 @@ pub(crate) struct Hooks {
     /// Ticks the spinner and stream flushes.
     next_frame: Arc<Mutex<Instant>>,
     hint: String,
+    /// Not a reply: a `!command`, `/compact` or a workflow the person started.
+    pub(crate) own_work: bool,
+    /// Ctrl+C in an empty box stops it too, as it stops other commands.
+    pub(crate) interrupt_stops: bool,
+    /// The person's `!` lines that wait for the turn to end, for the rows above the prompt.
+    shell_lines: Arc<Mutex<Vec<String>>>,
     subagents: Option<Arc<crate::subagent::SubagentManager>>,
     aside: Option<Arc<crate::aside::AsideManager>>,
     aside_ctx: Option<crate::aside::AsideRuntimeContext>,
@@ -65,6 +71,9 @@ impl Hooks {
             notes: Arc::default(),
             next_frame: Arc::new(Mutex::new(Instant::now())),
             hint: String::new(),
+            own_work: false,
+            interrupt_stops: false,
+            shell_lines: Arc::default(),
             subagents: None,
             aside: None,
             aside_ctx: None,
@@ -130,6 +139,13 @@ impl Hooks {
     /// Escape means "abort this turn" while it is streaming, unless the user
     /// is currently navigating/composing inside the shared document panel.
     pub(crate) fn intercept(&self, key: Key) -> Key {
+        let stops = key == Key::Interrupt && self.interrupt_stops && !self.cancel.aborted() && {
+            let draft = self.draft.lock().unwrap();
+            draft.before.is_empty() && draft.after.is_empty()
+        };
+        if stops {
+            return Key::Edit(EditKey::App(EditorEvent::AbortTurn));
+        }
         if key == Key::Cancel {
             if self.doc_panel.as_ref().is_some_and(|d| d.is_focused()) {
                 return Key::Cancel;
@@ -155,8 +171,11 @@ impl Hooks {
         crate::working_indicator::agents_running(
             self.subagents.as_ref().is_some_and(|s| s.running_agents() > 0),
         );
-        for row in crate::working_indicator::live_thinking_rows(width) {
-            rows.push(crate::editor_layout::status_line(&row, width));
+        // Full screen already streams the whole reasoning into the transcript.
+        if include_tail {
+            for row in crate::working_indicator::live_thinking_rows(width) {
+                rows.push(crate::editor_layout::status_line(&row, width));
+            }
         }
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(crate::editor_layout::status_line(&line, width));
@@ -184,31 +203,58 @@ impl Hooks {
             .map(|queue| queue.previews())
             .unwrap_or_default();
         let dim = |text: String| format!(" {}", crate::canvas::dim(&text));
+        // A long list must not push the other list, its hint or the message box off the screen.
+        // In a very short window each list is only a count.
+        let most = if height < 14 { 0 } else { (height.saturating_sub(10) / 3).clamp(1, 5) };
+        let more = |count: usize| {
+            let text = if most == 0 { format!("{count} waiting") } else { format!("+{count} more waiting") };
+            crate::editor_layout::status_line(&format!(" {}", crate::canvas::dim(&text)), width)
+        };
         let mut queued = 0;
-        for message in &steering {
+        for message in steering.iter().take(most) {
             rows.push(crate::editor_layout::status_line(
                 &dim(format!("Queued: {}", one_line(message))),
                 width,
             ));
             queued += 1;
         }
-        for message in &follow_up {
+        for message in follow_up.iter().take(most) {
             rows.push(crate::editor_layout::status_line(
                 &dim(format!("Follow-up: {}", one_line(message))),
                 width,
             ));
             queued += 1;
         }
-        if queued > 0 {
+        let hidden = steering.len() + follow_up.len() - queued;
+        if hidden > 0 {
+            rows.push(more(hidden));
+        }
+        if queued + hidden > 0 {
             rows.push(crate::editor_layout::status_line(
                 // Says when a steering message is read; it can be minutes away.
-                &dim(if steering.is_empty() {
+                &dim(if self.own_work {
+                    format!("↳ Sent when this ends · {} to edit all queued messages", self.hint)
+                } else if steering.is_empty() {
                     format!("↳ {} to edit all queued messages", self.hint)
                 } else if let Some(stop) = crate::working_indicator::slow_command() {
                     format!("↳ Read when the command ends · {stop} stops it and keeps your message · {} to edit", self.hint)
                 } else {
                     format!("↳ Read after this step · {} to edit all queued messages", self.hint)
                 }),
+                width,
+            ));
+        }
+        let shell_lines = self.shell_lines.lock().unwrap();
+        for line in shell_lines.iter().take(most) {
+            rows.push(crate::editor_layout::status_line(&dim(format!("Queued: {}", one_line(line))), width));
+        }
+        if shell_lines.len() > most {
+            rows.push(more(shell_lines.len() - most));
+        }
+        if !shell_lines.is_empty() {
+            let ends = if self.own_work { "this ends" } else { "the reply ends" };
+            rows.push(crate::editor_layout::status_line(
+                &dim(format!("↳ Your own command, runs when {ends} · {} to edit", self.hint)),
                 width,
             ));
         }
@@ -261,16 +307,18 @@ impl Hooks {
     pub(crate) fn take_output(&self, viewport: bool, finish: bool) -> (usize, Vec<u8>) {
         let mut stream = self.stream();
         stream.extend(crate::working_indicator::take_output());
-        let rewind = if viewport {
-            apply_progress_rewrites(&mut stream)
-        } else {
-            0
-        };
+        let mut rewind = apply_progress_rewrites(&mut stream);
+        let mut output = Vec::new();
+        if !viewport && rewind > 0 {
+            // Text replaced before it was printed is gone already; the rows above are on screen.
+            output = format!("\r\x1b[{rewind}A\x1b[J").into_bytes();
+            rewind = 0;
+        }
         if finish {
             if !stream.is_empty() && !stream.ends_with(b"\n") {
                 stream.push(b'\n');
             }
-            let mut output = std::mem::take(&mut *stream);
+            output.append(&mut stream);
             let mut deferred = self.deferred.lock().unwrap();
             output.append(&mut deferred.0);
             deferred.1 = None;
@@ -282,7 +330,6 @@ impl Hooks {
             return (rewind, output);
         }
         self.shell.lock().unwrap().changed = false;
-        let mut output = Vec::new();
         if let Some(end) = stream.iter().rposition(|byte| *byte == b'\n') {
             output.extend(stream.drain(..=end));
         }
@@ -324,6 +371,9 @@ impl Hooks {
         let mut queue = self.queue.lock().unwrap();
         let delivery = if follow_up { "followUp" } else { "steer" };
         let _ = queue.push_user((text.to_owned(), Vec::new()), &Value::from(delivery));
+    }
+    fn show_shell_lines(&self, commands: &[String]) {
+        *self.shell_lines.lock().unwrap() = commands.to_vec();
     }
     fn clear_draft(&self) {
         let mut draft = self.draft.lock().unwrap();
@@ -370,6 +420,24 @@ impl Hooks {
     }
 }
 
+/// Alt+Up: the last waiting command or `!` line, for an empty message box only. Joined with a
+/// message it would be sent to the model.
+fn take_queued_line(commands: &mut Vec<String>, current: &str) -> Option<String> {
+    if current.trim().is_empty() { commands.pop() } else { None }
+}
+
+/// Esc: nothing that waits runs. A single line goes back to the message box when that is
+/// empty; otherwise they are returned to be named.
+fn stop_queued_lines(commands: &mut Vec<String>, box_empty: bool) -> (Option<String>, Vec<String>) {
+    let mut lines = std::mem::take(commands);
+    let back = if box_empty && lines.len() == 1 { lines.pop() } else { None };
+    (back, lines)
+}
+
+fn put_back(text: String) -> EditorChange {
+    EditorChange::Restore { cursor: text.len(), text }
+}
+
 /// As much as the saved message keeps.
 const SHELL_BYTES: usize = 50 * 1024;
 const SHELL_LINES: usize = 2000;
@@ -384,7 +452,12 @@ struct ShellTail {
 
 impl ShellTail {
     fn push(&mut self, chunk: &str) {
+        // Only the unfinished line and the new piece can hold a carriage return.
+        let open = self.text.rfind('\n').map_or(0, |at| at + 1);
         self.text.push_str(chunk);
+        if let std::borrow::Cow::Owned(line) = crate::shell::fold_cr(&self.text[open..]) {
+            self.text.replace_range(open.., &line);
+        }
         self.changed = true;
         if self.text.len() > 2 * SHELL_BYTES {
             let mut cut = self.text.len() - SHELL_BYTES - 4;
@@ -396,7 +469,7 @@ impl ShellTail {
     }
     /// The last whole lines within both limits, without the final line break.
     fn shown(&self) -> &str {
-        let text = self.text.strip_suffix('\n').unwrap_or(&self.text);
+        let text = self.text.strip_suffix('\n').unwrap_or(&self.text).trim_end_matches('\r');
         let mut from = text.len().saturating_sub(SHELL_BYTES);
         while !text.is_char_boundary(from) {
             from += 1;
@@ -476,7 +549,7 @@ impl LiveTurn {
             mode:self.mode.as_str(),header:session.header.clone(),entries:session.transcript.clone(),leafId:session.leaf_id().clone(),
             projection:crate::session_message::extension_projection(&session.transcript,leaf,window),
             labels:crate::session::resolved_labels(&session.transcript),
-            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:session.name(),
+            file:session.path.to_str().filter(|path|!path.is_empty()),sessionName:active.journal.name(&session),
             thinkingLevel:active.thinking(),model:active.model_description(),
             systemPrompt:self.system_prompt.clone(),busy:!self.hooks.finished(),
             pending:self.queue.lock().map(|queue|queue.has_messages()).unwrap_or(false),
@@ -685,8 +758,8 @@ impl LiveTurn {
             let name = text.strip_prefix("/name").unwrap_or("").trim();
             if name.is_empty() {
                 let active = self.active.lock().unwrap();
-                let session = active.journal.writer.lock().unwrap();
-                match session.name() {
+                let writer = active.journal.writer.lock().unwrap();
+                match active.journal.name(&writer) {
                     Some(name) => self.write(&format!(
                         "Session name: {}",
                         crate::interactive::printable(name)
@@ -708,7 +781,7 @@ impl LiveTurn {
     }
     fn write_session_info(&self, cost_first: bool) {
         let active = self.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         let file = session.path.to_string_lossy();
         let stats = crate::session::stats(
             &session.header["id"],
@@ -730,7 +803,6 @@ impl LiveTurn {
             selected: selected.as_deref(),
             cost_first,
         });
-        drop(session);
         drop(active);
         self.write(&text);
     }
@@ -912,6 +984,7 @@ pub(crate) fn run(
     hooks.hide_thinking = live_hide_thinking;
     hooks.transcript_display = agent.settings.transcript_display.clone();
     hooks.transcript_display.lock().unwrap().pins_notices = true;
+    editor.sync_display();
     hooks.subagents = Some(agent.subagents.clone());
     let mut source = crate::interactive::panel::Source::from_agent(agent);
     source.turn = Some(Arc::clone(&hooks.done));
@@ -934,11 +1007,14 @@ pub(crate) fn run(
     // Working from the moment the message is sent, not from the first event.
     crate::working_indicator::stop_key(&sink.interrupt_key);
     let shell = commands_allowed && prepared.is_none() && prompt.starts_with('!');
+    let long = if commands_allowed && prepared.is_none() { crate::interactive::long_command(&prompt) } else { None };
+    hooks.own_work = shell || long.is_some();
+    hooks.interrupt_stops = long.is_some();
     let view = hooks.clone();
     if shell {
         crate::freepi::checkpoints::settle();
     }
-    let message = shell.then(|| crate::working_indicator::swap_message("Running"));
+    let message = long.or(shell.then_some("Running")).map(crate::working_indicator::swap_message);
     crate::working_indicator::active(true)?;
     // RPC uses the same handle to keep selection and session writes live while
     // its worker owns the agent. The interactive turn needs exactly that.
@@ -967,9 +1043,11 @@ pub(crate) fn run(
     };
     editor.set_turn(Some(hooks.clone()));
     editor.show_turn_prompt(&prompt);
+    let sent = prompt.clone();
+    sink.take_resend_offer();
     aside_mgr.spawn_turn_narrator(aside_ctx, Arc::clone(&hooks.done));
 
-    let (result, mut commands) = std::thread::scope(|scope| {
+    let (result, (mut commands, stopped_note)) = std::thread::scope(|scope| {
         let done = Done(Arc::clone(&hooks.done));
         let worker_sink = &mut *sink;
         let worker_agent = &mut *agent;
@@ -979,6 +1057,7 @@ pub(crate) fn run(
             let _done = done;
             terminal.enter_turn_thread();
             match prepared {
+                None if long.is_some() => crate::interactive::run_long_command(worker_agent, &prompt, worker_sink),
                 None if shell => crate::interactive::run_shell(worker_agent, &prompt, worker_sink, move |chunk| view.shell_output(chunk))
                     .map(|()| String::new()),
                 Some(input) => worker_agent.send_prepared_prompt(input, worker_sink),
@@ -1011,18 +1090,27 @@ pub(crate) fn run(
     hooks.stream().extend(leftover);
     // A failed write must not bypass progress cleanup or lose queued commands.
     let output = editor.finish_turn_output(&hooks);
+    // Said only now: a line printed while the tool row still runs would draw that row twice.
+    if let Some(note) = stopped_note {
+        editor.show_status(&note);
+    }
     let progress = sink.frame_terminal_progress(false);
     let result = result.and_then(|reply| {
         output?;
         progress?;
         Ok(reply)
     });
+    // The chat said ↑ brings the message back, so it must be newer than lines entered since.
+    if sink.take_resend_offer() {
+        editor.recall_next(&sent);
+    }
     // Hand the draft the turn kept alive to the idle editor, cursor included.
     if !hooks.shutdown_requested() {
         let remaining = queue.lock().unwrap().restore();
         let mut draft = hooks.draft.lock().unwrap();
         let mut queued = std::mem::take(&mut draft.declined_prompts);
-        if hooks.cancel.aborted() {
+        // A failed reply sends nothing more: what waited goes back to the box, unsent.
+        if hooks.cancel.aborted() || result.is_err() && !hooks.own_work {
             queued.extend(remaining);
         } else {
             // The agent may have completed its last queue check just before Enter.
@@ -1055,7 +1143,7 @@ fn open_panel(
     let Some(source) = &hooks.panel else { return Vec::new() };
     let cost = {
         let active = live.active.lock().unwrap();
-        let session = active.journal.writer.lock().unwrap();
+        let session = active.journal.whole(&active.journal.writer.lock().unwrap());
         crate::interactive::panel::Cost::of(&session, |provider, model| active.cache_read_price(provider, model))
     };
     // One total: the footer's. The panel adds the running agents back itself.
@@ -1072,9 +1160,12 @@ fn open_panel(
 /// Keep reading keys for the editor until the worker finishes.
 ///
 /// Return local commands to dispatch once the agent is available.
-fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> Vec<String> {
-    let mut commands = Vec::new();
+fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) -> (Vec<String>, Option<String>) {
+    // Lines still waiting from before this turn wait in it, so Esc stops them too.
+    let mut commands = std::mem::take(&mut editor.waiting_lines);
+    hooks.show_shell_lines(&commands);
     let mut asked_to_leave = false;
+    let mut stopped_note = None;
     let mut held: Option<String> = None;
     // It was open when this turn started, for example because a scheduled prompt was due.
     let mut changes = if crate::interactive::panel::kept() {
@@ -1094,29 +1185,53 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             None,
             |editor, event, before, after| match event {
                 EditorEvent::AbortTurn => {
-                    if hooks.cancel.retry_pending() {
-                        // Escape during a retry backoff only cancels that
-                        // backoff, as upstream `abortRetry()` does. The turn
-                        // then unwinds with "Retry cancelled"; the draft and
-                        // cursor stay exactly as the editor shows them.
-                        hooks.cancel.abort_retry();
-                        return Vec::new();
-                    }
+                    // Escape during a retry backoff only cancels that backoff, as upstream
+                    // `abortRetry()` does; the turn then unwinds with "Retry cancelled".
+                    // What was waiting stops all the same.
+                    let retrying = hooks.cancel.retry_pending();
                     // With agents running, the first press only offers: the turn goes on.
-                    if editor.escape_agents() == crate::editor::AgentEsc::Offer {
+                    if !retrying && editor.escape_agents() == crate::editor::AgentEsc::Offer {
                         return Vec::new();
                     }
-                    let restored = hooks.restore(&format!("{before}{after}"));
-                    hooks.cancel.abort();
+                    let current = format!("{before}{after}");
+                    // An unsent `!` line does not join the waiting messages: that would send it to the model.
+                    let shell_draft = current.trim_start().starts_with('!');
+                    let restored = hooks.restore(if shell_draft { "" } else { &current });
+                    let (back, mut not_run) = stop_queued_lines(&mut commands, restored.is_none() && current.trim().is_empty());
+                    if shell_draft && restored.is_some() {
+                        editor.add_history(&current);
+                        not_run.push(current);
+                    }
+                    hooks.show_shell_lines(&commands);
+                    if !not_run.is_empty() {
+                        // Not every waiting line was typed, and ↑ must find each one named.
+                        not_run.iter().for_each(|line| editor.add_history(line));
+                        let lines: Vec<_> = not_run.iter().map(|line| one_line(line)).collect();
+                        live.write(&format!("Not run: {}. Press ↑ in an empty message box to find it again.", lines.join(" · ")));
+                    }
+                    if retrying {
+                        hooks.cancel.abort_retry();
+                    } else {
+                        hooks.cancel.abort();
+                    }
                     let shells = crate::background_shells::manager().running_count();
                     if shells > 0 {
                         let what = if shells == 1 { "1 background command still running".to_owned() } else { format!("{shells} background commands still running") };
-                        editor.show_status(&format!("{what}. /shells stops it."));
+                        stopped_note = Some(format!("{what}. /shells stops it."));
                     }
-                    restored.into_iter().map(|(change, _)| change).collect()
+                    restored.map(|(change, _)| change).or(back.map(put_back)).into_iter().collect()
                 }
                 EditorEvent::Dequeue => {
-                    let restored = hooks.restore(&format!("{before}{after}"));
+                    let current = format!("{before}{after}");
+                    let shell_draft = current.trim_start().starts_with('!');
+                    // Messages first. A `!` line never shares the box with a message.
+                    let restored = if shell_draft { None } else { hooks.restore(&current) }
+                        .or_else(|| Some((put_back(take_queued_line(&mut commands, &current)?), 1)));
+                    hooks.show_shell_lines(&commands);
+                    if restored.is_none() && (shell_draft || !hooks.shell_lines.lock().unwrap().is_empty()) {
+                        editor.show_status("Send or clear what is in the message box first, then press it again.");
+                        return Vec::new();
+                    }
                     editor.show_dequeue_status(restored.as_ref().map_or(0, |(_, count)| *count));
                     restored.into_iter().map(|(change, _)| change).collect()
                 }
@@ -1190,6 +1305,18 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                 // upstream sends the submission through `session.prompt`, which
                 // checks extension commands before deciding to queue it.
                 let text = crate::interactive::canonical_command(&text).to_owned();
+                // The person's own shell command, never a message to the model.
+                if text.starts_with('!') {
+                    if crate::interactive::shell_script(&text).is_none() {
+                        editor.show_turn_error(&crate::canvas::warning(&format!(" {}", crate::interactive::SHELL_USAGE)));
+                    } else {
+                        commands.push(text.clone());
+                        hooks.show_shell_lines(&commands);
+                    }
+                    editor.add_history(&text);
+                    hooks.clear_draft();
+                    continue;
+                }
                 if live.is_extension_command(&text) {
                     live.spawn_command(&text);
                     editor.add_history(&text);
@@ -1232,6 +1359,18 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             match sub.to_ascii_lowercase().as_str() {
                                 "" => {
                                     let _ = doc_panel.reopen();
+                                }
+                                "save" if rest.trim().is_empty() => {
+                                    let message = match doc_panel.save() {
+                                        Ok(done) => crate::canvas::success(&done),
+                                        Err(err) => crate::canvas::warning(&err.to_string()),
+                                    };
+                                    editor.show_turn_error(&message);
+                                }
+                                "top" | "bottom" | "up" | "down" if !doc_panel.is_open() => {
+                                    editor.show_turn_error(&crate::canvas::muted(
+                                        "No shared document open. Use `/doc <path>` to view a file.",
+                                    ));
                                 }
                                 "close" | "clear" | "off" | "hide" => {
                                     doc_panel.close();
@@ -1330,18 +1469,16 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     }
                 }
                 if !follow_up && crate::interactive::exit_word(&text) {
-                    // With agents or background commands running, leaving asks first, and
+                    // With agents or background commands running, or an edit not saved, leaving asks first, and
                     // nothing stops until the answer: stopping the reply would end its agents.
                     let work = crate::interactive::running_work(
                         hooks.subagents.as_ref().map_or(0, |s| s.running_agents()),
                         crate::background_shells::manager().running_count(),
                     );
-                    if work.is_some() && !asked {
+                    let unsaved = hooks.doc_panel.as_ref().and_then(|d| d.leaving_loses());
+                    if !asked && let Some(warning) = crate::interactive::leave_warning(work.is_some(), unsaved) {
                         asked_to_leave = true;
-                        // No count: it would be wrong as soon as one of them finishes.
-                        crate::editor::pin_notice(
-                            "Exiting now stops the agents and commands still running. Enter /quit again to exit, or keep working.",
-                        );
+                        crate::editor::pin_notice(&warning);
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;
@@ -1358,8 +1495,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     || matches!(word, "/connect" | "/disconnect")
                         && !live.known.iter().any(|name| *name == word[1..])
                 {
-                    live.write(&format!("Queued: {text}. It runs when this reply ends."));
                     commands.push(text.clone());
+                    hooks.show_shell_lines(&commands);
                     editor.add_history(&text);
                     hooks.clear_draft();
                     continue;
@@ -1400,9 +1537,9 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                             hooks.clear_draft();
                             continue;
                         }
-                        // Say so, or the command looks lost until the turn ends.
-                        live.write(&format!("Queued: {text}. It runs when this reply ends."));
+                        // Shown above the box, or the command looks lost until the turn ends.
                         commands.push(text.clone());
+                        hooks.show_shell_lines(&commands);
                         editor.add_history(&text);
                         hooks.clear_draft();
                         continue;
@@ -1426,6 +1563,7 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     // Input submitted while the canceled stream unwinds belongs
                     // to the next prompt, with a fresh cancellation token.
                     commands.push(text);
+                    hooks.show_shell_lines(&commands);
                 } else {
                     hooks.push(&text, follow_up);
                 }
@@ -1449,7 +1587,42 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
             }
         }
     }
-    commands
+    (commands, stopped_note)
+}
+
+#[cfg(test)]
+mod shell_line_tests {
+    use super::{Hooks, stop_queued_lines, take_queued_line};
+
+    #[test]
+    fn long_waiting_lists_are_cut_short_and_keep_both_hints() {
+        let hooks = Hooks::new(Default::default(), Default::default(), Default::default());
+        (1..=14).for_each(|n| hooks.push(&format!("message {n}"), false));
+        hooks.show_shell_lines(&(1..=6).map(|n| format!("!echo {n}")).collect::<Vec<_>>());
+        let rows = hooks.rows_for(80, 20, false);
+        let shown = rows.join("\n");
+        assert!(rows.len() <= 10, "{shown}");
+        for text in ["message 1", "+11 more waiting", "↳ Read ", "!echo 1", "+3 more waiting", "Your own command"] {
+            assert!(shown.contains(text), "{text}: {shown}");
+        }
+    }
+
+    /// A line entered during a reply comes back alone, never joined with a message, and Esc
+    /// leaves none of them to run.
+    #[test]
+    fn waiting_lines_never_join_a_message_or_outlive_esc() {
+        let waiting = || ["!one", "/workflow run build", "!!two"].map(str::to_owned).to_vec();
+        let mut commands = waiting();
+        assert_eq!(take_queued_line(&mut commands, "a draft"), None);
+        assert_eq!(take_queued_line(&mut commands, " ").as_deref(), Some("!!two"));
+        assert_eq!(take_queued_line(&mut commands, "").as_deref(), Some("/workflow run build"));
+        assert_eq!(stop_queued_lines(&mut commands, true), (Some("!one".to_owned()), Vec::new()));
+        for empty in [true, false] {
+            let mut commands = waiting();
+            let (back, not_run) = stop_queued_lines(&mut commands, empty);
+            assert_eq!((back, not_run.len(), commands.len()), (None, 3, 0));
+        }
+    }
 }
 
 #[cfg(test)]

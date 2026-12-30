@@ -131,7 +131,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ("shells", "[start <cmd>|stop <id>] — Inspect or stop background commands"),
     ("todo", "[add <title>|clear] — View or manage the session task checklist"),
     ("goal", "[--max N] <objective>|status|clear — Run a verified completion loop"),
-    ("loop", "<5m|cron> <prompt>|list|delete <id|all> — Manage in-session scheduled prompts"),
+    ("loop", "<5m|cron> <prompt>|list|pause <id>|resume <id>|delete <id|all> — Manage in-session scheduled prompts"),
     ("permissions", "[status|reload|save|unrestricted|ask|auto|read-only] — Choose when Typo asks first"),
     ("peers", "[on|off|ui] — Manage same-folder peer session messaging"),
     (
@@ -153,7 +153,7 @@ const BUILTINS: &[(&str, &str)] = &[
     ),
     (
         "doc",
-        "[<path>|close|up|down|top|bottom] — View or close the live shared document panel",
+        "[<path>|save|close|up|down|top|bottom] — View, save or close the live shared document panel",
     ),
     (
         "aside",
@@ -269,7 +269,10 @@ pub struct Catalog {
     cwd: std::path::PathBuf,
     registry: Option<crate::catalog::ProviderRegistrations>,
     scoped: Vec<Value>,
+    /// The provider in use: its model comes first when several share an id.
+    provider: String,
     thinking: Vec<&'static str>,
+    themes: Vec<(String, String)>,
     agents: Vec<(String, String)>,
     coordinators: Vec<(String, String)>,
     models: std::cell::OnceCell<Vec<Value>>,
@@ -334,7 +337,9 @@ impl Catalog {
                     continue;
                 };
                 if freepi_dream && name == "dream" && source == "prompt" { continue; }
-                if source == "extension" && BUILTINS.iter().any(|(n, _)| *n == name && shown(n)) {
+                // A built-in command wins in the terminal; a template of its name is listed at start.
+                if (source == "extension" || source == "prompt" && cmd["sourceInfo"]["source"] != "builtin")
+                    && BUILTINS.iter().any(|(n, _)| *n == name && shown(n)) {
                     continue;
                 }
                 let info = &cmd["sourceInfo"];
@@ -375,6 +380,8 @@ impl Catalog {
             cwd: agent.settings.shell.cwd.clone(),
             registry: Some(agent.prompt_resources.providers.clone()),
             thinking: crate::thinking::available(&agent.model_description()),
+            #[cfg(any(unix, windows))]
+            themes: crate::interactive::settings::completion_themes(agent),
             agents: agent
                 .prompt_resources
                 .agents
@@ -390,6 +397,7 @@ impl Catalog {
                 .map(|p| (p.name.clone(), p.description.clone()))
                 .collect(),
             scoped: agent.scope.iter().map(|m| m.model.clone()).collect(),
+            provider: agent.connection.as_ref().map(|c| c.provider.clone()).unwrap_or_default(),
             ..Default::default()
         }
     }
@@ -538,7 +546,7 @@ impl Catalog {
                 "aside" if !prefix.is_empty() => ranked(
                     [
                         ("on", "Enable live Aside progress narrator during turns"),
-                        ("off", "Disable live Aside progress narrator"),
+                        ("off", "Turn the Aside narrator off and close its box"),
                         ("model", "Choose the small/cheap Aside model"),
                         ("status", "Summarize current progress immediately"),
                         ("clear", "Clear the Aside panel and Q&A history"),
@@ -572,13 +580,10 @@ impl Catalog {
                     |(id, desc)| object! {value: id, label: id, description: desc},
                 ),
                 "theme" if !prefix.contains('/') => ranked(
-                    crate::canvas::CURATED_THEMES
-                        .iter()
-                        .map(|&(id, _, desc)| (id, desc))
-                        .chain([("dark", "Classic dark palette"), ("light", "Classic light palette")]),
+                    &self.themes,
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),
-                    |(id, desc)| object! {value: id, label: id, description: desc},
+                    |(id, desc)| object! {value: id.as_str(), label: id.as_str(), description: desc.as_str()},
                 ),
                 "thinking" => ranked(
                     &self.thinking,
@@ -610,13 +615,23 @@ impl Catalog {
                         |m| object! {value:format!("{}/{}",m["provider"],m["id"]),label:m["id"].clone(),description:m["provider"].clone()},
                     );
                     let mut items = pick(models);
+                    let typed = prefix.trim();
+                    // The whole id, or provider/id, as typed. `/model` takes the first row.
+                    let exact = |item: &Value| ["label", "value"].iter().any(|key| item[*key].as_str().is_some_and(|name| name.eq_ignore_ascii_case(typed)));
+                    // The name after the vendor prefix, as typed: `v4` is `deepseek/v4`, not `v4-abliterated`.
+                    let short = |item: &Value| item["label"].as_str().and_then(|id| id.rsplit_once('/')).is_some_and(|(_, name)| name.eq_ignore_ascii_case(typed));
                     // Like the picker: nothing among the favourites means look everywhere.
-                    if !self.scoped.is_empty() && items.iter().all(|item| item["look_alike"] == true) {
+                    if !self.scoped.is_empty() && !items.iter().any(exact) {
+                        let weak = items.iter().all(|item| item["look_alike"] == true);
                         let wider = pick(all());
-                        if items.is_empty() || wider.iter().any(|item| item["look_alike"] != true) {
+                        if wider.iter().any(exact) || !items.iter().any(short) && wider.iter().any(short)
+                            || weak && (items.is_empty() || wider.iter().any(|item| item["look_alike"] != true))
+                        {
                             items = wider;
                         }
                     }
+                    // Whole name, then short name; among equals, the provider in use.
+                    items.sort_by_key(|item| (!exact(item), !short(item), !((exact(item) || short(item)) && item["description"] == self.provider.as_str())));
                     let trimmed = prefix.trim();
                     if trimmed.is_empty() || "add".starts_with(&trimmed.to_ascii_lowercase()) {
                         let add_item = object! {
@@ -1448,6 +1463,56 @@ mod tests {
         // A built-in comes before a skill that also matches.
         menu.update(&catalog, "/the", "", false, &Value::Null, None).unwrap();
         assert_eq!(menu.result["items"][0]["value"], "theme");
+    }
+
+    #[test]
+    fn theme_completion_offers_the_loaded_themes_in_their_order() {
+        let theme = |name: &str| (name.to_owned(), "Custom theme".to_owned());
+        let catalog = Catalog { limit: 5, themes: vec![theme("projtheme"), theme("obsidian")], ..Catalog::default() };
+        assert_eq!(catalog.slash("/theme ")["items"][0]["value"], "projtheme");
+        assert_eq!(catalog.slash("/theme proj")["items"][0]["value"], "projtheme");
+    }
+
+    #[test]
+    fn a_whole_model_id_comes_before_its_look_alikes() {
+        let model = |provider: &str, id: &str| object! {provider: provider, id: id};
+        let catalog = Catalog {
+            limit: 5,
+            provider: "boundless".into(),
+            models: std::cell::OnceCell::from(vec![
+                model("boundless", "deepseek/flash-abliterated"),
+                model("openrouter", "deepseek/flash"),
+                model("boundless", "deepseek/flash"),
+            ]),
+            ..Catalog::default()
+        };
+        let rows = catalog.slash("/model deepseek/flash");
+        assert_eq!(rows["items"][0]["value"], "boundless/deepseek/flash", "{rows}");
+        assert_eq!(rows["items"][1]["value"], "openrouter/deepseek/flash", "{rows}");
+    }
+
+    #[test]
+    fn a_short_model_name_comes_before_its_look_alikes() {
+        let model = |provider: &str, id: &str| object! {provider: provider, id: id};
+        let mut catalog = Catalog {
+            limit: 5,
+            provider: "boundless".into(),
+            models: std::cell::OnceCell::from(vec![
+                model("boundless", "flash-abliterated"),
+                model("openrouter", "deepseek/flash"),
+                model("boundless", "deepseek/flash"),
+                model("openrouter", "a/b/pro"),
+                model("boundless", "pro-max"),
+            ]),
+            ..Catalog::default()
+        };
+        let rows = catalog.slash("/model flash");
+        assert_eq!(rows["items"][0]["value"], "boundless/deepseek/flash", "{rows}");
+        assert_eq!(rows["items"][1]["value"], "openrouter/deepseek/flash", "{rows}");
+        assert_eq!(catalog.slash("/model pro")["items"][0]["value"], "openrouter/a/b/pro");
+        // A favourite look-alike does not hide the model with that name.
+        catalog.scoped = vec![model("boundless", "flash-abliterated")];
+        assert_eq!(catalog.slash("/model flash")["items"][0]["value"], "boundless/deepseek/flash");
     }
 
     #[test]

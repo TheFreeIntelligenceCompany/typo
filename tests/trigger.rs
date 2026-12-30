@@ -156,7 +156,7 @@ fn requests_are_authenticated_rendered_and_run_through_the_engine() {
 
     let (code, reply) = request(port, "POST", "/trigger/deploy?wait=1&env=prod", &[("Authorization", "Bearer tok-123"), ("X-Event", "deploy")], body);
     assert_eq!(code, 200, "{reply}");
-    assert_eq!(reply["status"], "ok", "{reply}");
+    assert_eq!(reply["status"], "failed (exit 1)", "{reply}");
     assert!(reply["output"].as_str().unwrap().contains("Prompt blocked by a hook"), "{reply}");
     assert_eq!(env.prompts(), ["Deploy of api finished: failed (env prod, event deploy)"]);
 

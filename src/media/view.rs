@@ -414,6 +414,16 @@ pub(crate) fn command(
     render(cwd, paths, "", images, fullscreen, width, &action, true)
 }
 
+/// The `/preview` help as `typo preview` takes it. `--stop` is left out: it stops only audio
+/// that the same process started.
+fn shell_help(text: String) -> String {
+    if text != HELP {
+        return text;
+    }
+    let lines: Vec<&str> = text.lines().filter(|line| !line.contains("--stop")).collect();
+    lines.join("\n").replace("/preview", "typo preview").replace("Play or stop local audio", "Play local audio")
+}
+
 pub(crate) fn cli(args: Vec<String>) -> Result<(), Error> {
     let tty = std::io::stdout().is_terminal();
     let text = command(
@@ -422,7 +432,9 @@ pub(crate) fn cli(args: Vec<String>) -> Result<(), Error> {
         output_images(tty),
         false,
         crate::interactive::terminal_width(),
-    )?;
+    )
+    .map(shell_help)
+    .map_err(|error| Error::from(shell_help(error.to_string())))?;
     if tty {
         println!("{text}");
     } else {
@@ -704,5 +716,12 @@ mod tests {
         drop(cards);
         clear();
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_shell_command_help_shows_shell_commands() {
+        let help = shell_help(HELP.into());
+        assert!(help.contains("typo preview FILE") && !help.contains("/preview") && !help.contains("--stop"), "{help}");
+        assert_eq!(shell_help("Audio stopped.".into()), "Audio stopped.");
     }
 }

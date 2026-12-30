@@ -1311,9 +1311,13 @@ fn validated_result(method: &str, mut result: Value) -> Result<Value, Error> {
     if !result[key].is_array() {
         return Err(format!("Invalid MCP {method} result").into());
     }
-    for item in result[key].members_mut() {
-        let valid = if key == "tools" {
-            item["name"].is_string() && item["inputSchema"].is_object()
+    for (index, item) in result[key].members_mut().enumerate() {
+        let wrong = if key == "tools" {
+            if !item["name"].is_string() {
+                Some("name string")
+            } else {
+                (!item["inputSchema"].is_object()).then_some("inputSchema object")
+            }
         } else {
             let uri = if key == "resources" {
                 "uri"
@@ -1323,10 +1327,15 @@ fn validated_result(method: &str, mut result: Value) -> Result<Value, Error> {
             if item[uri].is_string() && !item.has_key("name") {
                 item["name"] = item[uri].clone();
             }
-            item[uri].is_string() && item["name"].is_string()
+            if !item[uri].is_string() {
+                Some(if key == "resources" { "uri string" } else { "uriTemplate string" })
+            } else {
+                (!item["name"].is_string()).then_some("name string")
+            }
         };
-        if !valid {
-            return Err(format!("Invalid entry in MCP {method} result").into());
+        if let Some(wrong) = wrong {
+            let entry = item["name"].as_str().map_or_else(|| format!("entry {}", index + 1), |name| format!("{name:?}"));
+            return Err(format!("Invalid entry in MCP {method} result: {entry} has no {wrong}").into());
         }
     }
     if result["nextCursor"].is_null() || result["nextCursor"].as_str() == Some("") {

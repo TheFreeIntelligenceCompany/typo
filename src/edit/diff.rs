@@ -112,7 +112,7 @@ fn replaced_block(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
     path.operations()
 }
 
-pub(super) fn line_operations(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
+pub(crate) fn line_operations(old: &[&str], new: &[&str]) -> Vec<DiffOp> {
     let mut initial = Path::default();
     initial.advance_equal(old, new);
     if initial.old == old.len() && initial.new == new.len() {

@@ -55,8 +55,8 @@ pub(crate) fn go_ahead(text: &str) -> bool {
             return true;
         }
     }
-    matches!(said, "y" | "go" | "do it" | "proceed" | "lgtm" | "start" | "ship it")
-        || ["build it", "build this", "go ahead", "start building"].iter().any(|start| word(said, start).is_some())
+    matches!(said, "y" | "go" | "build" | "do it" | "proceed" | "lgtm" | "start" | "ship it")
+        || ["build it", "build this", "build as planned", "go ahead", "start building"].iter().any(|start| word(said, start).is_some())
 }
 
 /// Whether the conversation, newest entry first, is still planning: a `/plan <what>` was sent,
@@ -437,10 +437,10 @@ mod typed_plan_tests {
         assert!(super::approval_holds(&yes, &start["id"], [&edit, &start].into_iter()));
         assert!(!super::approval_holds(&yes, &start["id"], [&start].into_iter()));
         assert_eq!(early(&[&start, &built, &ok, &user("and a test"), &edit]), None);
-        for yes in ["ok, build it", "Yes, build it please", "looks good!", "Great. Go ahead", "sure", "yes please"] {
+        for yes in ["ok, build it", "Yes, build it please", "looks good!", "Great. Go ahead", "sure", "yes please", "Build as planned.", "Yes, build!"] {
             assert!(go_ahead(yes), "{yes}");
         }
-        for no in ["yes, but in another file", "ok what about tests?", "looks good but use tabs", "don't build it", "good question", "no", "", "now what?"] {
+        for no in ["yes, but in another file", "ok what about tests?", "looks good but use tabs", "don't build it", "good question", "no", "", "now what?", "build a smaller one", "don't build as planned"] {
             assert!(!go_ahead(no), "{no}");
         }
         assert!(!go_ahead("go away") && !go_ahead("build itself") && go_ahead("go ahead, please"));

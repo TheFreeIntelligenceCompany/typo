@@ -106,11 +106,12 @@ module.exports = pi => pi.on("session_before_compact", async (event, ctx) => {
             expect(b"\x1b[7m \x1b[0m", 60)
             os.write(master, b"/compact\r")
             hooks(1)
-            expect("Compacting context · Esc to stop".encode(), 10)
+            expect("Compacting context".encode(), 10)
             settle(0.3)
             if mode == "fullscreen":  # the command has left the message box
                 shown = [row["text"] for row in screen.snapshot()]
-                assert not any("/compact" in row for row in shown), shown
+                box = next(i for i, row in enumerate(shown) if row.startswith("─────"))
+                assert not any("/compact" in row for row in shown[box:]), shown
             os.write(master, b"typed-meanwhile")
             settle(0.3)
             pending.clear()

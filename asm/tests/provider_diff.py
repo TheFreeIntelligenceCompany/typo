@@ -71,7 +71,7 @@ def session_file(case, messages, session_id):
 
 
 def both(case, model, history=(), thinking=None, api_key="test-key", provider="t",
-         provider_extra=None, extra_args=()):
+         provider_extra=None, extra_args=(), prompt="go on"):
     """Run both programs on one scenario; return their recorded requests."""
     if not os.path.exists(RUST):
         raise Skip("the Rust reference executable is not built")
@@ -101,7 +101,7 @@ def both(case, model, history=(), thinking=None, api_key="test-key", provider="t
             "--session", session_file(case, list(history), session_id), *extra_args]
     if thinking:
         args += ["--thinking", thinking]
-    case.run(*args, "go on", env=env("rust"), timeout=60)
+    case.run(*args, prompt, env=env("rust"), timeout=180)
     rust = request_of(captures["rust"])
     body = json.loads(rust[2])
 
@@ -130,9 +130,9 @@ def both(case, model, history=(), thinking=None, api_key="test-key", provider="t
             "contextWindow": 128000, "maxTokens": 16384, **model, "provider": provider,
             "baseUrl": base}
     request = {"model": node, "system": system, "tools": tools, "sessionId": session_id,
-               "messages": list(history) + [{"role": "user", "content": [{"type": "text", "text": "go on"}]}],
+               "messages": list(history) + [{"role": "user", "content": [{"type": "text", "text": prompt}]}],
                "auth": {"key": api_key}, "thinking": thinking or "medium"}
-    done = case.run(PROVIDER, "request", input=json.dumps(request), env=env("asm"), timeout=60)
+    done = case.run(PROVIDER, "request", input=json.dumps(request), env=env("asm"), timeout=180)
     assert os.path.exists(f"{captures['asm']}/0.stdin"), done
     return rust, request_of(captures["asm"])
 

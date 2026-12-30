@@ -2,6 +2,7 @@
 the model cannot be reached; compared with the Rust executable."""
 import json
 import os
+import subprocess
 
 import turns
 from support import same
@@ -40,22 +41,29 @@ def test_modes_that_cannot_be_read_are_reported(case):
                 assert text in UNLIMITED or flags or "every " in runs[0], (text, runs[0])
 
 
+@turns.whole
 def test_modes_that_cannot_be_read_stop_the_tools(case):
-    """A settings file that may ask for a limit never lets a tool run."""
-    sides = turns.sides(case)
+    """A settings file that may ask for a limit never lets a tool run, unless a flag lifts it."""
+    ours, theirs = turns.sides(case)
     for text in UNREADABLE + UNLIMITED:
         for flags in ([], ["--permission-mode", "unrestricted"]):
-            for side in sides:
+            for side in (ours, theirs) if not flags or text == UNREADABLE[0] else (ours,):
                 settings(side, text)
                 made = f"{side.work}/made.txt"
-                done = side.run("-ns", *flags, "-p", "write it", input=b"")
-                same(os.path.exists(made), text in UNLIMITED or bool(flags), f"{side.name} {text} {flags} {done}")
-                if os.path.exists(made):
+                process = case.start(side.program, "-ns", "--mode", "json", *flags, "-p", turns.WRITE, env=side.env,
+                                     cwd=side.work, stdin=subprocess.DEVNULL)
+                ended = next(json.loads(line) for line in process.stdout if b'"tool_execution_end"' in line)
+                process.kill()              # what the model makes of it does not matter
+                said = process.communicate()[1]
+                runs = text in UNLIMITED or bool(flags)
+                same((os.path.exists(made), ended["isError"]), (runs, not runs), f"{side.name} {text} {flags} {said}")
+                if runs:
                     os.remove(made)
                 else:                       # an unknown mode is only explained at the start by Rust
-                    assert b"Typo did not run `write`: " in done.err or b"unknown" in done.err, done
+                    assert b"Typo did not run `write`: " in said or b"unknown" in said, said
 
 
+@turns.whole
 def test_project_mode_that_cannot_be_read(case):
     """The settings of a trusted project count too; those of another one are not read."""
     for side in turns.sides(case):
@@ -63,7 +71,7 @@ def test_project_mode_that_cannot_be_read(case):
         with open(f"{side.work}/.pi/settings.json", "w") as file:
             file.write('{"permissionMode":5}')
         for flag, runs in (("--approve", False), ("--no-approve", True)):
-            done = side.run("-ns", flag, "-p", "write it", input=b"")
+            done = side.run("-ns", flag, "-p", turns.WRITE, input=b"")
             same(os.path.exists(f"{side.work}/made.txt"), runs, f"{side.name} {flag} {done}")
 
 

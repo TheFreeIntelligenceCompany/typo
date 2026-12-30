@@ -29,13 +29,16 @@ def as_bytes(value):
 
 
 class Case:
-    """An empty HOME (`home`) and project folder (`work`) for one test."""
+    """An empty HOME (`home`) and project folder (`work`) for one test, in a new folder or in `root`."""
 
-    def __init__(self, name):
-        self.name = name
+    def __init__(self, name, root=None):
+        self.name, self.root = name, root
 
     def __enter__(self):
-        self.root = os.path.realpath(tempfile.mkdtemp(prefix="typo-asm-"))
+        if self.root:
+            os.mkdir(self.root, 0o700)
+        else:
+            self.root = os.path.realpath(tempfile.mkdtemp(prefix="typo-asm-"))
         self.home, self.work = f"{self.root}/home", f"{self.root}/work"
         os.mkdir(self.home)
         os.mkdir(self.work)

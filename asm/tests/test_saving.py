@@ -170,10 +170,11 @@ def test_signal_records_a_shell_command(case):
         assert seen[0][0] == 128 + number and seen[0][2][-1]["message"]["cancelled"] is True, seen[0]
 
 
+@turns.whole
 def test_signal_records_the_stopped_turn(case):
     for side in turns.sides(case):
         rpc = turns.Rpc(side, "-ns")
-        rpc.ask("prompt", message="count up")
+        rpc.ask("prompt", message=turns.COUNT)
         rpc.until(lambda event: event["type"] == "turn_start")
         rpc.process.send_signal(signal.SIGTERM)
         rpc.process.stdout.read()

@@ -1,23 +1,17 @@
 """The provider module: requests compared with the Rust executable, the reply decoder
-on crafted streams, and both programs against a real llama.cpp server.
-
-The server tests run when TYPO_LLAMA_SERVER names llama-server, TYPO_GGUF_PY names
-llama.cpp's gguf-py folder and TYPO_LLAMA_TEMPLATE names its
-models/templates/mistralai-Mistral-Nemo-Instruct-2407.jinja."""
+on crafted streams, and both programs against a real llama.cpp server that runs a published
+model (turns.py says what must be set)."""
 import concurrent.futures
 import json
 import os
 import random
 import re
-import socket
-import subprocess
-import sys
-import time
-import urllib.request
+import shutil
 
 import provider_diff as diff
+import turns
 from provider_streams import PARTIAL, STREAMS
-from support import ASM, Skip, same
+from support import Skip, same
 
 PROVIDER = diff.PROVIDER
 USAGE = {"input": 1, "output": 1, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 2,
@@ -279,39 +273,10 @@ def test_partial_arguments_match_stream_json(case):
 
 # ---- a real server ----
 
-class Server:
-    """llama-server with the random model; `bias` steers it to call tools."""
-
-    def __init__(self, case, *options):
-        binary, gguf, template = (os.environ.get(name) for name in
-                                  ("TYPO_LLAMA_SERVER", "TYPO_GGUF_PY", "TYPO_LLAMA_TEMPLATE"))
-        if not binary or not gguf or not template:
-            raise Skip("set TYPO_LLAMA_SERVER, TYPO_GGUF_PY and TYPO_LLAMA_TEMPLATE")
-        weights = case.path("tiny.gguf")
-        subprocess.run([sys.executable, f"{ASM}/tests/provider_model.py", weights, gguf], check=True)
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
-        self.url = f"http://127.0.0.1:{port}"
-        self.process = case.start(binary, "-m", weights, "--host", "127.0.0.1", "--port", str(port), "--jinja",
-                                  "-c", "65536", "-t", "2", "--parallel", "1", "--chat-template-file", template, "--temp", "0",
-                                  "--no-cache-prompt", *options, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL)
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        for _ in range(300):
-            try:
-                opener.open(f"{self.url}/health", timeout=1)
-                return
-            except OSError:
-                time.sleep(0.1)
-        raise AssertionError("llama-server did not start")
-
-
-TOOLS = ("--logit-bias", "263+100", "--logit-bias", "1+4", "--logit-bias", "92+3")
-
-
-def replies(case, api, url, history=(), api_key="test-key", thinking=None, **extra):
+def replies(case, api, url, prompt, api_key=turns.KEY, thinking=None, flags=(), **extra):
     """The last message of the Rust executable and of the module for one scenario."""
+    shutil.rmtree(case.work)        # the same folder each time: its name is part of the request
+    os.makedirs(case.work)
     base = url + ("" if api == "anthropic-messages" else "/v1")
     diff.recorder(case)
     original = diff.recorder
@@ -324,7 +289,7 @@ def replies(case, api, url, history=(), api_key="test-key", thinking=None, **ext
             file.write(script)
         return path
 
-    spec = model(api, baseUrl=base, maxTokens=120, **extra)
+    spec = model(api, baseUrl=base, maxTokens=2000, **extra)
     outputs = []
     real_run = case.run
 
@@ -337,7 +302,7 @@ def replies(case, api, url, history=(), api_key="test-key", thinking=None, **ext
 
     diff.recorder, case.run = once, run
     try:
-        rust, asm = diff.both(case, spec, history, api_key=api_key, thinking=thinking)
+        rust, asm = diff.both(case, spec, api_key=api_key, thinking=thinking, prompt=prompt, extra_args=flags)
     finally:
         diff.recorder, case.run = original, real_run
     same(diff.differences(rust, asm), "", "the request")
@@ -365,42 +330,33 @@ def comparable(message):
     return message
 
 
-def shown(message):
-    return json.dumps(message, sort_keys=True)
-
-
-APIS = ("openai-completions", "openai-responses", "anthropic-messages")
-
-
+@turns.whole
 def test_server_text_replies_match_rust(case):
-    server = Server(case)
-    for api in APIS:
-        case.work = f"{case.root}/{api}"
-        os.makedirs(case.work)
-        rust, asm = replies(case, api, server.url)
-        same(shown(asm), shown(rust), api)
-        assert asm["content"] and asm["stopReason"] != "error", asm
+    for api in turns.APIS:
+        rust, asm = replies(case, api, turns.server(), turns.HELLO)
+        turns.alike(asm, rust, api)
+        same((asm["stopReason"], [part["type"] for part in asm["content"]]), ("stop", ["text"]), api)
+        rust, asm = replies(case, api, turns.server("auto"), turns.SUM, thinking="high", reasoning=True,
+                            flags=("-nt", "--system-prompt", "Be brief."))
+        turns.alike(asm, rust, f"{api} with reasoning")
+        same((asm["stopReason"], [part["type"] for part in asm["content"]]), ("stop", ["thinking", "text"]), api)
 
 
+@turns.whole
 def test_server_tool_calls_match_rust(case):
-    server = Server(case, *TOOLS)
-    for api in APIS:
-        case.work = f"{case.root}/{api}"
-        os.makedirs(case.work)
-        rust, asm = replies(case, api, server.url)
-        same(shown(asm), shown(rust), api)
-        assert any(part["type"] == "toolCall" for part in asm["content"]), asm
+    for api in turns.APIS:
+        rust, asm = replies(case, api, turns.server(), turns.LIST)
+        turns.alike(asm, rust, api)
+        same((asm["stopReason"], asm["content"][-1]["name"], asm["content"][-1]["arguments"]["command"]), ("toolUse", "bash", "ls"), api)
 
 
+@turns.whole
 def test_server_refusals_match_rust(case):
-    server = Server(case, "--api-key", "right-key")
-    for api in APIS:
-        for name, url, key in (("key", server.url, "wrong-key"), ("path", server.url + "/nowhere", "right-key"),
-                               ("closed", diff.CLOSED, "right-key")):
-            case.work = f"{case.root}/{api}-{name}"
-            os.makedirs(case.work)
-            rust, asm = replies(case, api, url, api_key=key)
-            same(shown(asm), shown(rust), f"{api} {name}")
+    for api in turns.APIS:
+        for name, url, key in (("key", turns.server(), "wrong-key"), ("path", turns.server() + "/nowhere", turns.KEY),
+                               ("closed", diff.CLOSED, turns.KEY)):
+            rust, asm = replies(case, api, url, turns.HELLO, api_key=key)
+            same(json.dumps(asm, sort_keys=True), json.dumps(rust, sort_keys=True), f"{api} {name}")
             assert asm["stopReason"] == "error" and key not in asm["errorMessage"], asm
 
 
@@ -415,12 +371,13 @@ def test_concurrent_refusals_do_not_crash(case):
     same(sorted(set(codes)), [0], "exit codes")
 
 
+@turns.whole
 def test_server_cancel_stops_curl(case):
-    server = Server(case, "-n", "2000", "--ignore-eos")
+    base = turns.server() + "/v1"
     for after in (0, 1, 5):
         request = {"model": {"id": "m", "api": "openai-completions", "provider": "t",
-                             "baseUrl": server.url + "/v1", "maxTokens": 2000},
-                   "messages": [user("hi")], "auth": {"key": "k"}, "cancelAfter": after}
+                             "baseUrl": base, "maxTokens": 2000},
+                   "messages": [user("Count from 1 to 1000.")], "auth": {"key": turns.KEY}, "cancelAfter": after}
         process = case.start(PROVIDER, "request")
         out, _ = process.communicate(json.dumps(request).encode(), timeout=30)
         lines = [json.loads(line) for line in out.decode().split("\n")[:-1]]

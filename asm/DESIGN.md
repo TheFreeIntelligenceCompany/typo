@@ -149,21 +149,31 @@ compare with the real Rust executable where both can run the same input
 (arguments, tools, session files, RPC without a model, terminal screens in tmux).
 Hosted providers need a real key. Without one, their rows stay `untested`.
 
-Owner decision, 2026-12-30: the model that `model_train.py` trains to repeat fixed
-exchanges is too close to a scripted provider. Replace it with a small published open
-model that supports tool calls, on the same real `llama-server`. Pin the model file by
-SHA-256, use temperature 0, and check structure and effects (which tool ran, what it
-changed, event order) instead of exact wording. Then delete `model_train.py`. Until that
-is done, rows whose only evidence is the trained model are `untested`, not `done`.
-Hosted providers are tested live outside this environment; leave their rows `untested`.
+Owner decision, 2026-12-30: whole turns run against a small published open model, not one
+trained for the tests, on a real `llama-server`, with its own chat template and temperature 0.
+Tests check structure and effects (which tool ran, what it changed, event order), not a fixed
+wording. Hosted providers are tested live outside this environment; leave their rows `untested`.
 
-Until then, whole turns (`test_turns.py`, `test_chat.py`) run both programs against a real
-`llama-server` of llama.cpp with a small model that `tests/model_train.py` trains to
-answer a few prompts and to call the tools. Without these variables they are skipped:
+The model is Qwen3 0.6B in 4 bits, pinned by its SHA-256 in `tests/fetch_model.py`, which
+downloads it (397 MB) without an account. `tests/turns.py` starts `llama-server` of llama.cpp
+and refuses any other model file. Without these variables the tests marked `@turns.whole` are
+skipped:
 
-- `TYPO_LLAMA_SERVER`: the `llama-server` executable (`TYPO_LLAMA_URL`: one that runs)
-- `TYPO_MODEL`: the folder `model_train.py FOLDER` wrote (it needs Python with `jax` and `gguf`)
-- `TYPO_GGUF_PY`, `TYPO_LLAMA_TEMPLATE`: for the server tests of `test_provider.py`
+- `TYPO_LLAMA_SERVER`: the `llama-server` executable
+- `TYPO_MODEL`: the file that `tests/fetch_model.py FILE` wrote
+
+How such a test is written:
+
+- Prompts are constants in `turns.py` that this model answers the same way each time. A new
+  prompt names the tool and the exact command or file. Try it with both programs before use.
+- `turns.alike` compares the programs. Everything must be equal, the number of tokens in each
+  request included, until the model says something else to one of them; from there on only its
+  words and what follows from them may differ. `turns.account` checks that the events, the
+  pieces of each message and the session of one program tell the same.
+- State what the prompt must have caused as well: the call, its result, the file on disk.
+- These tests run one at a time in a folder of one name, so that both programs send the same
+  bytes and the server reads the system prompt once. They take about ten minutes on four
+  processors and 4 GB of memory.
 
 Parsers also run on malformed, truncated and oversized input.
 

@@ -1,6 +1,7 @@
-"""Whole turns with a model: both programs talk to a real llama.cpp server that runs the small
-trained model of model_train.py (see turns.py for what must be set). Events, results and
-session files are compared after removing times and random ids."""
+"""Whole turns with a model: both programs talk to a real llama.cpp server that runs a published
+model (turns.py says what must be set). Events, results and session files are compared
+after removing times and random ids; where the model may choose its words, turns.alike says
+what must still be the same."""
 import json
 import os
 import signal
@@ -9,75 +10,107 @@ import time
 
 import turns
 from support import same
+from turns import alike, whole
 
 
 def events(result):
     return [json.loads(line) for line in result.out.decode().split("\n") if line.startswith("{")]
 
 
-def compare(case, prompts, api="openai-completions", options=(), files=None):
-    """The same prompts to both in json mode; returns the assembly side and its events."""
-    pair = turns.sides(case, api)
+def compare(case, prompt, api="openai-completions", options=(), files=None, **sides):
+    """One prompt to both in json mode; returns the assembly side."""
+    pair = turns.sides(case, api, **sides)
     seen = []
     for side in pair:
-        for name, content in (files or {}).items():
-            with open(f"{side.work}/{name}", "w") as file:
-                file.write(content)
-        done = side.run("--mode", "json", "-ns", *options, *prompts)
-        seen.append((done, turns.joined(turns.plain(events(done), side)), turns.plain(side.session(), side)))
+        side.put(files or {})
+        done = side.run("--mode", "json", "-ns", *options, prompt)
+        ids = {}
+        told, kept = turns.plain(turns.joined(events(done)), side, ids), turns.plain(side.session(), side, ids)
+        turns.account(told, kept, f"{side.name} {prompt}")
+        same(kept[-1]["message"]["stopReason"], "stop", prompt)
+        seen.append(((done.code, done.err.decode()), told, kept))
     (ours, our_events, our_file), (theirs, their_events, their_file) = seen
-    same((ours.code, ours.err), (theirs.code, theirs.err), f"{prompts} code and stderr")
-    same([e["type"] for e in our_events], [e["type"] for e in their_events], f"{prompts} event types")
-    for number, (a, b) in enumerate(zip(our_events, their_events)):
-        same(json.dumps(a), json.dumps(b), f"{prompts} event {number}")
-    for number, (a, b) in enumerate(zip(our_file, their_file)):
-        same(json.dumps(a), json.dumps(b), f"{prompts} session line {number}")
-    same(len(our_file), len(their_file), f"{prompts} session lines")
-    return pair[0], our_events
+    same(ours, theirs, f"{prompt}: code and stderr")
+    alike([our_events, our_file], [their_events, their_file], f"{api} {prompt}: ")
+    return pair[0]
 
 
-def all_kinds(case, api):
-    root = case.root
-    for number, (prompt, files) in enumerate([
-            ("hello", {}), ("think", {}), ("table", {}), ("count", {}), ("run ls", {"a.txt": "x"}),
-            ("say and run", {}), ("write it", {}), ("edit it", {"made.txt": "one\ntwo\n"}),
-            ("read it", {"made.txt": "one\ntwo\n"}), ("read missing", {})]):
-        case.root = f"{root}/{number}"
-        os.mkdir(case.root)
-        side, seen = compare(case, [prompt], api, files=files)
-        last = seen[-2]["messages"][-1]
-        same(last["stopReason"], "stop", prompt)
-        if prompt == "edit it":
-            with open(f"{side.work}/made.txt") as file:
-                same(file.read(), "one\nthree\n", "the edited file")
-    case.root = root
+THINK = {"options": ("--thinking", "high", "-nt", "--system-prompt", "Be brief."),
+         "model": {"reasoning": True}}
 
 
+def some_kinds(case, api):
+    """What each API writes differently: text, reasoning, a call after a text, results and errors."""
+    compare(case, turns.HELLO, api)
+    side = compare(case, turns.SUM, api, url=turns.server("auto"), **THINK)
+    parts = side.session()[-1]["message"]["content"]
+    same([part["type"] for part in parts], ["thinking", "text"], "a thought and an answer")
+    assert parts[0]["thinking"].strip() and "5" in parts[1]["text"], parts
+    side = compare(case, turns.LOOK, api)
+    first = next(e["message"] for e in side.session() if e.get("message", {}).get("role") == "assistant")
+    same([part["type"] for part in first["content"]], ["text", "toolCall"], "a text and a call")
+    assert first["content"][0]["text"].strip() == "I will look now.", first
+    name, arguments, failed, text = turns.calls(side.session())[0]
+    same((name, arguments["command"], failed, text), ("bash", "echo looked", False, "looked\n"), "the call")
+    side = compare(case, turns.EDIT, api, files={"made.txt": "one\ntwo\n"})
+    same(turns.calls(side.session())[0][0], "edit", "the tool")
+    with open(f"{side.work}/made.txt") as file:
+        same(file.read(), "one\nthree\n", "the edited file")
+    side = compare(case, turns.READ_MISSING, api)
+    name, arguments, failed, text = turns.calls(side.session())[0]
+    same((name, failed, text[:7]), ("read", True, "ENOENT:"), "the call that fails")
+    entries = compare(case, turns.UNICODE, api).session()
+    name, arguments, failed, text = turns.calls(entries)[0]
+    same((name, arguments["command"], failed, text), ("bash", 'echo "naïve 日本語 😀"', False, "naïve 日本語 😀\n"), "a call with other letters")
+    assert "日本語 😀" in turns.answer(entries), turns.answer(entries)
+
+
+@whole
 def test_openai_completions_turns(case):
-    all_kinds(case, "openai-completions")
+    some_kinds(case, "openai-completions")
+    side = compare(case, turns.COUNT)
+    assert " ".join(map(str, range(1, 41))) in turns.answer(side.session()), turns.answer(side.session())
+    side = compare(case, turns.WRITE)
+    same(turns.calls(side.session())[0][0], "write", "the tool")
+    with open(f"{side.work}/made.txt") as file:
+        same(file.read(), "hello", "the written file")
+    side = compare(case, turns.READ, files={"made.txt": "one\ntwo\n"})
+    same(turns.calls(side.session())[0][::3], ("read", "one\ntwo\n"), "the read file")
 
 
+@whole
 def test_openai_responses_turns(case):
-    all_kinds(case, "openai-responses")
+    some_kinds(case, "openai-responses")
 
 
+@whole
 def test_anthropic_messages_turns(case):
-    all_kinds(case, "anthropic-messages")
+    some_kinds(case, "anthropic-messages")
 
 
+@whole
 def test_print_mode_answers(case):
+    """What -p prints is the answer that the session keeps, laid out as Rust does."""
     pair = turns.sides(case)
-    for arguments, text in ((["-p", "hello"], b""), (["hello"], b""), (["-p", "say and run"], b""), (["-p"], b"hello"),
-                            (["-p", "hello", "count"], b""), (["--mode", "text", "table"], b"")):
-        ours, theirs = (side.run(*arguments, input=text) for side in pair)
-        same((ours.code, ours.out, ours.err), (theirs.code, theirs.out, theirs.err), str(arguments))
-        assert ours.out, ours
+    for arguments, text in ((["-p", turns.HELLO], b""), ([turns.HELLO], b""), (["-p", turns.LOOK], b""), (["-p"], turns.HELLO.encode()),
+                            (["-p", turns.HELLO, turns.GOODBYE], b""),
+                            (["--mode", "text", "Write a Markdown list with two short items."], b"")):
+        seen = []
+        for side in pair:
+            before = set(side.sessions())
+            done = side.run("-ns", *arguments, input=text)
+            with open((set(side.sessions()) - before).pop()) as file:
+                answer = turns.answer([json.loads(line) for line in file])
+            assert answer and answer in done.out.decode(), (answer, done)
+            seen.append((done.code, done.out.decode().replace(answer, "ANSWER"), done.err))
+        same(seen[0], seen[1], str(arguments))
 
 
+@whole
 def test_tools_run_in_parallel(case):
     side = turns.sides(case)[0]
     rpc = turns.Rpc(side)
-    rpc.ask("prompt", message="twice")
+    rpc.ask("prompt", message=turns.TWICE)
     ends = [rpc.until(lambda e: e["type"] == "tool_execution_start") and time.monotonic()]
     results = []
     for _ in range(2):
@@ -89,9 +122,8 @@ def test_tools_run_in_parallel(case):
     same(sorted(results), ["first\n", "second\n"], "results")
     # each command sleeps one second
     assert took < 1.9, took
-    said = [e["message"]["content"][0]["text"] for e in side.session()
-            if e.get("message", {}).get("role") == "toolResult"]
-    same(said, ["first\n", "second\n"], "results stay in the order of the calls")
+    said = [text for _, _, _, text in turns.calls(side.session())]
+    same(said[:2], ["first\n", "second\n"], "results stay in the order of the calls")
 
 
 def rpc_both(case, script):
@@ -102,9 +134,8 @@ def rpc_both(case, script):
         answers = script(rpc, side)
         same(rpc.end(), 0, f"{side.name} exit code")
         seen.append(turns.plain(answers, side))
-    for number, (ours, theirs) in enumerate(zip(*seen)):
-        same(json.dumps(ours), json.dumps(theirs), f"answer {number}")
     same(len(seen[0]), len(seen[1]), "answers")
+    alike(seen[0], seen[1], "answers")
 
 
 def messages(rpc):
@@ -112,12 +143,13 @@ def messages(rpc):
     return [m for m in rpc.ask("get_messages")["data"]["messages"] if m["role"] != "system"]
 
 
+@whole
 def test_rpc_conversation(case):
     def script(rpc, side):
-        out = [rpc.ask("prompt", message="hello")]
+        out = [rpc.ask("prompt", message=turns.HELLO)]
         rpc.settled()
         out += [messages(rpc), rpc.ask("get_last_assistant_text"), rpc.ask("get_state")]
-        out.append(rpc.ask("prompt", message="run ls"))
+        out.append(rpc.ask("prompt", message=turns.LIST))
         rpc.settled()
         stats = rpc.ask("get_session_stats")
         out += [messages(rpc), {k: v for k, v in stats["data"].items() if k not in ("sessionFile", "sessionId", "contextUsage")}]
@@ -127,6 +159,7 @@ def test_rpc_conversation(case):
     rpc_both(case, script)
 
 
+@whole
 def test_rpc_answers(case):
     """The exact answers, member order included, before, between and after two turns."""
     rpc_answers(turns.sides(case))
@@ -142,13 +175,13 @@ def rpc_answers(both):
         {"type": "get_state"}, {"type": "set_model", "provider": "local", "modelId": "small"},
         {"type": "set_model", "provider": "x", "modelId": "y"}, {"type": "cycle_model"},
         {"type": "set_thinking_level", "level": "high"}, {"type": "set_thinking_level", "level": "zz"},
-        {"type": "cycle_thinking_level"}, {"type": "get_available_thinking_levels"}, "hello", {"type": "get_state"},
+        {"type": "cycle_thinking_level"}, {"type": "get_available_thinking_levels"}, turns.HELLO, {"type": "get_state"},
         {"type": "get_messages"}, {"type": "get_entries"}, {"type": "get_tree"}, {"type": "get_last_assistant_text"},
         {"type": "get_fork_messages"}, {"type": "set_steering_mode", "mode": "all"},
         {"type": "set_steering_mode", "mode": "q"}, {"type": "set_follow_up_mode", "mode": "all"},
         {"type": "set_auto_retry", "enabled": True}, {"type": "set_auto_compaction", "enabled": False},
         {"type": "abort_retry"}, {"type": "abort"}, {"type": "clear_queue"},
-        {"type": "bash", "command": "echo hi; exit 3"}, {"type": "get_messages"}, "run ls",
+        {"type": "bash", "command": "echo hi; exit 3"}, {"type": "get_messages"}, turns.LIST,
         {"type": "set_session_name", "name": " a\nb "}, {"type": "set_session_name", "name": ""}, {"type": "get_state"},
         {"type": "fork", "entryId": "zz"}, {"type": "fork", "entryId": "zz", "position": "at"},
         {"type": "fork", "entryId": "LEAF", "position": "up"}, {"type": "fork", "entryId": "LEAF", "position": "at"},
@@ -172,13 +205,13 @@ def rpc_answers(both):
             answers.append(turns.plain(rpc.lines[before:], side))
         same(rpc.end(), 0, "exit code")
         seen.append(answers)
-    for ours, theirs in zip(*seen):
-        same(json.dumps(ours), json.dumps(theirs), "answer")
+    alike(seen[0], seen[1], "answers")
 
 
+@whole
 def test_rpc_session_change_ends_the_run(case):
     def script(rpc, side):
-        rpc.ask("prompt", message="sleep")
+        rpc.ask("prompt", message=turns.SLEEP)
         rpc.until(lambda e: e.get("type") == "tool_execution_update")
         out = [rpc.ask("new_session"), messages(rpc)]
         same(children_of(rpc.process.pid), [], f"{side.name}: children")
@@ -188,11 +221,12 @@ def test_rpc_session_change_ends_the_run(case):
     rpc_both(case, script)
 
 
+@whole
 def test_rpc_fork_clone_new_and_switch(case):
     def script(rpc, side):
-        rpc.ask("prompt", message="hello")
+        rpc.ask("prompt", message=turns.HELLO)
         rpc.settled()
-        rpc.ask("prompt", message="count")
+        rpc.ask("prompt", message=turns.GOODBYE)
         rpc.settled()
         first = rpc.ask("get_state")["data"]["sessionFile"]
         entries = rpc.ask("get_fork_messages")["data"]["messages"]
@@ -200,18 +234,19 @@ def test_rpc_fork_clone_new_and_switch(case):
         out += [rpc.ask("clone"), messages(rpc)]
         out += [rpc.ask("new_session"), messages(rpc)]
         out += [rpc.ask("switch_session", sessionPath=first), messages(rpc)]
-        out.append(rpc.ask("prompt", message="hello"))
+        out.append(rpc.ask("prompt", message=turns.HELLO))
         rpc.settled()
         out.append(messages(rpc))
         return out
     rpc_both(case, script)
 
 
+@whole
 def test_rpc_queues_during_a_run(case):
     def script(rpc, side):
-        rpc.ask("prompt", message="twice")
+        rpc.ask("prompt", message=turns.TWICE)
         rpc.until(lambda e: e.get("type") == "tool_execution_start")
-        out = [rpc.ask("prompt", message="hello"), rpc.ask("steer", message="hello"), rpc.ask("follow_up", message="count")]
+        out = [rpc.ask("prompt", message=turns.HELLO), rpc.ask("steer", message=turns.HELLO), rpc.ask("follow_up", message=turns.GOODBYE)]
         rpc.settled()
         out.append(messages(rpc))
         return out
@@ -223,9 +258,10 @@ def children_of(pid):
         return file.read().split()
 
 
+@whole
 def test_rpc_abort_stops_the_command(case):
     def script(rpc, side):
-        rpc.ask("prompt", message="sleep")
+        rpc.ask("prompt", message=turns.SLEEP)
         rpc.until(lambda e: e.get("type") == "tool_execution_update")
         time.sleep(0.2)
         out = [rpc.ask("abort")]
@@ -237,10 +273,11 @@ def test_rpc_abort_stops_the_command(case):
     rpc_both(case, script)
 
 
+@whole
 def test_interrupt_in_print_mode(case):
     codes = []
     for side in turns.sides(case):
-        process = case.start(side.program, "--mode", "json", "sleep", env=side.env, cwd=side.work, stdin=subprocess.DEVNULL)
+        process = case.start(side.program, "--mode", "json", turns.SLEEP, env=side.env, cwd=side.work, stdin=subprocess.DEVNULL)
         for line in process.stdout:
             if b"tool_execution_update" in line:
                 break
@@ -253,40 +290,41 @@ def test_interrupt_in_print_mode(case):
     same(codes[0], codes[1], "exit code")
 
 
+@whole
 def test_each_program_continues_the_others_session(case):
     ours, theirs = turns.sides(case)
     for first, second in ((ours, theirs), (theirs, ours)):
-        first.run("-p", "hello")
+        first.run("-p", turns.HELLO)
         path = first.sessions()[-1]
-        done = second.run("-p", "--session", path, "run ls")
+        done = second.run("-p", "--session", path, turns.LIST)
         same(done.code, 0, done)
         with open(path) as file:
             entries = [json.loads(line) for line in file]
         roles = [e["message"]["role"] for e in entries if e.get("type") == "message"]
-        same([r for r in roles if r != "system"], ["user", "assistant", "user", "assistant", "toolResult", "assistant"], "roles")
+        roles = [r for r in roles if r != "system"]
+        same(roles[:5], ["user", "assistant", "user", "assistant", "toolResult"], "roles")
+        same(roles[-1], "assistant", "the last message")
+        same(turns.calls(entries)[0][0], "bash", "the tool")
         for path in ours.sessions() + theirs.sessions():
             os.unlink(path)
 
 
+@whole
 def test_continue_keeps_the_conversation(case):
     pair = turns.sides(case)
     for side in pair:
-        same(side.run("-p", "-ns", "hello").code, 0, "first run")
-        same(side.run("-p", "-ns", "-c", "run ls").code, 0, "second run")
+        same(side.run("-p", "-ns", turns.HELLO).code, 0, "first run")
+        same(side.run("-p", "-ns", "-c", turns.LIST).code, 0, "second run")
     ours, theirs = (turns.plain(side.session(), side) for side in pair)
-    for a, b in zip(ours, theirs):
-        same(json.dumps(a), json.dumps(b), "session line")
-    same(len(ours), len(theirs), "lines")
+    same(turns.calls(ours)[0][0], "bash", "the tool")
+    alike(ours, theirs, "session")
 
 
+@whole
 def test_key_is_not_in_the_process_list(case):
     """While a request runs, no argument list holds the key of the provider."""
     side = turns.sides(case)[0]
-    with open(f"{side.agent}/models.json") as file:
-        text = file.read().replace('"unused"', '"sk-visible-0123456789"')
-    with open(f"{side.agent}/models.json", "w") as file:
-        file.write(text)
-    process = case.start(side.program, "-p", "count", env=side.env, cwd=side.work, stdin=subprocess.DEVNULL)
+    process = case.start(side.program, "-p", turns.HELLO, env=side.env, cwd=side.work, stdin=subprocess.DEVNULL)
     seen = 0
     while process.poll() is None:
         for pid in filter(str.isdigit, os.listdir("/proc")):
@@ -295,12 +333,14 @@ def test_key_is_not_in_the_process_list(case):
                     line = file.read()
             except OSError:
                 continue
-            assert b"sk-visible" not in line, line
+            assert turns.KEY.encode() not in line, line
             seen += line.startswith(b"curl\0") or b"/curl\0" in line
+        time.sleep(0.01)
     same(process.returncode, 0, "exit code")
     assert seen, "curl was not seen running"
 
 
+@whole
 def test_unenforceable_rules_stop_the_tools(case):
     """Until the policy module exists, limits it would enforce refuse every tool."""
     side = turns.sides(case)[0]
@@ -314,25 +354,35 @@ def test_unenforceable_rules_stop_the_tools(case):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as file:
                 file.write('{"deny":["bash"]}')
-        done = side.run("--mode", "json", "write it", input=b"")
+        done = side.run("--mode", "json", turns.WRITE, input=b"")
         ends = [json.loads(line) for line in done.out.splitlines() if b'"tool_execution_end"' in line]
-        same([e["isError"] for e in ends], [True], name)
+        assert ends and all(e["isError"] for e in ends), (name, done)
         assert not os.path.exists(f"{side.work}/made.txt"), name
         if path:
             os.remove(path)
 
 
+# Command lines whose answer or request differs. Those that only change what is written before
+# the request, or name the same thing in another way, are in test_flags_without_a_server;
+# several prompts, piped ones and --mode are in test_print_mode_answers.
+ANSWERED = [
+    ["-p", "--model", "local/small:high", "hello"], ["-p", "--thinking", "high", "hello"], ["-p", "--no-session", "hello"], ["-p", "--name", "a name", "hello"],
+    ["-p", "-nt", "hello"], ["-p", "-t", "read,ls", "hello"], ["-p", "-xt", "bash,edit", "hello"], ["-p", "-nc", "hello"],
+    ["-p", "--system-prompt", "Be brief.", "hello"], ["-p", "--append-system-prompt", "More.", "hello"],
+    ["-p", "--permission-mode", "unrestricted", turns.LIST], ["-p", "@note.txt", "hello"], ["-p", "@folder", "hello"],
+    ["-p", "--", "-hello"], ["-p", "/model small"], ["-p", "/quit"],
+]
+
+
+@whole
 def test_flags_in_a_turn(case):
-    """Command lines of -p and json mode: the answer, the exit code and what the session keeps."""
-    flags(case, turns.sides(case))
+    """Command lines of -p and json mode: the answer, the exit code and what the session keeps,
+    with the number of tokens in each request."""
+    flags(turns.sides(case), [(line, b"") for line in ANSWERED] + [(["-p", "@note.txt", "hello"], b"piped \r\n text\n\n")])
 
 
 def test_flags_without_a_server(case):
     """The same command lines when nothing listens: prompt, model, tools and session."""
-    flags(case, turns.sides(case, **turns.CLOSED))
-
-
-def flags(case, both):
     lines = [
         ["-p", "hello"], ["--print", "hello"], ["--mode", "text", "-p", "hello"], ["-p", "hello", "table"],
         ["-p", "--model", "small", "hello"], ["-p", "--provider", "local", "--model", "small", "hello"],
@@ -354,6 +404,10 @@ def flags(case, both):
     ]
     inputs = [(line, b"") for line in lines] + [(["-p"], b"hello\n"), (["-p", "hello"], b"  piped \r\n text\n\n"),
                                                 (["-p", "@note.txt", "hello"], b"piped")]
+    flags(turns.sides(case, **turns.CLOSED), inputs)
+
+
+def flags(both, inputs):
     for side in both:
         for name, text in (("note.txt", "a note\n"), ("empty", ""), ("AGENTS.md", "Be kind.\n"), (".pi/settings.json", "{}")):
             os.makedirs(os.path.dirname(f"{side.work}/{name}"), exist_ok=True)
@@ -370,16 +424,24 @@ def flags(case, both):
             for path in sorted(set(side.sessions()) - before):
                 with open(path) as file:
                     sessions.append(turns.plain([json.loads(x) for x in file], side))
-            seen.append((done.code, turns.plain(done.out.decode(), side), turns.plain(done.err.decode(), side),
-                         json.dumps(sessions, sort_keys=True)))
-        for what, ours, theirs in zip(("exit code", "stdout", "stderr", "session"), *seen):
-            try:
+            out = turns.plain(done.out.decode(), side)
+            words = turns.answer(sessions[0]) if sessions else ""
+            assert words in out, (line, words, out)
+            if words:               # the words of the model may differ, not where they are printed
+                out = out.replace(words, "ANSWER")
+            elif both[0].place and out.strip() and not sessions:
+                out = "an answer that is not kept"
+            seen.append((done.code, out, turns.plain(done.err.decode(), side), sessions))
+        try:
+            for what, ours, theirs in zip(("exit code", "stdout", "stderr"), *seen):
                 same(ours, theirs, f"{line} {piped}: {what}")
-            except AssertionError as error:
-                problems.append(str(error))
+            turns.alike(seen[0][3], seen[1][3], f"{line} {piped}: session")
+        except AssertionError as error:
+            problems.append(str(error))
     assert not problems, "\n".join(problems)
 
 
+@whole
 def test_session_flags_in_a_turn(case):
     """Which file each session flag writes, and what it then holds."""
     session_flags(turns.sides(case))
@@ -395,13 +457,20 @@ def session_flags(both):
         def run(*flags):
             before = {path: os.path.getsize(path) for path in side.sessions()}
             done = side.run("-p", "-ns", *flags, "hello", input=b"")
+            out = done.out.decode()
             changed = [path for path in side.sessions() if before.get(path) != os.path.getsize(path)]
             entries = []
             for path in changed:
                 with open(path) as file:
-                    entries.append([(e["type"], e.get("message", {}).get("role"), bool(e.get("parentSession")))
-                                    for e in map(json.loads, file)])
-            return done.code, done.out.decode(), turns.plain(done.err.decode(), side), len(before), entries
+                    lines = [json.loads(line) for line in file]
+                entries.append([(e["type"], e.get("message", {}).get("role"), bool(e.get("parentSession"))) for e in lines])
+                words = turns.answer(lines)
+                assert words in out, (flags, words, out)
+                out = out.replace(words, "ANSWER") if words else out
+            if done.code == 0 and not changed:
+                assert out.strip(), done
+                out = "an answer that is not kept"
+            return done.code, out, turns.plain(done.err.decode(), side), len(before), entries
         out = [run(), run("--continue"), run("-c")]
         first = side.sessions()[0]
         out += [run("--session", first), run("--session", os.path.basename(first).split("_")[1][:13]),

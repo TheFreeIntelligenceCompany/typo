@@ -3,12 +3,14 @@
 
 Every function `test_*` in every `test_*.py` runs with its own `Case`: a new empty HOME and
 working folder, removed afterwards. Arguments select tests by a part of "file:function".
-A test that cannot run raises support.Skip with the reason; skips are listed, never hidden.
+Tests of whole turns (turns.whole) run one after the other in a folder of one name,
+beside the others. A test that cannot run raises support.Skip with the reason; skips are listed, never hidden.
 """
 import concurrent.futures
 import importlib
 import os
 import sys
+import tempfile
 import time
 import traceback
 
@@ -18,9 +20,9 @@ sys.dont_write_bytecode = True
 import support  # noqa: E402
 
 
-def run(name, function):
+def run(name, function, root=None):
     started = time.monotonic()
-    with support.Case(name) as case:
+    with support.Case(name, root) as case:
         try:
             function(case)
             result, detail = "ok", ""
@@ -44,12 +46,19 @@ def main():
     if not tests:
         sys.exit("No test matches.")
     counts = {"ok": 0, "skipped": 0, "FAILED": 0}
-    with concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-        for name, result, detail, seconds in pool.map(lambda test: run(*test), tests):
+    # its name is part of what the model reads, so it is the same in every run if it can be
+    folder = f"{os.path.realpath(tempfile.gettempdir())}/typo-asm-turn"
+    if os.path.lexists(folder):
+        folder = tempfile.mktemp(prefix="typo-asm-turn-")
+    with (concurrent.futures.ThreadPoolExecutor(os.cpu_count() or 1) as pool, concurrent.futures.ThreadPoolExecutor(1) as single):
+        running = [single.submit(run, name, function, folder) if getattr(function, "whole", False)
+                   else pool.submit(run, name, function) for name, function in tests]
+        for future in running:
+            name, result, detail, seconds = future.result()
             counts[result] += 1
-            print(f"{result:8}{name}  {seconds:.2f}s")
+            print(f"{result:8}{name}  {seconds:.2f}s", flush=True)
             if detail:
-                print("    " + detail.rstrip().replace("\n", "\n    "))
+                print("    " + detail.rstrip().replace("\n", "\n    "), flush=True)
     print(f"{counts['ok']} passed, {counts['FAILED']} failed, {counts['skipped']} skipped")
     sys.exit(1 if counts["FAILED"] else 0)
 

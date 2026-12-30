@@ -6,16 +6,16 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-126 done, 53 untested, 896 open, 7 blocked.
+147 done, 32 untested, 896 open, 7 blocked.
 
 ## Modes
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | interactive terminal | open | chats, runs tools, stops, queues and continues sessions (`chat:*`, `tui:*`); missing: Markdown, pickers, panels, themes, title line, answer times, retry, approval questions |
-| print (`-p`) | untested | `turns:flags_without_a_server`, `turns:print_mode_answers`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `--mode text` | untested | `turns:flags_without_a_server`, `turns:print_mode_answers`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `--mode json` | untested | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| print (`-p`) | done | `turns:flags_without_a_server`, `turns:print_mode_answers` |
+| `--mode text` | done | `turns:flags_without_a_server`, `turns:print_mode_answers` |
+| `--mode json` | done | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own |
 | `--mode rpc` | open | `turns:rpc_answers_without_a_server`, `turns:rpc_conversation`; still missing: the commands open below, skills, `contextUsage` |
 | `--mode acp` | open |  |
 | TUI mode `regular` | open | works (`chat:*`, `tui:*`); what the interactive terminal lacks is missing here too |
@@ -380,10 +380,10 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `prompt` | untested | `turns:rpc_conversation`, `turns:rpc_answers_without_a_server`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `steer` | untested | `turns:rpc_queues_during_a_run`: only seen with the trained model of `tests/model_train.py`; needs a published one; queueing while idle is `agent:rpc_queues` |
-| `follow_up` | untested | `turns:rpc_queues_during_a_run`: only seen with the trained model of `tests/model_train.py`; needs a published one; queueing while idle is `agent:rpc_queues` |
-| `abort` | untested | `turns:rpc_abort_stops_the_command`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `prompt` | done | `turns:rpc_conversation`, `turns:rpc_answers_without_a_server` |
+| `steer` | done | `turns:rpc_queues_during_a_run`; queueing while idle is `agent:rpc_queues` |
+| `follow_up` | done | `turns:rpc_queues_during_a_run`; queueing while idle is `agent:rpc_queues` |
+| `abort` | done | `turns:rpc_abort_stops_the_command` |
 | `abort_subagent` | open |  |
 | `list_subagents` | open |  |
 | `list_peers` | open |  |
@@ -391,7 +391,7 @@ Tests are named as `make test` prints them.
 | `poll_bus_inbox` | open |  |
 | `get_state` | done | `turns:rpc_answers_without_a_server` |
 | `get_messages` | done | `turns:rpc_answers_without_a_server` |
-| `get_last_assistant_text` | untested | `turns:rpc_answers_without_a_server`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `get_last_assistant_text` | done | `turns:rpc_conversation`, `turns:rpc_answers` |
 | `get_session_stats` | open | lacks `contextUsage` |
 | `get_available_models` | open | lacks the Claude Code models |
 | `set_model` | done | `turns:rpc_answers_without_a_server` |
@@ -425,19 +425,19 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | `response` | done | `turns:rpc_answers_without_a_server` |
-| `agent_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `turn_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `message_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `message_update` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `message_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `tool_execution_start` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `tool_execution_update` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `tool_execution_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `agent_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `turn_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `message_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_start` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_update` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `tool_execution_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
 | `subagent_update` | open |  |
 | `agent_message` | open |  |
-| `turn_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `agent_end` | untested | `turns:openai_completions_turns`, `turns:tools_run_in_parallel`: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `agent_settled` | untested | `turns:rpc_conversation`: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `turn_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `agent_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
+| `agent_settled` | done | `turns:rpc_conversation` |
 | `compaction_start` | open |  |
 | `compaction_end` | open |  |
 
@@ -445,9 +445,9 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `openai-completions` | done | `provider:chat_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
-| `openai-responses` | done | `provider:responses_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
-| `anthropic-messages` | done | `provider:anthropic_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a random model on a real llama.cpp server; hosted services have rows of their own |
+| `openai-completions` | done | `provider:chat_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a published model on a real llama.cpp server; hosted services have rows of their own |
+| `openai-responses` | done | `provider:responses_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a published model on a real llama.cpp server; hosted services have rows of their own |
+| `anthropic-messages` | done | `provider:anthropic_requests_match_rust`, `provider:server_text_replies_match_rust` and `provider:server_tool_calls_match_rust` with a published model on a real llama.cpp server; hosted services have rows of their own |
 | `google-generative-ai` | open |  |
 | `google-vertex` | open |  |
 | `bedrock-converse-stream` | open |  |
@@ -1048,8 +1048,8 @@ Tests are named as `make test` prints them.
 | `app.session.togglePath` | open |  |
 | `app.session.toggleSort` | open |  |
 | `app.suspend` | open |  |
-| `app.message.followUp` | untested | `chat:alt_up_takes_the_queue`, the default key: only seen with the trained model of `tests/model_train.py`; needs a published one |
-| `app.message.dequeue` | untested | `chat:alt_up_takes_the_queue`, the default key: only seen with the trained model of `tests/model_train.py`; needs a published one |
+| `app.message.followUp` | done | `chat:alt_up_takes_the_queue`, the default key |
+| `app.message.dequeue` | done | `chat:alt_up_takes_the_queue`, the default key |
 | `tui.input.copy` | open |  |
 | `tui.altScreen.pageUp` | done | `tui:fullscreen_scroll_and_resize`, the default key |
 | `tui.altScreen.pageDown` | done | `tui:fullscreen_scroll_and_resize`, the default key |

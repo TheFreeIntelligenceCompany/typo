@@ -258,9 +258,11 @@ impl PermissionRule {
         // A `deny` or `ask` rule for the shell also covers starting a background command, and
         // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
         let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
+        // The same rules for `read` cover every other tool that opens the file.
+        let reads = (!allow && opens_files(tool_name, arguments, self.path.is_some())).then_some("read");
         if !alternatives(&self.tool)
             .iter()
-            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
+            .any(|tool| std::iter::once(tool_name).chain(shells.iter().copied()).chain(reads).any(|name| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name)))
         {
             return false;
         }
@@ -276,7 +278,14 @@ impl PermissionRule {
             {
                 return false;
             }
-            let candidates = path_arguments(arguments);
+            let mut candidates = path_arguments(arguments);
+            // A website call names a folder and publishes the files in it.
+            if !allow && tool_name == "create_website" && !arguments["files"].is_object() {
+                match published_files(&cwd.join(arguments["dir"].as_str().unwrap_or(""))) {
+                    Some(files) => candidates.extend(files.into_iter().map(|file| (file, true))),
+                    None => return self.command.is_none(),
+                }
+            }
             let covers = |(candidate, text): &(String, bool)| {
                 // Only a path given as text can be approved; a number still names a file to deny.
                 (*text || !allow)
@@ -325,6 +334,49 @@ fn path_arguments(arguments: &Value) -> Vec<(String, bool)> {
         arguments[key].members().for_each(&mut add);
     }
     found
+}
+
+/// Whether one of Typo's own tools, other than `read`, gives the content of the files it names, or
+/// something made from it, to the model or a service. A `deny` or `ask` rule for `read` covers these
+/// calls too. `grep` over a folder leaves out single files instead ([`kept_from_grep`]), and an
+/// `edit` answers with whether a text is in the file, so both follow only rules that name a path.
+/// A new tool that opens files belongs here; a test compares this with the tools' arguments.
+fn opens_files(tool_name: &str, arguments: &Value, path_rule: bool) -> bool {
+    let names_file = || path_arguments(arguments).iter().any(|(path, _)| !path.trim().is_empty());
+    match tool_name {
+        "grep" | "edit" => path_rule,
+        // With `content` the path is only a label.
+        "share_document" => !arguments["content"].is_string() && names_file(),
+        "look_at_image" | "image_to_svg" | "preview_media" | "preview_3d_model" | "capture_screenshot"
+        | "create_video" | "agent_drive_save" | "mobile_device" => names_file(),
+        "create_website" => !arguments["files"].is_object(),
+        _ => false,
+    }
+}
+
+/// The files `create_website` would publish from `folder`: it skips hidden names, links and
+/// `node_modules`. None when there are too many to look at; it refuses such a folder as well.
+// ponytail: a file only in the project's `artifacts/`, which is never published, counts here too.
+fn published_files(folder: &Path) -> Option<Vec<String>> {
+    let (mut files, mut folders, mut seen) = (Vec::new(), vec![folder.to_path_buf()], 0);
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > 5_000 {
+                return None;
+            }
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.') || name == "node_modules" {
+                continue;
+            }
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => folders.push(entry.path()),
+                Ok(kind) if kind.is_file() => files.push(entry.path().to_string_lossy().into_owned()),
+                _ => {}
+            }
+        }
+    }
+    Some(files)
 }
 
 /// The other names a call answers to for `deny` and `ask` rules and for hooks:
@@ -450,6 +502,13 @@ fn unusable_restriction(file: &Value) -> Option<String> {
         }
     }
     None
+}
+
+/// The rules that keep files out of a `grep` call's results: every `deny` rule, and each `ask`
+/// rule that did not already raise a question about this call.
+pub(crate) fn kept_from_grep(deny: &[PermissionRule], ask: &[PermissionRule], arguments: &Value, cwd: &Path) -> Vec<PermissionRule> {
+    let unasked = ask.iter().filter(|rule| rule.path.is_some() && !rule.matches_in("grep", arguments, cwd, false));
+    deny.iter().chain(unasked).cloned().collect()
 }
 
 /// Whether a `deny` rule keeps `file` from being read or searched. `grep` over a folder asks
@@ -3059,6 +3118,88 @@ mod tests {
         }
         let allow = PermissionPolicy { allow: vec![rule("Bash".into())], ..policy(PermissionMode::Ask) };
         assert!(matches!(allow.evaluate_static("bash", &call), PolicyVerdict::Ask { .. }));
+    }
+
+    /// A tool that takes a path and is in neither list fails here: decide whether it reads the file.
+    #[test]
+    fn a_rule_on_reading_a_path_holds_for_every_tool_that_opens_it() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule, PolicyVerdict};
+        let root = std::env::temp_dir().join(format!("typo-read-rule-{}-{}", std::process::id(), crate::session::millis()));
+        std::fs::create_dir_all(root.join("site/sub")).unwrap();
+        std::fs::create_dir_all(root.join("clean")).unwrap();
+        for file in ["secret.txt", "open.txt", "site/sub/key.txt", "clean/index.html"] {
+            std::fs::write(root.join(file), "needle\n").unwrap();
+        }
+        let rule = |rule: json::JsonValue| PermissionRule::from_json(&rule).unwrap();
+        let read = |path: &str| rule(json::object! {tool: "read", path: path});
+        let policy = |deny: Vec<PermissionRule>, ask: Vec<PermissionRule>, mode| PermissionPolicy { mode, deny, ask, cwd: Some(root.clone()), ..Default::default() };
+        let denied = |policy: &PermissionPolicy, tool: &str, args: &json::JsonValue| matches!(policy.evaluate_static(tool, args), PolicyVerdict::Deny { .. });
+
+        let mut defs: Vec<json::JsonValue> = crate::freepi::tools::definitions();
+        defs.extend(crate::doc_panel::tool_definitions());
+        defs.extend(crate::tools::definitions(&["read", "grep", "find", "ls", "write", "edit", "bash"]).members().cloned());
+        // These show names only, or only write to the path.
+        let no_content = ["ls", "find", "write", "agent_drive_get"];
+        let deny = policy(vec![read("secret.txt")], vec![], PermissionMode::Unrestricted);
+        let mut readers = 0;
+        for def in &defs {
+            let tool = def["function"]["name"].as_str().unwrap();
+            for (key, schema) in def["function"]["parameters"]["properties"].entries() {
+                let one = ["path", "local_path", "image_path", "start_image", "end_image"].contains(&key);
+                let list = ["paths", "reference_images", "reference_videos"].contains(&key);
+                if !one && !list {
+                    continue;
+                }
+                assert_eq!(schema["type"], if list { "array" } else { "string" }, "{tool} {key}");
+                for path in ["secret.txt", "./site/../secret.txt"] {
+                    let value = if list { json::array!["open.txt", path] } else { path.into() };
+                    let mut args = json::JsonValue::new_object();
+                    args[key] = value;
+                    assert_eq!(denied(&deny, tool, &args), !no_content.contains(&tool), "{tool} {args}");
+                }
+                readers += 1;
+            }
+        }
+        assert!(readers > 12, "{readers}");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("secret.txt"), root.join("link.txt")).unwrap();
+            assert!(denied(&deny, "share_document", &json::object! {path: "link.txt"}));
+        }
+
+        // The folder of a website, and only when a file in it is covered.
+        let site = policy(vec![read("site/**")], vec![], PermissionMode::Unrestricted);
+        assert!(denied(&site, "create_website", &json::object! {name: "abc", dir: "site"}));
+        assert!(denied(&site, "create_website", &json::object! {name: "abc"}));
+        assert!(!denied(&site, "create_website", &json::object! {name: "abc", dir: "clean"}));
+
+        // An `ask` rule asks, and `grep` leaves the file out of a search it was not asked about.
+        let ask = policy(vec![], vec![read("secret.txt")], PermissionMode::Ask);
+        for tool in ["share_document", "preview_media", "grep"] {
+            assert!(matches!(ask.evaluate_static(tool, &json::object! {path: "secret.txt"}), PolicyVerdict::Ask { cause: super::AskCause::Rule, .. }), "{tool}");
+        }
+        let kept = |args: json::JsonValue| super::hidden_from_search(&super::kept_from_grep(&[], &ask.ask, &args, &root), &root.join("secret.txt"), &root);
+        assert!(kept(json::object! {pattern: "needle"}));
+        assert!(!kept(json::object! {pattern: "needle", path: "secret.txt"}));
+
+        // A rule without a path follows calls that open a file, not text the model wrote itself.
+        let all = policy(vec![rule("read".into())], vec![], PermissionMode::Unrestricted);
+        assert!(denied(&all, "share_document", &json::object! {path: "open.txt"}));
+        for (tool, args) in [
+            ("share_document", json::object! {content: "# Plan"}),
+            ("share_document", json::object! {content: "# Plan", path: "plan.md"}),
+            ("edit", json::object! {path: "open.txt"}),
+            ("grep", json::object! {pattern: "x", path: "open.txt"}),
+        ] {
+            assert!(!denied(&all, tool, &args), "{tool} {args}");
+        }
+
+        // `allow` for `read` gives nothing to the other tools.
+        let allow = PermissionPolicy { allow: vec![rule(json::object! {tool: "read"})], ..policy(vec![], vec![], PermissionMode::Ask) };
+        for tool in ["edit", "look_at_image", "create_website"] {
+            assert!(matches!(allow.evaluate_static(tool, &json::object! {path: "open.txt"}), PolicyVerdict::Ask { .. }), "{tool}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

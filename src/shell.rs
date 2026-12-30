@@ -321,6 +321,8 @@ pub struct Settings {
     pub(crate) shared_session: bool,
     /// Deny rules that `grep` applies to each file it finds.
     pub(crate) deny: Vec<crate::permissions::PermissionRule>,
+    /// Ask rules: `grep` leaves out the files they cover unless the call itself was asked about.
+    pub(crate) ask: Vec<crate::permissions::PermissionRule>,
     pub session_env: Vec<(&'static str, Option<String>)>,
 }
 
@@ -338,6 +340,7 @@ pub(crate) fn test_settings(
         tool_timeout: None,
         shared_session: false,
         deny: Vec::new(),
+        ask: Vec::new(),
         session_env: session_env
             .into_iter()
             .map(|(key, value)| {
@@ -410,6 +413,7 @@ impl Settings {
                 .or(Some(DEFAULT_TOOL_TIMEOUT_SECONDS)),
             shared_session: false,
         deny: Vec::new(),
+        ask: Vec::new(),
             cwd: resources.cwd.clone(),
             session_env: Vec::new(),
         }

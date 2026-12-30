@@ -294,15 +294,11 @@ impl DocPanelManager {
         raw_path: &str,
         title: Option<String>,
     ) -> Result<SharedDocument, Error> {
-        let trimmed = raw_path.trim();
-        if trimmed.is_empty() {
+        if raw_path.trim().is_empty() {
             return Err("Document path cannot be empty".into());
         }
-        let resolved = if Path::new(trimmed).is_absolute() {
-            PathBuf::from(trimmed)
-        } else {
-            cwd.join(trimmed)
-        };
+        // The same file the permission rules looked at: `a/../b`, `~/` and spaces mean one thing.
+        let resolved = crate::tools::resolve_path(cwd, raw_path)?;
         let meta = std::fs::metadata(&resolved)
             .map_err(|e| format!("Cannot open document `{}`: {e}", resolved.display()))?;
         // The size limit below reads `len()`, which is zero for a FIFO, a character device or a
@@ -342,7 +338,7 @@ impl DocPanelManager {
                 resolved
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or(trimmed)
+                    .unwrap_or(raw_path)
                     .to_owned()
             });
         self.open(display_title, content, Some(resolved));
@@ -905,7 +901,7 @@ impl DocPanelManager {
             }
             "open" | "update" => {
                 let title = args["title"].as_str().map(str::to_owned);
-                let path_arg = args["path"].as_str().map(str::trim).filter(|s| !s.is_empty());
+                let path_arg = args["path"].as_str().filter(|s| !s.trim().is_empty());
                 let content_arg = args["content"].as_str();
 
                 if let Some(content) = content_arg {

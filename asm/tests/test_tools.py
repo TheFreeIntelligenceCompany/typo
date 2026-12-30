@@ -559,6 +559,17 @@ def test_grep(case):
     compare(case, search_files, calls, normalize=sorted_blocks)
 
 
+def test_nul_in_a_search(case):
+    """A pattern with a NUL byte is refused: the program would search for the part before it."""
+    need("rg")
+    calls = [("grep", {"pattern": "\0zz"}), ("grep", {"pattern": "alpha\0zz", "path": "sub"}),
+             ("grep", {"pattern": "alpha", "glob": "*.py\0zz"}), ("grep", {"pattern": "alpha"})]
+    if shutil.which("fd") or shutil.which("fdfind"):
+        calls += [("find", {"pattern": "a*\0zz"}), ("find", {"pattern": "sub/*\0zz"})]
+    finals = compare(case, search_files, calls, normalize=sorted_blocks)
+    assert [final["isError"] for final in finals] == [True] * 3 + [False] + [True] * (len(calls) - 4), finals
+
+
 def test_find(case):
     if not (shutil.which("fd") or shutil.which("fdfind")):
         raise Skip("fd is not installed")
@@ -621,6 +632,14 @@ def test_bash(case):
         "rm -f /nonexistent; echo \"$0\" | sed s,.*/,,",
     ]
     compare(case, nothing, [("bash", {"command": c}) for c in commands], normalize=log_names)
+
+
+def test_nul_in_a_command(case):
+    """Nothing of a command with a NUL byte runs."""
+    calls = [("bash", {"command": c}) for c in ("echo ran > ran.txt\0; echo rest", "touch ran\0", "\0", "echo fine")]
+    finals = compare(case, nothing, calls)
+    assert [final["isError"] for final in finals] == [True, True, True, False], finals
+    assert not os.listdir(case.work), os.listdir(case.work)
 
 
 def test_bash_errors(case):

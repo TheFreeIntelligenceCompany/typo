@@ -5,6 +5,7 @@
 ; Specification: interactive.rs, interactive/transcript.rs, footer.rs, terminal.rs.
 %include "inc/typo.inc"
 %include "src/tui.inc"
+API ag_refuse
 
 SHELL_TAIL equ 5
 DIFF_HEAD  equ 10
@@ -1376,6 +1377,11 @@ PRIV footer
 ; out rax, rdx = text, or 0 when tools run freely
 PRIV permission_label
     ENTER
+    cmp byte [ag_refuse], 0
+    je .mode
+    LSTR rax, rdx, "tools off"      ; the mode cannot be enforced: every tool is refused
+    LEAVE
+.mode:
     mov rbx, [g_args + ARGS.permission_mode]
     mov r12, [g_args + ARGS.permission_mode + STR.len]
     test rbx, rbx

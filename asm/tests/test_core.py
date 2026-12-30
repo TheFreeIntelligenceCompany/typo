@@ -21,9 +21,10 @@ def lines(result):
 
 
 def test_shortest_floats(case):
-    """Random doubles print as digits that read back as the same double."""
+    """Doubles print with the fewest digits that read back as the same one, and the closest of those."""
     random.seed(1)
     values = [0.1, 1 / 3, 1e21, 1e-7, 123456.789, 5e-324, 1.7976931348623157e308, 2.0**53, 100.0, 1e300, 0.3, 4.35]
+    values += [2.0**n for n in range(-24, 84)] + [2.0**64 * (1 + n * 2**-52) for n in range(-50, 50)]
     while len(values) < 20000:
         value = struct.unpack("<d", random.randbytes(8))[0] if len(values) % 2 else round(random.uniform(0, 1e4), random.randint(0, 9))
         if value == value and abs(value) != float("inf"):
@@ -37,6 +38,9 @@ def test_shortest_floats(case):
         same(float(display), value, repr(value))
         same(float(text), value, repr(value))
         assert "e" not in display, line
+        ours, best = Decimal(display), Decimal(repr(value))         # Python's are the shortest and closest
+        assert ours == best or abs(ours - Decimal(value)) == abs(best - Decimal(value)), (display, value)
+        assert len(ours.normalize().as_tuple().digits) <= len(best.normalize().as_tuple().digits), (display, value)
 
 
 def test_float_text(case):
@@ -45,6 +49,8 @@ def test_float_text(case):
              "nan": "NaN null", "inf": "inf null", "-infinity": "-inf null", "": "bad", "1x": "bad", "1e": "bad",
              ".5": "0.5 0.5", "5.": "5 5", ".": "bad", "+3": "3 3", " 1": "bad"}
     same(dict(zip(table, lines(case.core("f64", input="\n".join(table) + "\n")))), table, "floats")
+    # halfway between two shortest forms Rust takes the larger one, where Python takes the even one
+    same(lines(case.core("f64", input="2.98023223876953125e-8\n"))[0].split()[0], "0.000000029802322387695313", "2^-25")
 
 
 def test_fixed_decimals(case):

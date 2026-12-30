@@ -383,6 +383,11 @@ FUNC tool_bash_start
     ERRF `Working directory does not exist: %s\nCannot execute bash commands.`, qword [r12 + TOOLCALL.cwd + STR.ptr], qword [r12 + TOOLCALL.cwd + STR.len]
     jmp .fail
 .environment:
+    mov rdi, [v_tool_bash_start_tmp + BUF.ptr]
+    mov rsi, [v_tool_bash_start_tmp + BUF.len]
+    call tool_nul
+    test rax, rax
+    js .fail
     call proc_child_env
     mov rsi, rax
     mov rdi, r15

@@ -45,6 +45,7 @@ l_req:      resb PROVREQ_size
 l_auth:     resb AUTH_size
 l_note:     resb BUF_size
 l_tells:    resb 1
+l_told:     resb 1                  ; a refused tool was reported on stderr
 ag_spent:   resq 1                  ; the spending limit stopped a run
 ag_failure: resb STR_size           ; why the last run could not go on: nothing of it was saved
 l_hold:     resq 1                  ; the session is held for the run
@@ -1904,6 +1905,15 @@ PRIV launch
     LSTR rsi, rdx, "Request aborted"
     jmp .error
 .refused:
+    cmp byte [l_told], 0
+    jne .refusal
+    mov byte [l_told], 1
+    mov rdi, [ag_args]
+    call args_interactive
+    test eax, eax
+    jnz .refusal                    ; the terminal shows the result
+    ERRLN "Typo did not run `%s`: the assembly build cannot enforce a permission mode, permissions.json or hooks yet. To allow it, use --permission-mode unrestricted without them.", qword [r12 + CALL.tc + TOOLCALL.name + STR.ptr], qword [r12 + CALL.tc + TOOLCALL.name + STR.len]
+.refusal:
     LSTR rsi, rdx, "Tools are disabled: the assembly build cannot enforce a permission mode, permissions.json or hooks yet. Without them, --permission-mode unrestricted allows tools."
     jmp .error
 .unknown:
@@ -2260,6 +2270,10 @@ FUNC agent_prompt
     jne .busy
     cmp qword [ag_model], 0
     je .no_model
+    mov rdi, [ag_args]
+    call cfg_spend_limit
+    test eax, eax
+    jnz .limited
     call sess_hold
     test rax, rax
     js .out
@@ -2322,6 +2336,9 @@ FUNC agent_prompt
     LEAVE
 .busy:
     ERRF "Agent is already processing a prompt. Use steer() or followUp() to queue messages, or wait for completion."
+    LEAVE
+.limited:
+    ERRF "The assembly build cannot enforce a spending limit yet, so nothing was sent. To go on without a limit, start Typo with --spend-limit off."
     LEAVE
 .no_model:
     ERRF "%s", qword [ag_model_error + STR.ptr], qword [ag_model_error + STR.len]

@@ -371,73 +371,33 @@ PRIV last_message
     mov rax, r12
     LEAVE
 
-; unreachable: the words the chat uses when curl could not connect, else the error as it
-; is; json mode keeps the provider's words.  in rdi = the assistant message, esi = json
+; explain: why a reply failed, in the chat's words; json mode keeps the provider's.
+; in  rdi = the assistant message, esi = 1 in json mode
 PRIV explain
-    ENTER 32
+    ENTER
     mov r12, rdi
-    mov [L(0)], rsi
-    JSTR r12, "errorMessage"
-    test rax, rax
-    jz .reason
-    test rdx, rdx
-    jz .reason
-    mov r13, rax
-    mov r14, rdx
-    cmp qword [L(0)], 0
-    jne .plain
-    mov rdi, rax
-    mov rsi, rdx
-    LSTR rdx, rcx, "curl: (7) "
-    call str_starts
-    test eax, eax
-    jnz .connect
-    mov rdi, r13
-    mov rsi, r14
-    LSTR rdx, rcx, "curl: (6) "
-    call str_starts
+    test esi, esi
+    jnz .plain
+    JSTR r12, "stopReason"
+    STREQ rax, rdx, "error"
+    jz .plain
+    mov qword [o_line + BUF.len], 0
+    lea rdi, [o_line]
+    mov rsi, r12
+    call ag_plain_error
     test eax, eax
     jz .plain
-.connect:
-    mov rdi, [ag_model]
-    test rdi, rdi
-    jz .plain
-    JSTR [ag_model], "baseUrl"
-    test rax, rax
-    jz .plain
-    ; host:port between "://" and the next slash
-    mov r15, rax
-    mov rbx, rdx
-    mov rdi, rax
-    mov rsi, rdx
-    LSTR rdx, rcx, "://"
-    call str_find
-    test rax, rax
-    js .plain
-    add rax, 3
-    add r15, rax
-    sub rbx, rax
-    mov rdi, r15
-    mov rsi, rbx
-    mov dl, '/'
-    call str_find_byte
-    test rax, rax
-    js .host
-    mov rbx, rax
-.host:
-    JSTR r12, "provider"
-    mov r13, rax
-    mov r14, rdx
-    ERRLN "Could not reach %s (%s). Start it, or change its address in /provider.", r13, r14, r15, rbx
+    ERRLN "%s", qword [o_line + BUF.ptr], qword [o_line + BUF.len]
     LEAVE
 .plain:
-    ERRLN "%s", r13, r14
+    JSTR r12, "errorMessage"
+    test rdx, rdx
+    jz .reason
+    ERRLN "%s", rax, rdx
     LEAVE
 .reason:
     JSTR r12, "stopReason"
-    mov r13, rax
-    mov r14, rdx
-    ERRLN "Request %s", r13, r14
+    ERRLN "Request %s", rax, rdx
     LEAVE
 
 ; print_text: the text blocks of a reply, one per line.  in rdi = message; out eax = count

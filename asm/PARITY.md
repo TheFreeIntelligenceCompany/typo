@@ -63,8 +63,8 @@ Tests are named as `make test` prints them.
 | `--auto-hot-reload` | open | parsed as in the Rust version, without effect yet |
 | `--allow-self-exec` | open | parsed as in the Rust version, without effect yet |
 | `--hot-reload-policy` | open | parsed as in the Rust version, without effect yet |
-| `--spend-limit` | open | parsed as in the Rust version, without effect yet |
-| `--permission-mode` | open | `unrestricted` works; the others refuse every tool until the policy module exists (`turns:unenforceable_rules_stop_the_tools`) |
+| `--spend-limit` | open | parsed as in the Rust version; a limit refuses every prompt with an error, `off` works (`limits:spending_limit_is_not_ignored`) |
+| `--permission-mode` | open | `unrestricted` works; the others refuse every tool until the policy module exists (`turns:unenforceable_rules_stop_the_tools`, `limits:modes_that_cannot_be_read_stop_the_tools`) |
 | `--reload-handoff` | open | parsed as in the Rust version, without effect yet |
 | `--verbose` | open | parsed as in the Rust version, without effect yet |
 | `--offline` | open | accepted; nothing in this build goes online on its own yet |
@@ -306,8 +306,8 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | `ls` | done | `tools:ls` |
-| `find` | done | `tools:find` |
-| `grep` | done | `tools:grep` |
+| `find` | done | `tools:find`, `tools:nul_in_a_search` |
+| `grep` | done | `tools:grep`, `tools:nul_in_a_search` |
 | `read` | done | `tools:read`, `tools:read_ranges`, `chat:chat_and_tools`; pictures: row images |
 | `write` | done | `tools:write`, `chat:chat_and_tools` |
 | `edit` | done | `tools:edit`, `tools:edit_random`, `chat:chat_and_tools` |
@@ -402,10 +402,10 @@ Tests are named as `make test` prints them.
 | `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `clone` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `export_html` | open |  |
-| `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
+| `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command`, `saving:rpc_says_what_was_not_saved`, `limits:nul_in_an_rpc_command` |
 | `abort_bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
 | `get_entries` | done | `turns:rpc_answers_without_a_server` |
-| `get_tree` | done | `turns:rpc_answers_without_a_server` |
+| `get_tree` | done | `tree:shapes`, `tree:labels`, `tree:random_trees`, `tree:deep_branch` |
 | `get_commands` | open | answers an empty list |
 | `get_fork_messages` | done | `turns:rpc_answers_without_a_server` |
 | `get_available_thinking_levels` | done | `turns:rpc_answers_without_a_server` |
@@ -1136,12 +1136,12 @@ Tests are named as `make test` prints them.
 | `outputPad` | open |  |
 | `packages` | open |  |
 | `permissionClassifierThreshold` | open |  |
-| `permissionMode` | open | not enforced: every tool is refused when it is set to a limit (`turns:unenforceable_rules_stop_the_tools`) |
+| `permissionMode` | open | not enforced: every tool is refused when it is set to a limit or cannot be read (`turns:unenforceable_rules_stop_the_tools`, `limits:modes_that_cannot_be_read_stop_the_tools`) |
 | `reserveTokens` | open |  |
 | `retry` | open | read; no request is retried yet |
 | `scope` | open |  |
 | `serviceTier` | open |  |
-| `sessionSpendLimit` | open |  |
+| `sessionSpendLimit` | open | a limit refuses every prompt with an error (`limits:spending_limit_is_not_ignored`) |
 | `shellCommandPrefix` | done | `tools:bash_settings` |
 | `shellPath` | done | `tools:bash_settings` |
 | `showResponseStats` | open |  |
@@ -1167,7 +1167,7 @@ Tests are named as `make test` prints them.
 | 3: Spending limit reached (-p and --mode json) | open |  |
 | 129: Terminated by SIGHUP | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 | 130: Terminated by SIGINT | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
-| 143: Terminated by SIGTERM | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
+| 143: Terminated by SIGTERM | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode`, `saving:signal_records_a_shell_command` |
 
 ## Other platforms
 

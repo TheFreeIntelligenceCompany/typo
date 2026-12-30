@@ -67,7 +67,7 @@ Growable buffers (`buf_*`) double with `mremap`. There is no general free().
 | `src/sys.asm` | checked read/write, files, atomic replace, flock, time |
 | `src/mem.asm` | arenas, growable buffers |
 | `src/str.asm` | compare, search (SSE2), number conversion, UTF-8, paths |
-| `src/json.asm` | parser to a compact node tree, accessors, writer that preserves key order and number text |
+| `src/json.asm` | parser to a compact node tree, accessors, writer that preserves key order |
 | `src/proc.asm` | spawn, pipes, process groups, reaping, signalfd |
 | `src/loop.asm` | one `epoll` loop with callbacks and timers |
 
@@ -114,10 +114,15 @@ for each one, so the program always links. A module replaces its own entries.
 - `build/catalog.inc`, made with `awk`, says where each provider's models start in the
   catalog. Only the providers in use are parsed; `shipped` asks for a name without parsing.
 - Until the policy module exists, a permission mode, `permissions.json` or `hooks` refuses
-  every tool (`permission` in `src/agent.asm`).
-- Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; numbers
-  keep their text and are only reformatted by `buf_num` and `buf_f64*`; `str_to_f64` is
-  exact for up to 19 digits and exponents within 27, and may be off by one bit beyond.
+  every tool (`permission` in `src/agent.asm`), and so does a settings file that cannot be read
+  or whose mode is unknown (`cfg_mode_problem`). Until requests are priced, a spending limit
+  refuses every prompt (`cfg_spend_limit`). A limit is never dropped in silence.
+- One process works in a session at a time: a run or a shell command takes `sess_hold` and ends
+  with `sess_unhold`. An entry that cannot be saved ends the run with the error in `ag_failure`.
+- Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; the
+  writers take any depth. Nodes keep the text of a number; the writers lay it out as the Rust
+  version does (`buf_num`), which drops digits that do not fit. `str_to_f64` can be off by one
+  bit, as its comment says.
 
 ## Parity ledger
 

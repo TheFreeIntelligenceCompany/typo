@@ -118,6 +118,10 @@ API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = 
                                     ; pattern. out rax = model node or 0
 API cfg_models_error             ; out rax, rdx = why models.json was not used, or 0, 0
 API cfg_model_level              ; out rax, rdx = level written with the chosen model or 0, 0
+API cfg_provider_name            ; in rdi, rsi = id. out rax, rdx = name in models.json or 0, 0
+API cfg_mode_problem             ; out rax = -E_MSG when a settings file may limit the tools
+                                    ; but cannot be understood, else 0
+API cfg_spend_limit              ; in rdi = ARGS*. out rax = 1 when a spending limit is set
 API cfg_model_note               ; out rax, rdx = why a continued session has another model
                                     ; or 0, 0 (told in the terminal only)
 API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest

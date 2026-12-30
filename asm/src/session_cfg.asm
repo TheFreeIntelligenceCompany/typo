@@ -12,6 +12,9 @@ c_merged:   resq 1                  ; what cfg_settings answers
 c_trusted:  resq 1
 c_cwd:      resb STR_size           ; canonical project folder
 c_agent:    resb STR_size
+c_warned:   resb BUF_size           ; the warnings about broken files that were printed
+c_problem:  resb STR_size           ; settings.json whose permissionMode cannot be known, or 0
+c_unknown:  resq 1                  ; 1 = the file could not be read, 0 = the mode is not text
 
 section .rodata
 %macro NAME 1
@@ -297,22 +300,101 @@ FUNC scfg_settings_of
 .out:
     LEAVE
 
-; runtime_settings: a broken file is warned about and read as empty.
+; runtime_settings: a broken file is warned about, once, and read as empty. A file that may
+; have limited the tools and does not say how is kept for cfg_mode_problem.
 ; in  rsi, rdx = folder     out rax = object
 PRIV runtime_settings
-    push rbx
+    ENTER
+    mov r13, rsi
+    mov r14, rdx
     lea rdi, [arena_cfg]
     call scfg_settings_of
+    mov rbx, rax
+    xor r15d, r15d
     test rax, rax
-    jns .out
+    jns .mode
     mov rdi, rax
     call err_text
-    mov rcx, rax
-    ERRLN "Warning: Invalid settings file %s", rcx, rdx
+    mov r12, rax
+    mov rbx, rdx
+    mov rdi, [c_warned + BUF.ptr]
+    mov rsi, [c_warned + BUF.len]
+    mov rdx, r12
+    mov rcx, rbx
+    call str_find
+    test rax, rax
+    jns .warned
+    lea rdi, [c_warned]
+    mov rsi, r12
+    mov rdx, rbx
+    call buf_append
+    ERRLN "Warning: Invalid settings file %s", r12, rbx
+.warned:
     lea rdi, [arena_cfg]
     call json_new_obj
+    mov rbx, rax
+    mov r15d, 1
+    jmp .problem
+.mode:
+    JGET rbx, "permissionMode"
+    mov rdi, rax
+    call json_type
+    test eax, eax
+    jz .out
+    cmp eax, JT_STR
+    je .out
+.problem:
+    cmp qword [c_problem + STR.ptr], 0
+    jne .out                        ; the global file comes first
+    lea rdi, [arena_cfg]
+    mov rsi, r13
+    mov rdx, r14
+    LSTR rcx, r8, "settings.json"
+    call path_join
+    mov [c_problem + STR.ptr], rax
+    mov [c_problem + STR.len], rdx
+    mov [c_unknown], r15
 .out:
-    pop rbx
+    mov rax, rbx
+    LEAVE
+
+; cfg_mode_problem: the settings file that may have limited the tools but cannot be understood.
+; out rax = -E_MSG with a sentence about it, 0 when there is none
+FUNC cfg_mode_problem
+    xor eax, eax
+    cmp qword [c_problem + STR.ptr], 0
+    je .out
+    sub rsp, 8
+    LSTR rcx, r8, 'has a "permissionMode" that is not text'
+    cmp qword [c_unknown], 0
+    je .say
+    LSTR rcx, r8, "could not be read"
+.say:
+    ERRF "%s %s, so Typo refuses every tool until it is fixed.", qword [c_problem + STR.ptr], qword [c_problem + STR.len], rcx, r8
+    add rsp, 8
+.out:
+    ret
+
+; cfg_spend_limit: is a spending limit set?  in rdi = ARGS*
+; out rax = 0 no; 1 yes, or a value that cannot be read as an amount
+FUNC cfg_spend_limit
+    sub rsp, 8
+    mov rsi, [rdi + ARGS.spend_limit + STR.len]
+    mov rdi, [rdi + ARGS.spend_limit + STR.ptr]
+    test rdi, rdi
+    jz .setting
+    call args_spend_limit
+    jmp .judge
+.setting:
+    call cfg_settings
+    JGET rax, "sessionSpendLimit"
+    mov rdi, rax
+    call spend_value
+.judge:
+    test rax, rax
+    setnz al
+    movzx eax, al
+    add rsp, 8
     ret
 
 ; merge_objects: in  rdi = base object, rsi = overrides (both in arena_cfg)
@@ -1061,6 +1143,7 @@ FUNC cfg_load
     mov qword [c_project], 0
     mov qword [c_merged], 0
     mov qword [c_trusted], 0
+    mov qword [c_problem + STR.ptr], 0
     lea rdi, [arena_cfg]
     call arena_reset
     call smod_reset

@@ -1,8 +1,9 @@
 """The JSON parser and writer, checked with Python's json and with the Rust executable."""
 import json
 import random
+import re
 
-from support import same
+from support import TYPO, same
 
 
 def rust_errors(case, lines):
@@ -99,6 +100,10 @@ def random_value_key():
     return "".join(random.choice("abcé漢😀\"\\\n") for _ in range(random.randint(0, 5)))
 
 
+def nearest(digits):
+    return int(digits) if len(digits) < 17 else float(digits)
+
+
 def test_round_trip(case):
     """Random nested values with every kind of character survive compact, pretty and clone."""
     random.seed(21)
@@ -106,10 +111,11 @@ def test_round_trip(case):
     lines = [json.dumps(v, ensure_ascii=i % 2 == 0, indent=None) for i, v in enumerate(values)]
     out = case.core("json-lines", input="\n".join(lines) + "\n").out.decode().split("\n")
     for value, line in zip(values, out):
-        same(json.loads(line), value, "value")
+        # a double of 17 digits can be written as a whole number, which Python reads exactly
+        same(json.loads(line, parse_int=nearest), json.loads(json.dumps(value), parse_int=nearest), "value")
     whole = json.dumps(values, indent=3)
     for command in ("json", "json-pretty", "json-clone"):
-        same(json.loads(case.core(command, input=whole).out), values, command)
+        same(json.loads(case.core(command, input=whole).out, parse_int=nearest), json.loads(whole, parse_int=nearest), command)
 
 
 def test_same_text_as_rust(case):
@@ -117,7 +123,7 @@ def test_same_text_as_rust(case):
     random.seed(22)
     ids = [random_value() for _ in range(400)]
 
-    def plain(value):  # numbers keep their text here but are reformatted by Rust: see numbers
+    def plain(value):  # see test_numbers_as_rust
         if isinstance(value, float) or isinstance(value, int) and not isinstance(value, bool):
             return 7
         if isinstance(value, list):
@@ -143,9 +149,28 @@ def test_pretty_layout(case):
     same(case.core("json-pretty", input=json.dumps(value)).out.decode(), json.dumps(value, indent=2), "pretty")
 
 
-def test_number_text_is_kept(case):
-    text = b"[1.50,1e3,-0,123456789012345678901234567890,0.1e-7,1E+2]"
-    same(case.core("json", input=text).out, text, "numbers")
+def test_numbers_as_rust(case):
+    """Numbers are laid out as the Rust version does, which drops digits that do not fit."""
+    random.seed(23)
+    numbers = """0 -0 0.0 -0.00 0e5 0E-5 1 -1 1.0 1.50 1e3 1e5 1E+2 -1e5 1e-3 1e-7 0.1e-7 1e-17 1e-18 12e-18 1e16
+        10e18 100e17 100e18 1e21 1000e-3 -2.50e1 0.000001234e3 1.5e300 5e-324 1e400 1e-400 1e99999999999999999999
+        1e-99999999999999 9007199254740993 9223372036854775807 9223372036854775808 18446744073709551615
+        18446744073709551616 99999999999999999999 123456789012345678901234567890 1234567890123456789e2
+        3.141592653589793238462643 0.1234567890123456789012 1.000000000000000000000""".split()
+    for _ in range(1000):
+        whole = str(random.randrange(10 ** random.randint(1, 24)))
+        part = random.choice(["", "." + str(random.randrange(10 ** random.randint(1, 24)))])
+        power = random.choice(["", "", random.choice("eE") + random.choice(["", "+", "-"]) + str(random.randrange(30))])
+        numbers.append(random.choice(["", "-"]) + whole + part + power)
+    lines = "".join(f'{{"type":"nope","id":{number}}}\n' for number in numbers)
+    rpc = ("--mode", "rpc", "--no-session", "--offline")
+    want, echoed = (re.findall(r'"id":([^,]+),"command":"nope"', done.out.decode())
+                    for done in (case.rust(*rpc, input=lines), case.run(TYPO, *rpc, input=lines)))
+    same(len(want), len(numbers), "answers")
+    same(echoed, want, "ids in RPC answers")
+    got = json.loads(re.sub(r"([^\[\],]+)", r'"\1"', case.core("json", input=f"[{','.join(numbers)}]").out.decode()))
+    for number, expected, written in zip(numbers, want, got):
+        same(written, expected, number)
 
 
 def test_truncated(case):

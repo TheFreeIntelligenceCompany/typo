@@ -4,7 +4,7 @@
 ; user_bash.rs, events.rs.
 %include "inc/typo.inc"
 %include "src/tui.inc"
-API ag_failure
+API ag_failure, ag_plain_error
 
 SHELL_KEEP  equ 50 * 1024
 LIST_ROWS   equ 5
@@ -643,6 +643,26 @@ FUNC tui_on_event
     IS "aborted"
     jz .done
 .error:
+    mov qword [work + BUF.len], 0
+    lea rdi, [work]
+    mov rsi, r12
+    call ag_plain_error
+    test eax, eax
+    jz .raw_error
+    mov rdi, [work + BUF.ptr]
+    mov rsi, [work + BUF.len]
+    LSTR rdx, rcx, "Could not reach "
+    call str_starts
+    test eax, eax
+    jz .worded
+    lea rdi, [work]
+    LSTR rsi, rdx, {" Press ", 0xe2, 0x86, 0x91, " to send your message again."}
+    call buf_append
+.worded:
+    mov rax, [work + BUF.ptr]
+    mov rdx, [work + BUF.len]
+    jmp .say
+.raw_error:
     JSTR r12, "errorMessage"
     test rax, rax
     jnz .say

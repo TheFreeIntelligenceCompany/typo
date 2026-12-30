@@ -8,6 +8,7 @@
 ;   tui_cmds.asm    submitting, slash commands, "!" commands, agent events
 %include "inc/typo.inc"
 %include "src/tui.inc"
+API ag_rules_note
 
 TCGETS     equ 0x5401
 TCSETS     equ 0x5402
@@ -737,6 +738,12 @@ FUNC tui_run
     mov rsi, [tmp + BUF.len]
     call tui_notice
 .no_problem:
+    mov rdi, [ag_rules_note + STR.ptr]
+    mov rsi, [ag_rules_note + STR.len]
+    test rdi, rdi
+    jz .model_note
+    call tui_notice
+.model_note:
     call cfg_model_note
     test rax, rax
     jz .history

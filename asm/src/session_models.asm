@@ -3632,6 +3632,25 @@ PRIV login_help
     add rsp, 8
     ret
 
+; cfg_provider_name: the name models.json gives a provider.
+; in  rdi, rsi = provider id        out rax, rdx = name; 0, 0 when it gives none
+FUNC cfg_provider_name
+    push rdi
+    push rsi
+    sub rsp, 8
+    JGET [m_config], "providers"
+    mov rdi, rax
+    mov rsi, [rsp + 16]
+    mov rdx, [rsp + 8]
+    add rsp, 24
+    sub rsp, 8
+    call json_get
+    mov rdi, rax
+    LSTR rsi, rdx, "name"
+    call json_get_str
+    add rsp, 8
+    ret
+
 ; cfg_models_error: why models.json could not be used.  out rax, rdx = text; 0, 0 when it could
 FUNC cfg_models_error
     sub rsp, 8

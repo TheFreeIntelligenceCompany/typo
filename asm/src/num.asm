@@ -178,8 +178,8 @@ FUNC num_f64
 ; str_to_f64: parse a whole text as Rust's `str::parse::<f64>` does: optional sign, digits
 ; with an optional point and exponent, or inf / infinity / nan in any case.
 ; in  rdi, rsi = text       out eax = 1 and xmm0 = value; eax = 0 when malformed
-; Exact for up to 19 significant digits and |exponent| <= 27. Beyond that the 80-bit
-; result can differ from the correctly rounded one in the last bit.
+; Worked out in 80 bits and rounded again to 64, so a decimal next to the middle of two values
+; (about one in 30000 with 16 digits) can give the neighbour of the correctly rounded one.
 FUNC str_to_f64
     ENTER 16
     mov r12, rdi
@@ -349,7 +349,7 @@ FUNC str_to_f64
     xor eax, eax
     LEAVE
 
-; f64_parts: shortest decimal that reads back as the same value (Grisu2, as in the Rust
+; f64_parts: a short decimal that reads back as the same value (Grisu2, as in the Rust
 ; JSON library). in xmm0 = finite value
 ; out rax = mantissa, rdx = exponent, ecx = 1 when negative
 FUNC f64_parts
@@ -574,6 +574,249 @@ FUNC f64_parts
     mov rcx, [.neg]
     LEAVE
 
+; ---- big numbers of BIG quadwords, least first; the state of f64_shortest needs 1081 bits
+BIG equ 18
+
+; big_mul10: rdi = number
+PRIV big_mul10
+    xor ecx, ecx
+    xor r8d, r8d                    ; carry
+    mov r9d, 10
+.word:
+    mov rax, [rdi + rcx * 8]
+    mul r9
+    add rax, r8
+    adc rdx, 0
+    mov [rdi + rcx * 8], rax
+    mov r8, rdx
+    inc ecx
+    cmp ecx, BIG
+    jb .word
+    ret
+
+; big_set: rdi = number, set to rsi shifted left by edx bits
+PRIV big_set
+    mov r8, rdi
+    mov r9d, edx
+    xor eax, eax
+    mov ecx, BIG
+    rep stosq
+    mov ecx, r9d
+    shr r9d, 6
+    mov rax, rsi
+    xor edx, edx
+    and ecx, 63
+    shld rdx, rax, cl
+    shl rax, cl
+    mov [r8 + r9 * 8], rax
+    test rdx, rdx
+    jz .out
+    mov [r8 + r9 * 8 + 8], rdx
+.out:
+    ret
+
+; big_cmp: compare rdi with rsi       out the flags of an unsigned comparison
+PRIV big_cmp
+    mov ecx, BIG
+.word:
+    dec ecx
+    jz .last
+    mov rax, [rdi + rcx * 8]
+    cmp rax, [rsi + rcx * 8]
+    je .word
+    ret
+.last:
+    mov rax, [rdi]
+    cmp rax, [rsi]
+    ret
+
+; big_add: rdi = rsi + rdx
+PRIV big_add
+    xor r8d, r8d
+    xor ecx, ecx                    ; index; its loop keeps the carry flag
+    mov r9d, BIG
+.word:
+    mov rax, [rsi + rcx * 8]
+    adc rax, [rdx + rcx * 8]
+    mov [rdi + rcx * 8], rax
+    inc ecx
+    dec r9d
+    jnz .word
+    ret
+
+; big_sub: rdi -= rsi
+PRIV big_sub
+    xor ecx, ecx
+    mov r9d, BIG
+.word:
+    mov rax, [rsi + rcx * 8]
+    sbb [rdi + rcx * 8], rax
+    inc ecx
+    dec r9d
+    jnz .word
+    ret
+
+; f64_shortest: the shortest decimal that reads back as the same value and, of those, the
+; closest to it, by exact arithmetic (Steele and White). f64_parts is faster, but its last
+; digit can be another one that also reads back.
+; in xmm0 = finite value
+; out rax = mantissa, rdx = exponent, ecx = 1 when negative
+FUNC f64_shortest
+    ENTER 5 * BIG * 8 + 16
+    %define .r    L(0)                  ; value = r / s * 10^k
+    %define .s    L(BIG * 8)
+    %define .up   L(2 * BIG * 8)        ; half the distance to the next value, over s
+    %define .down L(3 * BIG * 8)        ; and to the one before
+    %define .t    L(4 * BIG * 8)
+    %define .neg  L(5 * BIG * 8)
+    movq rax, xmm0
+    mov rcx, rax
+    shr rcx, 63
+    mov [.neg], rcx
+    mov rbx, rax
+    shr rax, 52
+    and eax, 0x7ff
+    mov rcx, 0xfffffffffffff
+    and rbx, rcx                    ; the significand
+    xor r15d, r15d                  ; 1 = the value before is half as far
+    test eax, eax
+    jz .tiny
+    test rbx, rbx
+    jnz .normal
+    cmp eax, 1
+    seta r15b
+.normal:
+    bts rbx, 52
+    jmp .scaled
+.tiny:
+    test rbx, rbx
+    jz .zero
+    mov eax, 1
+.scaled:
+    lea r14d, [rax - 1075]          ; the power of two
+    mov r12d, r14d
+    xor eax, eax
+    test r12d, r12d
+    cmovs r12d, eax                 ; for r and the distances
+    mov r13d, r14d
+    neg r13d
+    cmovs r13d, eax                 ; for s
+    lea rdi, [.r]
+    mov rsi, rbx
+    lea edx, [r12 + r15 + 1]
+    call big_set
+    lea rdi, [.s]
+    mov esi, 1
+    lea edx, [r13 + r15 + 1]
+    call big_set
+    lea rdi, [.up]
+    mov esi, 1
+    lea edx, [r12 + r15]
+    call big_set
+    lea rdi, [.down]
+    mov esi, 1
+    mov edx, r12d
+    call big_set
+    and ebx, 1                      ; an even one also owns the ends of its range
+    xor r14d, r14d                  ; k
+.larger:
+    call .reaches
+    jz .smaller
+    lea rdi, [.s]
+    call big_mul10
+    inc r14
+    jmp .larger
+.smaller:
+    call .times10
+    call .reaches
+    jnz .first
+    dec r14
+    jmp .smaller
+.first:
+    xor r12d, r12d                  ; the digits
+.digit:
+    lea r12, [r12 + r12 * 4]
+    add r12, r12
+    dec r14
+.subtract:
+    lea rdi, [.r]
+    lea rsi, [.s]
+    call big_cmp
+    jb .rest
+    lea rdi, [.r]
+    lea rsi, [.s]
+    call big_sub
+    inc r12
+    jmp .subtract
+.rest:
+    lea rdi, [.r]                   ; may it end here?
+    lea rsi, [.down]
+    call big_cmp
+    setb r13b
+    sete cl
+    test ebx, ebx
+    jnz .odd
+    or r13b, cl
+.odd:
+    call .reaches
+    jnz .above
+    test r13b, r13b
+    jnz .done
+    call .times10
+    jmp .digit
+.above:
+    test r13b, r13b
+    jz .round_up
+    lea rdi, [.t]                   ; both ends fit: the closer one
+    lea rsi, [.r]
+    lea rdx, [.r]
+    call big_add
+    lea rdi, [.t]
+    lea rsi, [.s]
+    call big_cmp
+    jb .done
+.round_up:
+    inc r12
+.done:
+    mov rax, r12
+    mov rdx, r14
+    mov rcx, [.neg]
+    LEAVE
+.zero:
+    xor eax, eax
+    xor edx, edx
+    mov rcx, [.neg]
+    LEAVE
+; r + up reaches s?  out ZF clear when it does
+.reaches:
+    sub rsp, 8
+    lea rdi, [.t]
+    lea rsi, [.r]
+    lea rdx, [.up]
+    call big_add
+    lea rdi, [.t]
+    lea rsi, [.s]
+    call big_cmp
+    seta al
+    sete cl
+    test ebx, ebx
+    jnz .judge
+    or al, cl
+.judge:
+    test al, al
+    lea rsp, [rsp + 8]
+    ret
+.times10:
+    sub rsp, 8
+    lea rdi, [.r]
+    call big_mul10
+    lea rdi, [.up]
+    call big_mul10
+    lea rdi, [.down]
+    call big_mul10
+    add rsp, 8
+    ret
+
 ; buf_num: append a decimal as the Rust JSON library prints it: plain digits when they are
 ; short enough, else scientific notation.
 ; in  rdi = BUF*, rsi = mantissa, rdx = exponent, ecx = 1 when negative
@@ -725,7 +968,7 @@ FUNC buf_f64
     and ecx, 0x7ff
     cmp ecx, 0x7ff
     je .special
-    call f64_parts
+    call f64_shortest
     mov r12, rax
     mov r13, rdx
     test ecx, ecx

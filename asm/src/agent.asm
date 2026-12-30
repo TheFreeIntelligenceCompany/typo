@@ -37,6 +37,8 @@ ag_all_steer:   resb 1
 ag_all_follow:  resb 1
 ag_auto_compact: resb 1
 ag_auto_retry:  resb 1
+alignb 8
+ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
 ag_refuse:      resb 1              ; a permission mode is asked for that cannot be enforced
 ag_policy:      resb 1              ; policy_check exists and is to be asked
 
@@ -609,9 +611,13 @@ FUNC agent_session_changed
     mov rdx, r13
     call cfg_load
     test rax, rax
-    jns .same_folder
+    jns .reloaded
     mov rdi, rax
     call err_report
+.reloaded:
+    call load_session
+    call permission                 ; its settings and rules are others
+    LEAVE
 .same_folder:
     call load_session
     LEAVE
@@ -980,16 +986,47 @@ PRIV rules_file
 
 ; permission: can what the user asked for to limit the tools be enforced?  A mode other than
 ; unrestricted, permissions.json and hooks need the policy module; without it no tool runs.
+; ag_rules_note = what to tell the user about it, or 0.
 PRIV permission
     ENTER
+    mov byte [ag_refuse], 0
+    mov byte [ag_policy], 0
     mov r12, [ag_args]
     mov r13, [r12 + ARGS.permission_mode + STR.ptr]
     mov r14, [r12 + ARGS.permission_mode + STR.len]
     test r13, r13
     jnz .have
+    call cfg_mode_problem
+    test rax, rax
+    jnz .unknown
     JSTR [ag_settings], "permissionMode"
+    test rdx, rdx
+    jz .have                        ; "" is no choice
     mov r13, rax
     mov r14, rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call args_permission_mode
+    test rax, rax
+    jnz .have
+    ERRF 'Warning: settings.json has an unknown "permissionMode" `%s`, so every tool is refused. Use unrestricted, ask, auto or read-only, then start Typo again.', r13, r14
+.unknown:
+    mov rdi, rax
+    call err_text
+    lea rdi, [arena_perm]
+    mov rsi, rax
+    call arena_dup
+    mov rbx, [ag_rules_note + STR.ptr]
+    mov [ag_rules_note + STR.ptr], rax
+    mov [ag_rules_note + STR.len], rdx
+    mov byte [ag_refuse], 1
+    test rbx, rbx
+    jnz .have                       ; said already
+    mov rdi, r12
+    call args_interactive
+    test eax, eax
+    jnz .have                       ; the terminal shows it
+    ERRLN "%s", qword [ag_rules_note + STR.ptr], qword [ag_rules_note + STR.len]
 .have:
     mov rdi, r12
     call policy_init

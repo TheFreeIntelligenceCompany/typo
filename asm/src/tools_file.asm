@@ -56,6 +56,20 @@ PRIV has_nul
     shr rax, 63
     ret
 
+; tool_nul: a program cannot be given text with a NUL byte: it would get the part before it.
+; in  rdi, rsi = text       out rax = 0 / -E_MSG
+FUNC tool_nul
+    sub rsp, 8
+    xor edx, edx
+    call str_find_byte
+    not rax
+    sar rax, 63                     ; 0 when there is none, else -1
+    jz .out
+    ERRF "nul byte found in provided data"
+.out:
+    add rsp, 8
+    ret
+
 ; tool_append_size: "12B", "1.5KB" or "2.0MB".  in rdi = BUF*, rsi = bytes
 FUNC tool_append_size
     push rbx

@@ -867,6 +867,21 @@ FUNC tool_search_start
     mov rdi, r13
     xor esi, esi
     call push_arg
+    JSTR [v_tool_search_start_args], "pattern"
+    mov rdi, rax
+    mov rsi, rdx
+    call tool_nul
+    test rax, rax
+    js .spawn_failed
+    test r14d, r14d
+    jnz .whole
+    JSTR [v_tool_search_start_args], "glob"
+    mov rdi, rax
+    mov rsi, rdx
+    call tool_nul
+    test rax, rax
+    js .spawn_failed
+.whole:
     lea rdi, [v_tool_search_start_spawn]
     mov esi, SPAWN_size
     call mem_zero
@@ -917,6 +932,7 @@ FUNC tool_search_start
     call err_text
     mov r13, rax
     mov r15, rdx
+    mov qword [v_tool_search_start_tmp + BUF.len], 0
     lea rdi, [v_tool_search_start_tmp]
     mov rsi, rax
     call buf_append

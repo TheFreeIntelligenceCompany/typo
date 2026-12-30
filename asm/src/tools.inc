@@ -34,7 +34,7 @@ OP_BASH   equ 3
 ; src/tools.asm
 API tool_text_result, tool_fs_error, tool_resolve, tool_read_path, tool_complete
 API tool_op_new, tool_op_finish, tool_cred_fd, tool_cred_path
-API tool_append_size
+API tool_append_size, tool_nul
 API tool_open_file, tool_setting, tool_settings_override, tool_first_op
 ; src/tools_file.asm
 API tool_read, tool_mutate_start, tool_mutate_cancel, tool_preview_edit, tool_unmark

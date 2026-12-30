@@ -1580,9 +1580,28 @@ PRIV write_root
 .null:
     LSTR rsi, rdx, "null"
     jmp .raw
-.number:
+.number:                            ; a short whole number stands as it is
     mov rsi, [rbx + JN.ptr]
     mov rdx, [rbx + JN.len]
+    cmp rdx, 19
+    ja .decimal
+    mov ecx, 1                      ; behind a sign
+.digit:
+    cmp rcx, rdx
+    jae .raw
+    mov al, [rsi + rcx]
+    inc ecx
+    sub al, '0'
+    cmp al, 10
+    jb .digit
+.decimal:                           ; the others are laid out as the Rust version does
+    mov rdi, rsi
+    mov rsi, rdx
+    call num_parts
+    mov rdi, r12
+    mov rsi, rax
+    call buf_num
+    jmp .after
 .raw:
     mov rdi, r12
     call buf_append

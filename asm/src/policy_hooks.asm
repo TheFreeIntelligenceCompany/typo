@@ -1313,12 +1313,10 @@ PRIV interpret
     jz .context
     mov r14, rax
     mov rbx, rdx
-    mov edi, HP_ALLOW
     STREQ r14, rbx, "allow"
-    jnz .decided
-    mov edi, HP_ASK
+    jnz .allows
     STREQ r14, rbx, "ask"
-    jnz .decided
+    jnz .asks
     STREQ r14, rbx, "deny"
     jz .context
     mov edi, HP_DENY
@@ -1334,6 +1332,11 @@ PRIV interpret
 .why:
     call block
     jmp .context
+.allows:
+    mov edi, HP_ALLOW
+    jmp .decided
+.asks:
+    mov edi, HP_ASK
 .decided:
     call permit
 .context:

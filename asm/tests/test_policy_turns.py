@@ -2,6 +2,7 @@
 Rust executable. The model is the real one of turns.py."""
 import json
 import os
+import time
 
 import turns
 from support import same
@@ -133,22 +134,23 @@ def box(screen):
 
 @whole
 def test_the_terminal_asks(case):
-    from test_chat import close
     from test_tui import keys
+    denied = []
     for side in turns.sides(case, settings={"permissionMode": "ask", "freeModeAtStartup": False}):
         pane, screen = open_dialog(case, side, turns.WRITE)
         for text in ("Create made.txt? (1 line)", "hello", "Ask me first is on: Typo asks before edits and commands.",
                      "→ Allow once", "Allow all file changes until you exit", "Deny", "Esc deny"):
             assert any(text in row for row in box(screen)), (side.name, text, screen)
-        assert "ask me first" in screen, screen
         keys(case, pane, "Escape")
-        case.wait_screen(pane, "denied it", PATIENCE)
-        case.wait_screen(pane, "❯ " + turns.WRITE)
+        # Rust words the block "You denied this"; here the block shows the result's text
+        case.wait_screen(pane, "denied this", PATIENCE)
+        case.wait_screen(pane, "ask me first", PATIENCE)
         results = turns.calls(side.session())
         assert not os.path.exists(f"{side.work}/made.txt"), side.name
         assert results[0][2] and results[0][3].startswith("The user denied this `write` call"), results
-        side.denied = results[0][3]
-        close(case, pane) if False else case.tmux("kill-session", "-t", pane)
+        denied.append(results[0][3])
+        case.tmux("kill-session", "-t", pane)
+    same(*denied, "what the model is told")
 
 
 @whole
@@ -156,8 +158,8 @@ def test_allowed_in_the_terminal(case):
     from test_tui import keys
     for side in turns.sides(case, settings={"permissionMode": "ask", "freeModeAtStartup": False}):
         pane, screen = open_dialog(case, side, turns.WRITE)
+        time.sleep(1.5)                 # an Enter right after the question opens is not taken
         keys(case, pane, "Down", "Enter")
-        import time
         end = time.monotonic() + PATIENCE
         while not os.path.exists(f"{side.work}/made.txt"):
             assert time.monotonic() < end, case.screen(pane)

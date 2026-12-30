@@ -4,9 +4,10 @@
 %include "src/tui.inc"
 
 API pol_dialog_add, pol_dialog_drop, pol_dialog_active, pol_dialog_render, pol_dialog_key
-API pol_gate_answer, agent_abort, pol
+API pol_gate_answer, agent_abort, pol, time_mono_ms
 
 MAX_ASKS equ 32
+EARLY_MS equ 500                ; an Enter this soon after the question opened is not meant for it
 
 struc ASK
     .id     resq 1
@@ -22,6 +23,8 @@ choice:   resq 1                ; 0 once, 1 for this run, 2 deny
 scroll:   resq 1                ; rows of the preview above the window
 cut:      resq 1                ; the preview did not fit
 shown:    resq 1                ; id the choice was set for
+opened:   resq 1                ; when that question was first drawn
+early:    resq 1                ; an Enter came too soon
 title:    resb BUF_size
 body:     resb BUF_size         ; preview, unwrapped
 rows_buf: resb BUF_size         ; preview, wrapped
@@ -137,6 +140,13 @@ FUNC pol_dialog_key
     add qword [scroll], 5
     jmp .redraw
 .enter:
+    mov rax, [asks + ASK.id]
+    cmp rax, [shown]
+    jne .too_soon
+    call time_mono_ms
+    sub rax, [opened]
+    cmp rax, EARLY_MS
+    jb .too_soon
     mov edi, 1
     cmp qword [choice], 0
     je .say
@@ -148,6 +158,9 @@ FUNC pol_dialog_key
 .say:
     call answer
     jmp .used
+.too_soon:
+    mov qword [early], 1
+    jmp .redraw
 .stop:
     ; stops the reply: the pending calls are refused by the abort
     call agent_abort
@@ -846,6 +859,9 @@ FUNC pol_dialog_render
     mov qword [scroll], 0
     mov qword [choice], 0
     mov qword [cut], 0
+    mov qword [early], 0
+    call time_mono_ms
+    mov [opened], rax
 .built:
     mov rdi, [asks + ASK.tc]
     call question
@@ -1033,6 +1049,13 @@ FUNC pol_dialog_render
     LSTR rsi, rdx, '"Allow all" can be taken back with /permissions forget.'
     mov rcx, [WIDTH]
     call row
+    cmp qword [early], 0
+    je .spaced
+    mov rdi, [OUT]
+    LSTR rsi, rdx, "This question just opened. Press Enter again to choose."
+    mov rcx, [WIDTH]
+    call row
+.spaced:
     call .blank
     ; a command that runs and cannot be seen whole is not approved by an early Enter
     cmp qword [cut], 1

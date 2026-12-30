@@ -1435,7 +1435,6 @@ PRIV compose_bottom
     mov rsi, [tui_cols]
     mov rdx, [tui_rows]
     call pol_dialog_render
-    call footer
     LEAVE
 .box:
     mov rax, [tui_rows]             ; three tenths of the screen, at least five rows

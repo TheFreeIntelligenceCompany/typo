@@ -757,7 +757,7 @@ fn unlisted_model(found: &crate::model_scope::CliModel) -> Option<String> {
     // TIMP's list is known to be incomplete: `--model` says nothing there either.
     (found.fallback_template.is_some() && found.provider != crate::timp::ID).then(|| {
         format!(
-            "Typo's model list for {0} does not have \"{1}\". The job will ask {0} for it as typed. Check the name with: typo --list-models {0}",
+            "Typo's model list for {0} does not have \"{1}\". The runs will ask {0} for it as typed. Check the name with: typo --list-models {0}",
             found.provider, found.id
         )
     })
@@ -765,7 +765,7 @@ fn unlisted_model(found: &crate::model_scope::CliModel) -> Option<String> {
 
 /// Refuse a model the job's own runs would refuse, found the way `--model` finds it there.
 /// One they only warn about, as a provider can have newer models than the list, is said here.
-fn check_model(model: &str, cwd: &Path) -> Result<Option<String>, Error> {
+pub(crate) fn check_model(model: &str, cwd: &Path) -> Result<Option<String>, Error> {
     let args = crate::Args::default();
     let mut resources = crate::resources::Resources::for_session(cwd, &args)?;
     crate::extensions::Extensions::prepare_providers(&mut resources, &args)?;

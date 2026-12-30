@@ -1151,5 +1151,8 @@ FUNC ag_sections
     mov rdx, [ag_cwd + STR.ptr]
     mov rcx, [ag_cwd + STR.len]
     call put
+    mov rdi, [p_arena]
+    mov rsi, [p_sections]
+    call mcp_section
     mov rax, [p_sections]
     LEAVE

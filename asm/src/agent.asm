@@ -43,6 +43,7 @@ perm_note:      resb BUF_size
 ag_rules_note:  resb STR_size           ; what to tell the user about that, or 0
 ag_refuse:      resb 1              ; every tool is refused (not set now that rules are enforced)
 ag_policy:      resb 1              ; tool calls go through policy_start
+ag_tools_dirty: resb 1              ; the declarations changed since the last system message
 
 section .rodata
 %macro NAME 1
@@ -896,6 +897,12 @@ PRIV warn_unknown
     call str_starts
     test eax, eax
     jnz .next
+    ; and the tools the MCP module adds itself
+    mov rdi, r15
+    mov rsi, [L(32)]
+    call mcp_tool_name
+    test eax, eax
+    jnz .next
     cmp qword [L(8)], 0
     je .first
     lea rdi, [L(0)]
@@ -1241,4 +1248,106 @@ FUNC agent_init
 .done:
     xor eax, eax
 .out:
+    LEAVE
+
+; agent_declare: add a tool declaration after agent_init (MCP servers that connected
+; late, tools loaded by tool_search).  in rdi = {name, description, parameters}, copied
+FUNC agent_declare
+    ENTER
+    mov rbx, rdi
+    cmp qword [ag_defs], 0
+    je .out
+    lea rdi, [arena_perm]
+    mov rsi, rbx
+    call json_clone
+    mov rdi, [ag_defs]
+    mov rsi, rax
+    call json_push
+    mov byte [ag_tools_dirty], 1
+.out:
+    LEAVE
+
+; agent_undeclare: remove a declaration by name.  in rdi, rsi = name
+FUNC agent_undeclare
+    ENTER
+    mov r12, rdi
+    mov r13, rsi
+    cmp qword [ag_defs], 0
+    je .out
+    mov byte [ag_tools_dirty], 1
+    lea rdi, [arena_perm]
+    call json_new_arr
+    mov r14, rax
+    mov rdi, [ag_defs]
+    call json_first
+    mov rbx, rax
+.next:
+    test rbx, rbx
+    jz .swap
+    mov r15, [rbx + JN.next]
+    JSTR rbx, "name"
+    mov rdi, rax
+    mov rsi, rdx
+    mov rdx, r12
+    mov rcx, r13
+    call str_eq
+    test eax, eax
+    jnz .drop
+    mov rdi, r14
+    mov rsi, rbx
+    call json_push
+.drop:
+    mov rbx, r15
+    jmp .next
+.swap:
+    mov [ag_defs], r14
+.out:
+    LEAVE
+
+; agent_permits: may a tool call that no run makes (typo mcp serve) be carried out, under
+; the permission settings these arguments give? The agent's own state is left as it was.
+; in  rdi = ARGS*, rsi = TOOLCALL*      out rax = 0 allowed, 1 it needs the user's
+; approval, 2 this build cannot enforce what was asked for, negative = refused (error)
+FUNC agent_permits
+    ENTER 64
+    mov r12, rsi
+    mov rax, [ag_args]
+    mov [L(0)], rax
+    mov rax, [ag_cwd + STR.ptr]
+    mov [L(8)], rax
+    mov rax, [ag_cwd + STR.len]
+    mov [L(16)], rax
+    mov rax, [ag_settings]
+    mov [L(24)], rax
+    movzx eax, word [ag_refuse]     ; ag_refuse and ag_policy
+    mov [L(32)], rax
+    mov [ag_args], rdi
+    mov rax, [r12 + TOOLCALL.cwd + STR.ptr]
+    mov [ag_cwd + STR.ptr], rax
+    mov rax, [r12 + TOOLCALL.cwd + STR.len]
+    mov [ag_cwd + STR.len], rax
+    call cfg_settings
+    mov [ag_settings], rax
+    call permission
+    mov ebx, 2
+    cmp byte [ag_refuse], 0
+    jne .restore
+    xor ebx, ebx
+    cmp byte [ag_policy], 0
+    je .restore
+    mov rdi, r12
+    call policy_check
+    mov rbx, rax
+.restore:
+    mov rax, [L(0)]
+    mov [ag_args], rax
+    mov rax, [L(8)]
+    mov [ag_cwd + STR.ptr], rax
+    mov rax, [L(16)]
+    mov [ag_cwd + STR.len], rax
+    mov rax, [L(24)]
+    mov [ag_settings], rax
+    mov eax, [L(32)]
+    mov [ag_refuse], ax
+    mov rax, rbx
     LEAVE

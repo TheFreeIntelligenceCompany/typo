@@ -1435,6 +1435,12 @@ PRIV next_turn
     mov rbx, [rbx + JN.next]
     jmp .input
 .ask:
+    cmp byte [ag_tools_dirty], 0     ; a tool was loaded or withdrawn during the run
+    je .cancelled
+    mov byte [ag_tools_dirty], 0
+    call system_update
+    JERR .failed
+.cancelled:
     call ct_cancel_notice
     test rax, rax
     jz .nudge
@@ -2527,6 +2533,7 @@ PRIV start_run
     mov rdi, rax
     call ag_emit
     call turn_start
+    mov byte [ag_tools_dirty], 0
     call system_update
     JERR .failed
     call cut_off_note

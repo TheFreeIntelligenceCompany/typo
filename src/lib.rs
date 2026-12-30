@@ -454,6 +454,7 @@ pub(crate) fn start_problems(agent: &agent::Agent) -> Vec<String> {
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| format!("hooks: {warning}")))
         .chain(mcp_config_errors(agent))
         .chain(settings)
+        .chain(agent.prompt_resources.coordinators.warnings())
         .chain(harnesses.unwrap_or_default())
         .collect()
 }

@@ -427,6 +427,13 @@ impl CoordinatorStore {
         }
     }
 
+    /// One line for each `coordinators.json` whose profiles were not loaded.
+    pub(crate) fn warnings(&self) -> impl Iterator<Item = String> + '_ {
+        self.diagnostics.iter().map(|(path, why)| {
+            format!("{} {why}, so its profiles were not loaded. Fix it and run /reload.", path.display())
+        })
+    }
+
     pub fn find(&self, name: &str) -> Option<&CoordinatorProfile> {
         let needle = name.trim().to_ascii_lowercase();
         self.profiles
@@ -760,11 +767,11 @@ fn check_model_available(
 }
 
 fn load_file(path: &Path, scope: &str) -> Result<(Option<String>, Vec<CoordinatorProfile>), String> {
-    let raw = fs::read_to_string(path).map_err(|e| format!("failed to read {}: {e}", path.display()))?;
+    let raw = fs::read_to_string(path).map_err(|e| format!("cannot be read ({e})"))?;
     if raw.trim().is_empty() {
         return Ok((None, Vec::new()));
     }
-    let parsed = json::parse(&raw).map_err(|e| format!("invalid JSON in {}: {e}", path.display()))?;
+    let parsed = json::parse(&raw).map_err(|e| format!("is not valid JSON ({e})"))?;
     let default_profile = non_empty_str(&parsed["defaultProfile"]);
     let mut profiles = Vec::new();
     if parsed["profiles"].is_array() {
@@ -800,6 +807,20 @@ fn parse_string_list(v: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_file_is_named_with_what_to_do() {
+        let dir = std::env::temp_dir().join(format!("typo-coordinators-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(COORDINATORS_FILE);
+        std::fs::write(&path, "{\"profiles\":[").unwrap();
+        let why = load_file(&path, "user").unwrap_err();
+        std::fs::remove_dir_all(&dir).ok();
+        let store = CoordinatorStore { diagnostics: vec![(path.clone(), why)], ..Default::default() };
+        let line = store.warnings().next().unwrap();
+        assert!(line.starts_with(&format!("{} is not valid JSON", path.display())), "{line}");
+        assert!(line.contains("were not loaded"), "{line}");
+    }
 
     #[test]
     fn starter_profile_has_planner_implementor_reviewer() {

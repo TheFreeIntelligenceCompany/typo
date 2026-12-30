@@ -375,6 +375,13 @@ fn open_manager(
                 .rows
                 .push(render_tab_bar(&tab_labels, active_tab, inner_w));
             modal.rows.push(String::new());
+            for warning in store.warnings() {
+                let warning = strip_ansi_and_controls(&warning, false);
+                for line in session_picker::wrap_with_hang(&warning, "", "", inner_w) {
+                    modal.rows.push(crate::canvas::warning(&line));
+                }
+                modal.rows.push(String::new());
+            }
 
             if is_new_tab {
                 modal.rows.push(crate::canvas::muted(

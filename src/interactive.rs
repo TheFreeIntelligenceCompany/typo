@@ -2422,10 +2422,10 @@ fn reload_notice(agent: &Agent) -> String {
         .and_then(|dir| crate::resources::config(&dir, "models.json"))
         .err()
         .map(|error| format!("models.json error: {error}\n"));
-    let keys_error = crate::resources::agent_dir()
-        .and_then(|dir| crate::keybinding_config::load(&dir))
-        .err()
-        .map(|error| printable(&format!("keybindings.json error (using defaults): {error}")) + "\n");
+    let keys_error: Vec<String> = match crate::resources::agent_dir().and_then(|dir| crate::keybinding_config::load(&dir)) {
+        Ok(keys) => crate::keybindings::problems(&keys),
+        Err(error) => vec![format!("keybindings.json error (using defaults): {error}")],
+    };
     let project = agent.settings.shell.cwd.join(".pi");
     let settings_errors = [crate::resources::agent_dir().ok(), agent.prompt_resources.project_files_trusted.then_some(project)]
         .into_iter()
@@ -2436,7 +2436,10 @@ fn reload_notice(agent: &Agent) -> String {
     let value_problems = settings::file_problems(&agent.settings.shell.cwd, agent.prompt_resources.project_files_trusted);
     #[cfg(not(any(unix, windows)))]
     let value_problems: Vec<String> = Vec::new();
-    let theme = crate::resources::agent_dir().ok().and_then(|dir| theme_warning(&dir, &agent.settings.theme_files));
+    let project_dir = agent.prompt_resources.project_files_trusted.then(|| agent.settings.shell.cwd.join(".pi"));
+    let theme = crate::resources::agent_dir()
+        .ok()
+        .and_then(|dir| theme_warning(&dir, project_dir.as_deref(), &agent.settings.theme_files));
     // The session keeps its permission mode over a reload, so say when the file now says otherwise.
     let mode = crate::resources::Resources::load(&agent.settings.shell.cwd, Some(agent.prompt_resources.trusted))
         .ok()
@@ -2445,9 +2448,9 @@ fn reload_notice(agent: &Agent) -> String {
         .missing_extensions
         .iter()
         .map(|path| format!("Extension path does not exist: {}\n", printable(&path.to_string_lossy())))
-        .chain(keys_error)
+        .chain(keys_error.iter().map(|line| printable(line) + "\n"))
         .chain(settings_errors)
-        .chain(value_problems.into_iter().chain(theme).chain(mode).map(|text| printable(&text) + "\n"))
+        .chain(value_problems.into_iter().chain(theme).chain(mode).chain(agent.prompt_resources.coordinators.warnings()).map(|text| printable(&text) + "\n"))
         .chain(crate::mcp_config_errors(agent).map(|text| printable(&text) + "\n"))
         .chain(models_error)
         .chain(agent.prompt_resources.hooks.warnings.iter().map(|warning| printable(&format!("hooks: {warning}")) + "\n"))
@@ -2474,13 +2477,22 @@ fn permission_mode_note(saved: &json::JsonValue, session: crate::permissions::Pe
     }
 }
 
-/// The user's `theme`, when no theme has that name.
-fn theme_warning(dir: &std::path::Path, theme_files: &crate::export::ThemeFiles) -> Option<String> {
-    let doc = crate::resources::config(dir, "settings.json").ok()?;
+/// The `theme` that wins, when no theme has that name. `project` is a trusted `.pi` folder.
+fn theme_warning(
+    dir: &std::path::Path,
+    project: Option<&std::path::Path>,
+    theme_files: &crate::export::ThemeFiles,
+) -> Option<String> {
+    let read = |dir| crate::resources::config(dir, "settings.json").ok();
+    let theirs = project.and_then(read).filter(|doc| !doc["theme"].is_null());
+    let (file, fix, doc) = match theirs {
+        Some(doc) => (".pi/settings.json", "Fix \"theme\" in that file.", doc),
+        None => ("settings.json", "Type /theme to pick one.", read(dir)?),
+    };
     let theme = doc["theme"].as_str()?;
     let custom = |name: &str| theme_files.contains_key(name) || dir.join("themes").join(format!("{name}.json")).is_file();
     (!theme_known(theme, custom)).then(|| {
-        format!("settings.json warning: unknown theme \"{}\" (falling back to default)", printable(theme))
+        format!("{file} warning: unknown theme \"{}\" (falling back to default). {fix}", printable(theme))
     })
 }
 
@@ -3929,7 +3941,22 @@ fn theme_problems(files: &crate::export::ThemeFiles) -> Vec<String> {
         .collect()
 }
 
-fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &crate::catalog::ProviderRegistrations, theme_files: &crate::export::ThemeFiles) -> Result<(), Error> {
+/// What to do about a `settings.json` that could not be used.
+fn settings_advice(path: &std::path::Path) -> &'static str {
+    if crate::resources::read_regular(path).is_ok() {
+        "It must be plain JSON, without comments or trailing commas."
+    } else {
+        "Check that it is a file you are allowed to read."
+    }
+}
+
+fn show_model_config_error(
+    fullscreen: bool,
+    asking: Option<&str>,
+    providers: &crate::catalog::ProviderRegistrations,
+    theme_files: &crate::export::ThemeFiles,
+    project: Option<&std::path::Path>,
+) -> Result<(), Error> {
     let dir = crate::resources::agent_dir()?;
     if let Ok(models) = crate::resources::config(&dir, "models.json") {
         for note in providers.unknown_apis(&models) {
@@ -3940,7 +3967,8 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
     // Why the file cannot be read, also when that already made the session ask.
     if let Err(error) = crate::resources::config(&dir, "settings.json") {
         let msg = printable(&format!(
-            "settings.json error (using defaults): {error}. It must be plain JSON, without comments or trailing commas."
+            "settings.json error (using defaults): {error}. {}",
+            settings_advice(&dir.join("settings.json"))
         ));
         if fullscreen {
             emit_notice(true, crate::canvas::warning(&msg));
@@ -3955,7 +3983,7 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
             eprintln!("{msg}");
         }
     }
-    if let Some(msg) = theme_warning(&dir, theme_files) {
+    if let Some(msg) = theme_warning(&dir, project, theme_files) {
         if fullscreen {
             emit_notice(true, crate::canvas::warning(&msg));
         } else {
@@ -3966,8 +3994,12 @@ fn show_model_config_error(fullscreen: bool, asking: Option<&str>, providers: &c
         let problem = crate::canvas::warning(&printable(&problem));
         if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
     }
-    if let Err(error) = crate::keybinding_config::load(&dir) {
-        let msg = printable(&format!("keybindings.json error (using defaults): {error}"));
+    let keys = match crate::keybinding_config::load(&dir) {
+        Ok(keys) => crate::keybindings::problems(&keys),
+        Err(error) => vec![format!("keybindings.json error (using defaults): {error}")],
+    };
+    for msg in keys {
+        let msg = printable(&msg);
         if fullscreen {
             emit_notice(true, crate::canvas::warning(&msg));
         } else {
@@ -5706,7 +5738,8 @@ pub fn run(
             migrated_credentials.join(", ")
         );
     }
-    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers, &agent.settings.theme_files)?;
+    let project_dir = agent.prompt_resources.project_files_trusted.then(|| agent.settings.shell.cwd.join(".pi"));
+    show_model_config_error(fullscreen, agent.permissions.settings_problem.as_deref(), &agent.prompt_resources.providers, &agent.settings.theme_files, project_dir.as_deref())?;
     for problem in crate::start_problems(&agent) {
         let problem = crate::canvas::warning(&printable(&problem));
         if fullscreen { emit_notice(true, problem) } else { eprintln!("{problem}") }
@@ -5761,7 +5794,8 @@ pub fn run(
             let p = dir.join("settings.json");
             p.exists()
                 && crate::resources::config(&dir, "settings.json")
-                    .map(|v| !v.is_object())
+                    // A theme that is not a name is reported; choosing one here would overwrite it.
+                    .map(|v| !v.is_object() || !v["theme"].is_null())
                     .unwrap_or(true)
         })
         && args.tui_mode.is_none()
@@ -7720,6 +7754,23 @@ mod start_theme_and_card_tests {
         assert_eq!(permission_mode_note(&json::JsonValue::Null, Ask), None);
         assert!(permission_mode_note(&"read-only".into(), Ask).unwrap().contains("/permissions read-only"));
         assert!(permission_mode_note(&"read-onyl".into(), Ask).unwrap().contains("must be"));
+    }
+
+    #[test]
+    fn a_trusted_project_theme_is_checked_and_its_file_named() {
+        let dir = std::env::temp_dir().join(format!("typo-theme-warning-{}", std::process::id()));
+        let project = dir.join(".pi");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(dir.join("settings.json"), r#"{"theme":"paper"}"#).unwrap();
+        std::fs::write(project.join("settings.json"), r#"{"theme":"proj"}"#).unwrap();
+        let themes = crate::export::ThemeFiles::default();
+        let line = theme_warning(&dir, Some(&project), &themes).unwrap();
+        assert!(line.starts_with(".pi/settings.json warning: unknown theme \"proj\""), "{line}");
+        assert_eq!(theme_warning(&dir, None, &themes), None);
+        // A file that reads fine is a matter of its JSON; one that cannot be read is not.
+        assert!(settings_advice(&dir.join("settings.json")).contains("plain JSON"));
+        assert!(settings_advice(&project).contains("allowed to read"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

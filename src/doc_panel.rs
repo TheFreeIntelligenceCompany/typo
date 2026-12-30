@@ -158,7 +158,8 @@ impl DocPanelManager {
 
     pub fn is_focused(&self) -> bool {
         let st = self.state.lock().unwrap();
-        st.active.is_some() && st.focus != DocFocus::Unfocused
+        // Too narrow to show the box, keys belong to the prompt; a draft waits for room.
+        st.active.is_some() && st.focus != DocFocus::Unfocused && st.view_size.0 >= MIN_PANEL_WIDTH
     }
 
     pub fn is_composing(&self) -> bool {
@@ -477,6 +478,14 @@ impl DocPanelManager {
         true
     }
 
+    /// Pasted text joins the comment as one line.
+    pub fn paste_comment(&self, text: &str) {
+        let text = crate::interactive::strip_ansi_and_controls(&text.replace(['\r', '\n', '\t'], " "), false);
+        for ch in text.chars() {
+            self.push_comment_char(ch);
+        }
+    }
+
     pub fn backspace_comment(&self) -> bool {
         let mut st = self.state.lock().unwrap();
         if let DocFocus::Composing { draft } = &mut st.focus {
@@ -669,7 +678,14 @@ impl DocPanelManager {
         let mut st = self.state.lock().unwrap();
         st.active.as_ref()?;
         st.view_size = (width, term_height);
-        let width = width.max(MIN_PANEL_WIDTH);
+        if width < MIN_PANEL_WIDTH {
+            let rows: Vec<String> = wrap_plain_lines("Document hidden: widen the terminal. Alt+X closes it.", width.saturating_sub(2).max(1))
+                .into_iter()
+                .map(|row| format!(" {}", crate::canvas::muted(&row)))
+                .collect();
+            let row_blocks = vec![None; rows.len()];
+            return Some(RenderedDocPanel { rows, close_cols: 0..0, row_blocks });
+        }
         let body_budget = max_body_rows(term_height);
         let focused = st.focus != DocFocus::Unfocused;
         let composing = matches!(st.focus, DocFocus::Composing { .. });
@@ -684,7 +700,7 @@ impl DocPanelManager {
 
         // Outer box sits inset by 1 cell on left & right (` ╭───...───╮ `) so it
         // aligns to the exact cell with Typo's Welcome card and footer text.
-        let box_w = width.saturating_sub(2).max(MIN_PANEL_WIDTH);
+        let box_w = width.saturating_sub(2);
         // Show the right-edge vertical scrollbar only when focused and overflowed,
         // keeping unfocused reading clean (matching Claude's document panel).
         let has_scrollbar = focused && total > body_budget;
@@ -994,11 +1010,21 @@ fn run_companion_comment(
     }
     prompt.push_str(&format!("\nUser's new inline comment:\n{user_comment}\n"));
 
-    let raw = crate::aside::run_one_shot(&conn, system, &prompt, 2048)?;
-    Ok(parse_companion_reply(&raw))
+    // The answer can repeat the whole document: leave room for it and for thinking.
+    let cap = conn.descriptor["maxTokens"].as_u64().unwrap_or(4096).max(1);
+    let limit = (full_markdown.len() as u64 + 8192).min(cap);
+    let (raw, cut) = crate::aside::run_one_shot_stopped(&conn, system, &prompt, limit)?;
+    companion_reply(&raw, cut)
 }
 
-fn parse_companion_reply(raw: &str) -> CompanionDocReply {
+fn companion_reply(raw: &str, cut: bool) -> Result<CompanionDocReply, Error> {
+    if cut {
+        return Err("The answer was cut off, so the document is unchanged. Ask for a smaller change, or edit it in the main chat.".into());
+    }
+    parse_companion_reply(raw)
+}
+
+fn parse_companion_reply(raw: &str) -> Result<CompanionDocReply, Error> {
     let trimmed = raw.trim();
     let candidate = if let Some(start) = trimmed.find('{')
         && let Some(end) = trimmed.rfind('}')
@@ -1009,27 +1035,30 @@ fn parse_companion_reply(raw: &str) -> CompanionDocReply {
         trimmed
     };
     if let Ok(parsed) = json::parse(candidate)
-        && parsed.is_object()
+        && (parsed.has_key("reply") || parsed.has_key("updated_markdown"))
     {
-        let reply = parsed["reply"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Updated the document.")
-            .to_owned();
         let updated_markdown = parsed["updated_markdown"]
             .as_str()
             .map(str::to_owned)
             .filter(|s| !s.trim().is_empty());
-        return CompanionDocReply {
+        let reply = parsed["reply"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(if updated_markdown.is_some() { "Updated the document." } else { "No change to the document." })
+            .to_owned();
+        return Ok(CompanionDocReply {
             reply,
             updated_markdown,
-        };
+        });
     }
-    CompanionDocReply {
+    if trimmed.starts_with('{') || trimmed.starts_with("```") || trimmed.contains("\"updated_markdown\"") {
+        return Err("The answer could not be read, so the document is unchanged. Send the comment again.".into());
+    }
+    Ok(CompanionDocReply {
         reply: trimmed.lines().next().unwrap_or("Noted.").trim().to_owned(),
         updated_markdown: None,
-    }
+    })
 }
 
 fn inner_content_width(width: usize) -> usize {
@@ -1303,7 +1332,37 @@ fn composer_rows(draft: &str, thread_bar: &str, thread_w: usize, styled: bool) -
         .collect()
 }
 
+/// A nested list item is a block of its own, which the renderer would draw at the
+/// left edge: draw it without its indent, then put the indent back.
 fn render_block_lines(
+    md: &crate::interactive::markdown::Markdown,
+    block: &DocBlock,
+    text_w: usize,
+    styled: bool,
+) -> Vec<String> {
+    let spaced = block.raw.replace('\t', "    ");
+    let indent = spaced.len() - spaced.trim_start_matches(' ').len();
+    if indent == 0 {
+        return render_flush_lines(md, block, text_w, styled);
+    }
+    let dedent = |text: &str| {
+        text.replace('\t', "    ")
+            .lines()
+            .map(|l| &l[l.len().min(indent).min(l.len() - l.trim_start_matches(' ').len())..])
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut flush = block.clone();
+    flush.raw = dedent(&block.raw);
+    flush.prev_raw = block.prev_raw.as_deref().map(dedent);
+    let pad = indent.min(text_w / 2);
+    render_flush_lines(md, &flush, text_w - pad, styled)
+        .into_iter()
+        .map(|line| format!("{}{line}", " ".repeat(pad)))
+        .collect()
+}
+
+fn render_flush_lines(
     md: &crate::interactive::markdown::Markdown,
     block: &DocBlock,
     text_w: usize,
@@ -1927,9 +1986,43 @@ mod tests {
     fn companion_json_parser_handles_fenced_and_plain_json() {
         let parsed = parse_companion_reply(
             "```json\n{\"reply\": \"Updated plan to Mac first.\", \"updated_markdown\": \"# Plan\\nMac first.\"}\n```",
-        );
+        )
+        .unwrap();
         assert_eq!(parsed.reply, "Updated plan to Mac first.");
         assert_eq!(parsed.updated_markdown.as_deref(), Some("# Plan\nMac first."));
+    }
+
+    #[test]
+    fn a_cut_or_unreadable_answer_is_an_error_and_prose_is_shown() {
+        let whole = r##"{"reply":"Done.","updated_markdown":"# A"}"##;
+        assert!(companion_reply(whole, true).is_err());
+        assert!(companion_reply("```json\n{\"reply\": \"Done.\", \"updated_markdown\": \"# Rele", false).is_err());
+        assert!(companion_reply("{\"reply\": \"Do", false).is_err());
+        assert_eq!(companion_reply("The date is Monday.", false).unwrap().reply, "The date is Monday.");
+    }
+
+    #[test]
+    fn nested_list_items_keep_their_indent() {
+        let md = Markdown::with_styles(false);
+        let mut id = 0;
+        let rows: Vec<String> = parse_blocks("- one\n  - two\n    - three", &mut id)
+            .iter()
+            .flat_map(|b| render_block_lines(&md, b, 40, false))
+            .collect();
+        assert_eq!(rows, ["- one", "  - two", "    - three"]);
+    }
+
+    #[test]
+    fn a_narrow_terminal_gets_a_short_notice_instead_of_a_cut_box() {
+        let mgr = plain_mgr();
+        mgr.append(Some("Plan".to_owned()), "# Plan\n\nShip it.");
+        mgr.enter_focus(Some(1));
+        let panel = mgr.render_panel(24, 30).unwrap();
+        assert!(panel.rows.iter().all(|r| crate::width::visible_width(r) <= 24), "{:?}", panel.rows);
+        assert!(panel.rows.join(" ").contains("Alt+X"));
+        assert!(!mgr.is_focused(), "typing must not go to a box nobody sees");
+        mgr.render_panel(80, 30);
+        assert!(mgr.is_focused());
     }
 
     #[test]

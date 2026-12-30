@@ -14,6 +14,7 @@ pub(crate) fn startup<'a>(
     model: Option<&str>,
     preference: Option<bool>,
     explicit_scope: bool,
+    default_offered: bool,
 ) -> Option<&'a ScopedModel> {
     let mode = catalog::startup_mode(provider, preference);
     let mut eligible = scope.iter().filter(|s| {
@@ -25,8 +26,9 @@ pub(crate) fn startup<'a>(
         s.model["provider"].as_str() == provider
             && model.is_some_and(|id| crate::freepi::catalog::matches_id(&s.model, id))
     });
-    if provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
-        // An allowlist alone is not permission to drop confidential inference.
+    // Favourites do not replace a saved default that can be used; a `--models` list does limit it.
+    // A list alone is also not permission to drop confidential inference.
+    if (default_offered && !explicit_scope) || provider == Some(crate::freepi::PRIVATE_PROVIDER_ID) {
         return preferred;
     }
     // Claude Code is a start model only as the saved default or in a list typed for this run.
@@ -340,11 +342,21 @@ mod tests {
         let private = ScopedModel { model: object! {provider:"free-pi-private", id:"sealed"}, level: None };
         let scope = [public, private];
         let provider = Some("free-pi-private");
-        assert!(startup(&scope[..1], provider, Some("sealed"), Some(true), false).is_none());
-        assert!(startup(&scope, provider, Some("missing"), Some(true), false).is_none());
-        assert!(startup(&scope, provider, Some("missing"), Some(true), true).is_none());
-        assert_eq!(startup(&scope, provider, Some("sealed"), Some(true), false).unwrap().model["id"], "sealed");
-        assert_eq!(startup(&scope, Some("free-pi"), Some("missing"), Some(true), false).unwrap().model["id"], "public");
+        assert!(startup(&scope[..1], provider, Some("sealed"), Some(true), false, false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), false, false).is_none());
+        assert!(startup(&scope, provider, Some("missing"), Some(true), true, false).is_none());
+        assert_eq!(startup(&scope, provider, Some("sealed"), Some(true), false, false).unwrap().model["id"], "sealed");
+        assert_eq!(startup(&scope, Some("free-pi"), Some("missing"), Some(true), false, false).unwrap().model["id"], "public");
+    }
+
+    #[test]
+    fn favourites_do_not_replace_a_saved_default_that_can_be_used() {
+        let scope = [ScopedModel { model: object! {provider:"a", id:"favourite"}, level: None }];
+        let start = |explicit, offered| startup(&scope, Some("b"), Some("saved"), None, explicit, offered);
+        assert!(start(false, true).is_none());
+        // `--models` limits the run, and a default that is gone gives way to the first favourite.
+        assert!(start(true, true).is_some());
+        assert!(start(false, false).is_some());
     }
 
     // Cases from Pi 1.0.0's model-resolver.test.ts, plus ordering and deduplication.

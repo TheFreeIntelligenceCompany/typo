@@ -1281,10 +1281,19 @@ impl Agent {
         let removed_default = (args.model.is_none() && args.provider.is_none() && args.models.is_empty() && !existing && default_provider.is_none())
             .then(|| resources.setting("removedDefaultProvider").as_str().map(str::to_owned))
             .flatten();
+        // The saved default wins over favourites only if this start can use it.
+        let default_offered = match default_provider.zip(resources.setting("defaultModel").as_str()) {
+            Some((p, id)) if !scope.is_empty() && args.models.is_empty()
+                && crate::catalog::startup_mode(Some(p), startup_preference) == Some(crate::freepi::is_freepi_provider(p)) =>
+            {
+                !replaced_default(&crate::catalog::available(&resources.providers())?, p, id)
+            }
+            _ => false,
+        };
         let initial = if args.model.is_none() && args.provider.is_none() && !existing && removed_default.is_none() {
             crate::model_scope::startup(
                 &scope, default_provider, resources.setting("defaultModel").as_str(),
-                startup_preference, !args.models.is_empty(),
+                startup_preference, !args.models.is_empty(), default_offered,
             )
         } else {
             None
@@ -1377,7 +1386,7 @@ impl Agent {
             model_fallback_message = Some(format!("{name}, which Typo started with, was removed. {next}"));
             None
         } else if !existing && private_default
-            && (!scope.is_empty() || !args.models.is_empty())
+            && (!scope.is_empty() && !default_offered || !args.models.is_empty())
         {
             model_fallback_message = Some(
                 "The saved private FreePi model is outside the available selection. Use /model to choose a model.".into()

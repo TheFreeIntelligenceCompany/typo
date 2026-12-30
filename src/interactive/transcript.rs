@@ -2879,7 +2879,8 @@ impl StreamText {
         if let Some(reach) = reach.filter(|_| streaming) {
             // The prompt box below takes rows of the screen too.
             let room = height.saturating_sub(10).min(reach).max(3);
-            if let Some(start) = trailing_table(text)
+            let open = !self.source.trim_end_matches(' ').ends_with('\n');
+            if let Some(start) = trailing_table(text, open)
                 && markdown.render(&text[start..], width, "assistant", true).lines().count() > room
             {
                 let rows = text[start..].lines().count().saturating_sub(2);
@@ -2991,7 +2992,10 @@ fn after_words(before: &str, next: &str) -> usize {
     }
     let mut at = count.checked_sub(1).map_or(0, |last| new[last].1);
     // As many line breaks as `before` ends with are on screen already.
-    let ends = before[old.last().map_or(0, |last| last.1)..].matches('\n').count().max(1);
+    let tail = &before[old.last().map_or(0, |last| last.1)..];
+    let ends = tail.matches('\n').count().max(1);
+    // So are its upright lines, which text may hold too.
+    let mut lines = tail.matches(['│', '┃']).count();
     let mut breaks = 0;
     let mut look = at;
     while breaks < ends && let Some(c) = next[look..].chars().next() {
@@ -2999,12 +3003,14 @@ fn after_words(before: &str, next: &str) -> usize {
             look = end;
             continue;
         }
-        if !filler(c) {
+        let line = matches!(c, '│' | '┃');
+        if !filler(c) || (line && lines == 0) {
             if breaks == 0 {
                 at = look;
             }
             break;
         }
+        lines -= usize::from(line);
         look += c.len_utf8();
         if c == '\n' {
             breaks += 1;
@@ -3021,8 +3027,7 @@ fn rest_of(text: &str, at: usize) -> String {
     let head = &text[start..at];
     let row = &text[start..text[at..].find('\n').map_or(text.len(), |end| at + end)];
     let Some(&(first, end)) = letters(head).first() else { return text[start..].to_owned() };
-    let words = &row[end..];
-    if words.contains(['│', '┃']) {
+    if in_table(&text[..start], row) {
         return text[start..].to_owned();
     }
     let margin = &head[..end - first.len_utf8()];
@@ -3030,18 +3035,29 @@ fn rest_of(text: &str, at: usize) -> String {
     format!("{margin}{styles}{}", &text[at..])
 }
 
-/// Where the table that `text` ends in starts, if it ends in one.
-fn trailing_table(text: &str) -> Option<usize> {
+/// Whether `row` belongs to a drawn table: it has the table's side lines, and so has every row
+/// of `above` up to one of the table's cross lines. Text can hold such characters as well.
+fn in_table(above: &str, row: &str) -> bool {
+    let plain = |row: &str| styles().replace_all(row, "").trim().to_owned();
+    let sides = |row: &String| row.starts_with('│') && row.ends_with('│');
+    sides(&plain(row))
+        && above.lines().rev().map(plain).find(|row| !sides(row)).is_some_and(|row| row.contains(['┌', '├']))
+}
+
+/// Where the table that `text` ends in starts, if it ends in one. While its last line is
+/// `open`, that line can be a new row of which the first `|` has not arrived.
+fn trailing_table(text: &str, open: bool) -> Option<usize> {
     let mut start = text.len();
-    for line in text.split_inclusive('\n').rev() {
-        if !line.contains('|') {
+    let new_row = open && text.lines().last().is_some_and(|line| !line.contains('|'));
+    for (at, line) in text.split_inclusive('\n').rev().enumerate() {
+        if !line.contains('|') && !(new_row && at == 0) {
             break;
         }
         start -= line.len();
     }
     let table = &text[start..];
     let delimiter = |l: &str| l.contains('-') && l.chars().all(|c| "|-: \t\r".contains(c));
-    (table.trim_start().starts_with('|') || table.lines().nth(1).is_some_and(delimiter)).then_some(start)
+    (!new_row && table.trim_start().starts_with('|') || table.lines().nth(1).is_some_and(delimiter)).then_some(start)
 }
 
 /// What a stretch of the transcript is. One blank row goes where it changes, so
@@ -4575,7 +4591,17 @@ mod renderer_text_tests {
         let shown = String::from_utf8(out).unwrap();
         assert!(shown.contains("No") && shown.contains("200") && !shown.contains("Writing a table"), "{shown}");
         // A table in prose is left alone.
-        assert_eq!(super::trailing_table("a | b is a choice"), None);
+        assert_eq!(super::trailing_table("a | b is a choice", true), None);
+        // A new row without its first `|` is still the table; text after it is shown at once.
+        let rows = format!("No | Animal\n---|---\n{}", "1 | ox\n".repeat(200));
+        for (end, held) in [("20", true), ("", true), ("20\n", false), ("\nSo", false)] {
+            let mut stream = StreamText { source: format!("{rows}{end}"), ..Default::default() };
+            let mut out = Vec::new();
+            stream.paint(&markdown, &mut out, true).unwrap();
+            let shown = String::from_utf8(out).unwrap();
+            assert_eq!((shown.contains("Writing a table"), shown.contains("ox")), (held, !held), "{end:?}: {shown}");
+        }
+        assert_eq!(super::trailing_table("| not a table\nsome text", true), None);
     }
 
     #[test]
@@ -4641,8 +4667,9 @@ mod renderer_text_tests {
     fn a_reply_longer_than_a_resized_window_is_shown_once() {
         let numbers: String = (1001..1300).map(|n| format!("n{n} ")).collect();
         let code: String = (0..30).map(|n| format!("    line{n} = [a{n}, b{n}]\n")).collect();
+        let bars: String = (1..200).map(|n| format!("m{n}. │ ")).collect();
         let table = "| One | Two |\n|---|---|\n| first cell | second cell |\n";
-        let text = format!("Now **bold {numbers}** and `code`:\n\n```\n{code}```\n\n{table}\n1. {numbers}\n2. end");
+        let text = format!("Now **bold {numbers}** and `code`:\n\n```\n{code}```\n\n{table}\n1. {numbers}\n2. end\n\n{bars}");
         let letters = |text: &str| super::letters(text).iter().map(|letter| letter.0).collect::<String>();
         let mut seed = 7usize;
         let mut random = |n: usize| {
@@ -4673,6 +4700,9 @@ mod renderer_text_tests {
             for n in 1001..1300 {
                 assert_eq!(shown.matches(&format!("n{n}")).count(), 2, "round {round}: n{n} in {shown}");
             }
+            for n in 1..200 {
+                assert_eq!(shown.matches(&format!("m{n}.")).count(), 1, "round {round}: m{n} in {shown}");
+            }
             for n in 0..30 {
                 assert_eq!(shown.matches(&format!("line{n}=[a{n},b{n}]")).count(), 1, "round {round}: line {n} in {shown}");
             }
@@ -4692,7 +4722,12 @@ mod renderer_text_tests {
         assert_eq!(on(" \\sum x\n", " total of x"), " total of x");
         // Styles go on, and a table row is shown whole.
         assert_eq!(on(" \x1b[1mbig\n", " \x1b[1mbig words\x1b[22m"), " \x1b[1mwords\x1b[22m");
-        assert_eq!(on("│ one │\n", "│ one two │\n"), "│ one two │\n");
+        assert_eq!(on("┌─────┐\n│ one │\n", "┌─────────┐\n│ one two │\n"), "│ one two │\n");
+        // The same character in text is neither a table nor lost.
+        assert_eq!(on(" alpha beta\n", " alpha beta gamma │ delta"), " gamma │ delta");
+        assert_eq!(on(" alpha\n", " alpha │ beta"), " │ beta");
+        assert_eq!(on(" alpha │\n", " alpha │ beta"), " beta");
+        assert_eq!(on(" │ alpha\n", " │ alpha │ beta │"), " │ │ beta │");
     }
 
     /// A width change re-wraps rows already shown. In the viewport every changed row

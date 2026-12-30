@@ -30,6 +30,10 @@ the same commit. Report medians, sample counts and the exact commands.
 | RPC start + `get_state` + exit | under 2 ms |
 | Resident memory, idle RPC | under 1 MiB |
 
+The size budget was missed after wave 1 (412 764 bytes). Size is a main goal of this
+rebuild, so each wave's fix step also makes code denser: share helpers between modules
+and provider adapters, prefer tables to repeated code, use short encodings and pack
+constant data. Record the size before and after in `BENCHMARKS.md`.
 A budget that is missed is reported as missed. Budgets never justify dropping a
 bounds check, an error path or a behavior.
 
@@ -140,7 +144,15 @@ compare with the real Rust executable where both can run the same input
 (arguments, tools, session files, RPC without a model, terminal screens in tmux).
 Hosted providers need a real key. Without one, their rows stay `untested`.
 
-Whole turns (`test_turns.py`, `test_chat.py`) run both programs against a real
+Owner decision, 2026-12-30: the model that `model_train.py` trains to repeat fixed
+exchanges is too close to a scripted provider. Replace it with a small published open
+model that supports tool calls, on the same real `llama-server`. Pin the model file by
+SHA-256, use temperature 0, and check structure and effects (which tool ran, what it
+changed, event order) instead of exact wording. Then delete `model_train.py`. Until that
+is done, rows whose only evidence is the trained model are `untested`, not `done`.
+Hosted providers are tested live outside this environment; leave their rows `untested`.
+
+Until then, whole turns (`test_turns.py`, `test_chat.py`) run both programs against a real
 `llama-server` of llama.cpp with a small model that `tests/model_train.py` trains to
 answer a few prompts and to call the tools. Without these variables they are skipped:
 
@@ -149,3 +161,8 @@ answer a few prompts and to call the tools. Without these variables they are ski
 - `TYPO_GGUF_PY`, `TYPO_LLAMA_TEMPLATE`: for the server tests of `test_provider.py`
 
 Parsers also run on malformed, truncated and oversized input.
+
+Run `make test` as an ordinary user, not only as root: root ignores file permissions, and
+that hid a session folder created with a garbage mode in wave 1. On a machine where you
+are root, create a user and run the tests with `runuser`. When a call takes a mode or
+flags argument, set that register next to the call.

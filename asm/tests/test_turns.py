@@ -129,6 +129,15 @@ def test_rpc_conversation(case):
 
 def test_rpc_answers(case):
     """The exact answers, member order included, before, between and after two turns."""
+    rpc_answers(turns.sides(case))
+
+
+def test_rpc_answers_without_a_server(case):
+    """The same when both turns fail because nothing listens."""
+    rpc_answers(turns.sides(case, **CLOSED))
+
+
+def rpc_answers(both):
     commands = [
         {"type": "get_state"}, {"type": "set_model", "provider": "local", "modelId": "small"},
         {"type": "set_model", "provider": "x", "modelId": "y"}, {"type": "cycle_model"},
@@ -147,7 +156,7 @@ def test_rpc_answers(case):
         {"type": "get_entries"}, {"type": "get_state"}, {"type": "clone"}, {"type": "get_last_assistant_text"},
         {"type": "switch_session"}, {"type": "prompt"}]
     seen = []
-    for side in turns.sides(case):
+    for side in both:
         rpc, answers = turns.Rpc(side, "-ns"), []
         for number, command in enumerate(commands):
             if isinstance(command, str):
@@ -313,8 +322,22 @@ def test_unenforceable_rules_stop_the_tools(case):
             os.remove(path)
 
 
+# A closed port: the request fails at once in both programs, with the session written and the
+# exit code set. What these tests show does not depend on a model.
+CLOSED = {"url": "http://127.0.0.1:9", "settings": {"retry": {"enabled": False}}}
+
+
 def test_flags_in_a_turn(case):
     """Command lines of -p and json mode: the answer, the exit code and what the session keeps."""
+    flags(case, turns.sides(case))
+
+
+def test_flags_without_a_server(case):
+    """The same command lines when nothing listens: prompt, model, tools and session."""
+    flags(case, turns.sides(case, **CLOSED))
+
+
+def flags(case, both):
     lines = [
         ["-p", "hello"], ["--print", "hello"], ["--mode", "text", "-p", "hello"], ["-p", "hello", "table"],
         ["-p", "--model", "small", "hello"], ["-p", "--provider", "local", "--model", "small", "hello"],
@@ -336,7 +359,6 @@ def test_flags_in_a_turn(case):
     ]
     inputs = [(line, b"") for line in lines] + [(["-p"], b"hello\n"), (["-p", "hello"], b"  piped \r\n text\n\n"),
                                                 (["-p", "@note.txt", "hello"], b"piped")]
-    both = turns.sides(case)
     for side in both:
         for name, text in (("note.txt", "a note\n"), ("empty", ""), ("AGENTS.md", "Be kind.\n"), (".pi/settings.json", "{}")):
             os.makedirs(os.path.dirname(f"{side.work}/{name}"), exist_ok=True)
@@ -365,8 +387,16 @@ def test_flags_in_a_turn(case):
 
 def test_session_flags_in_a_turn(case):
     """Which file each session flag writes, and what it then holds."""
+    session_flags(turns.sides(case))
+
+
+def test_session_flags_without_a_server(case):
+    session_flags(turns.sides(case, **CLOSED))
+
+
+def session_flags(both):
     results = []
-    for side in turns.sides(case):
+    for side in both:
         def run(*flags):
             before = {path: os.path.getsize(path) for path in side.sessions()}
             done = side.run("-p", "-ns", *flags, "hello", input=b"")

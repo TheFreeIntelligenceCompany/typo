@@ -57,13 +57,13 @@ def server():
 class Side:
     """One of the two programs with its own HOME and project folder."""
 
-    def __init__(self, case, name, program, api="openai-completions", settings=None):
+    def __init__(self, case, name, program, api="openai-completions", settings=None, url=None):
         self.case, self.name, self.program = case, name, program
         self.home, self.work = f"{case.root}/{name}/home", f"{case.root}/{name}/work"
         self.agent = f"{self.home}/.typo/agent"
         os.makedirs(self.agent)
         os.makedirs(self.work)
-        url = server()
+        url = url or server()
         base = url if api == "anthropic-messages" else url + "/v1"
         models = {"providers": {"local": {"baseUrl": base, "apiKey": "unused", "api": api, "models": [
             {"id": "small", "contextWindow": 60000, "maxTokens": 2000}]}}}
@@ -128,10 +128,11 @@ class Rpc:
         return self.process.wait(10)
 
 
-def sides(case, api="openai-completions", settings=None):
+def sides(case, api="openai-completions", settings=None, url=None):
+    """Both programs; without an address they talk to the real server, which must be there."""
     if not os.path.exists(RUST):
         raise Skip(f"no Rust reference at {RUST}")
-    return Side(case, "asmb", TYPO, api, settings), Side(case, "rust", RUST, api, settings)
+    return Side(case, "asmb", TYPO, api, settings, url), Side(case, "rust", RUST, api, settings, url)
 
 
 VOLATILE = {"timestamp", "durationMs", "startedAt", "finishedAt", "timeToFirstTokenMs", "responseId"}

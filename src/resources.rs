@@ -1101,7 +1101,9 @@ pub fn merge_settings(global: &Value, project: &Value) -> Value {
     merge_objects(&mut merged, project);
     let base = &global["defaultTools"];
     let overrides = &project["defaultTools"];
-    if base.is_array()
+    if base.is_array() && !overrides.is_array() {
+        merged["defaultTools"] = base.clone();
+    } else if base.is_array()
         && overrides.is_array()
         && overrides.members().all(|value| {
             value
@@ -1367,9 +1369,8 @@ impl Resources {
     /// Whether `defaultTools` leaves the default subagent tools on: unset, or
     /// only `+name`/`-name` changes that remove none of them.
     pub(crate) fn default_tools_keep_subagents(setting: &Value) -> bool {
-        setting.is_null()
-            || setting.is_array()
-                && !setting.is_empty()
+        !setting.is_array()
+            || !setting.is_empty()
                 && setting.members().all(|t| {
                     t.as_str()
                         .is_some_and(|s| {
@@ -1392,7 +1393,8 @@ impl Resources {
             .copied()
             .filter(|s| !s.starts_with(['+', '-']))
             .collect();
-        if !self.effective_settings().has_key("defaultTools")
+        // Anything but a list counts as unset (and is reported): it must not remove every tool.
+        if !configured.is_array()
             || names.is_empty() && !entries.is_empty()
         {
             names.extend(BASE);
@@ -1987,7 +1989,7 @@ mod tests {
             (json::array!["+grep", "-write"], true),
             (json::array!["-subagent"], false),
             (json::array!["-send_message"], false),
-            ("read".into(), false),
+            ("read".into(), true),
             (json::array!["read", "+codemode"], false),
             (json::array![], false),
         ] {
@@ -1997,6 +1999,21 @@ mod tests {
                 "{setting}"
             );
         }
+    }
+
+    #[test]
+    fn default_tools_that_is_not_a_list_leaves_the_usual_tools_on() {
+        let resources = Resources::upstream_new(
+            PathBuf::new(),
+            PathBuf::new(),
+            Vec::new(),
+            object! {defaultTools:"read"},
+            object! {},
+        );
+        assert_eq!(resources.initial_tool_names(&typo::Args::default()), ["read", "bash", "edit", "write"]);
+        assert!(Resources::default_tools_keep_subagents(resources.setting("defaultTools")));
+        let merged = merge_settings(&object! {defaultTools:["read"]}, &object! {defaultTools:"bash"});
+        assert_eq!(merged["defaultTools"], json::array!["read"]);
     }
 
     #[test]

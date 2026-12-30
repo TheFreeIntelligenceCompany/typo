@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Fixed: a `deny` rule for `read` also covers files you attach with `@file` or open with `/doc`.** An attached file is not sent, and Typo names the rule and how to allow it. `/doc` still shows you the file, but the model cannot read it and comments on it are not sent. With an `ask` rule, you are asked when the model reads the open document.
 - **Fixed: a `deny` or `ask` rule for writing a path covers every tool of Typo that saves a file there,** such as `agent_drive_get`, `create_artifact` and `generate_image`. It used to cover `write` or `edit` only.
 - **Fixed: "Allow all" for `agent_drive_get` no longer lets it replace Typo's own settings.** That is asked about each time.
 - **Fixed: a call in a Code Mode script that a `PreToolUse` hook changed is shown as it ran.** The finished line used to show the script's own arguments, and the hook's note was mixed into the value the script got. The note now stands at the end of the script's output.

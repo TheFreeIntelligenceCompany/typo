@@ -4853,6 +4853,9 @@ fn doc_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Err
                 // The panel's own footer already lists the shortcuts.
                 crate::canvas::success(&format!("Opened \"{}\".", doc.title)),
             );
+            if let Some(why) = doc.path.as_deref().and_then(|file| agent.permissions.withheld("share_document", file)) {
+                emit_notice(fullscreen, crate::canvas::warning(&format!("Only you can see it. {why}")));
+            }
         }
     }
     Ok(())

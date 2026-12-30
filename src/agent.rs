@@ -246,6 +246,8 @@ pub struct Agent {
     search_tools_allowed: Vec<&'static str>,
     search_tools_added: Vec<&'static str>,
     refusal_told: bool,
+    /// The file behind the open document when `share_document` was last checked.
+    document_checked: Option<std::path::PathBuf>,
     /// What a PreToolUse hook made of the call just prepared, and that change in words.
     hook_changed: Option<(Value, String)>,
     /// Set while a run works in the session.
@@ -1655,6 +1657,7 @@ impl Agent {
             search_tools_allowed: resources.read_only_tool_names(args),
             search_tools_added: Vec::new(),
             refusal_told: false,
+            document_checked: None,
             hook_changed: None,
             working: Default::default(),
             definitions,
@@ -2192,6 +2195,7 @@ impl Agent {
             idle_transcript_tail,
             idle_token_summary,
             main_model_label,
+            permissions: self.permissions.clone(),
         }
     }
 
@@ -6703,6 +6707,16 @@ impl Agent {
             let text = self
                 .doc_panel
                 .execute_tool(&self.settings.shell.cwd, &arguments)?;
+            // The person can open another file between the check and this.
+            if let Some(file) = self.document_read(name, &arguments)
+                && self.document_checked.as_ref() != Some(&file)
+                && !matches!(
+                    self.permissions.evaluate_static(name, &object! {path: file.to_string_lossy().as_ref()}),
+                    crate::permissions::PolicyVerdict::Allow { .. }
+                )
+            {
+                return Err("The user opened another document meanwhile. Call share_document again to read it.".into());
+            }
             return Ok(object! {
                 isError: false,
                 content: [{ "type": "text", text: text.as_str() }],
@@ -7919,6 +7933,11 @@ impl Agent {
         room: Option<crate::freepi::room_policy::RoomTrust>,
         sink: &Events,
     ) -> Result<Option<String>, Error> {
+        // Reading the open document is reading the file the person put there with `/doc`.
+        let read = self.document_read(tool_name, arguments);
+        self.document_checked.clone_from(&read);
+        let of_file = read.map(|file| object! {action: "read", path: file.to_string_lossy().as_ref()});
+        let arguments = of_file.as_ref().unwrap_or(arguments);
         let said = self.unasked_agents(tool_name, arguments);
         let mut asked = false;
         let blocked = self.decide_tool_permission(tool_name, arguments, cancel, hook, nested, room, &said, &mut asked, sink)?;
@@ -7926,6 +7945,12 @@ impl Agent {
             self.unasked_notice = said;
         }
         Ok(blocked)
+    }
+
+    fn document_read(&self, tool_name: &str, arguments: &Value) -> Option<std::path::PathBuf> {
+        (crate::doc_panel::is_doc_panel_tool(tool_name) && !self.is_foreign_tool(tool_name))
+            .then(|| self.doc_panel.read_by(arguments))
+            .flatten()
     }
 
     /// The name runs Typo's own built-in tool, not one an extension, SDK or MCP server provides.

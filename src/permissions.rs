@@ -2513,6 +2513,41 @@ impl PermissionPolicy {
         self.evaluate_static_in(tool_name, arguments, agent_dir.as_deref())
     }
 
+    /// Why the text of a file that the person names themselves, with `@file` or `/doc`, still may
+    /// not go to a model through `tool`: a `deny` rule, one of Typo's own key files, or rules that
+    /// cannot be read. An `ask` rule asks the person, and naming the file is their yes.
+    pub(crate) fn withheld(&self, tool: &str, file: &Path) -> Option<String> {
+        let agent_dir = crate::resources::agent_dir().ok();
+        self.withheld_in(tool, file, agent_dir.as_deref())
+    }
+
+    fn withheld_in(&self, tool: &str, file: &Path, agent_dir: Option<&Path>) -> Option<String> {
+        let call = json::object! {path: file.to_string_lossy().as_ref()};
+        let PolicyVerdict::Deny { reason } = self.evaluate_static_in(tool, &call, agent_dir) else { return None };
+        let cwd = self.cwd.clone().unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let name = file.strip_prefix(&cwd).unwrap_or(file).display();
+        let Some(rule) = self.deny.iter().filter(|_| self.broken.is_none()).find(|rule| rule.matches_in(tool, &call, &cwd, false)) else {
+            return Some(format!("{name} is not sent to the model: {}.", reason.trim_end_matches('.')));
+        };
+        let mut said = json::object! {tool: rule.tool.as_str()};
+        for (key, value) in [("path", &rule.path), ("command", &rule.command)] {
+            if let Some(value) = value {
+                said[key] = value.as_str().into();
+            }
+        }
+        // The file that holds the rule: yours, or the project's.
+        let holds = |path: &PathBuf| {
+            std::fs::read_to_string(path).ok().and_then(|text| json::parse(&text).ok())
+                .is_some_and(|rules| rules["deny"].members().filter_map(PermissionRule::from_json).any(|r| r == *rule))
+        };
+        let place = agent_dir.map(|dir| dir.join("permissions.json")).into_iter()
+            .chain([cwd.join(".pi/permissions.json")])
+            .find(holds)
+            .map_or_else(|| "permissions.json".to_owned(), |path| path.display().to_string());
+        let why = rule.reason.as_ref().map(|why| format!(" ({})", why.trim_end_matches('.'))).unwrap_or_default();
+        Some(format!("{name} is not sent to the model. The \"deny\" rule {} covers it{why}. To allow it, change or remove that rule in {place} (then /permissions reload in an open session).", said.dump()))
+    }
+
     /// [`Self::evaluate_static`] for an extension, SDK or MCP tool named like one of Typo's own.
     pub(crate) fn evaluate_foreign(&self, tool_name: &str, arguments: &Value) -> PolicyVerdict {
         let agent_dir = crate::resources::agent_dir().ok();
@@ -3536,6 +3571,38 @@ mod tests {
         let get = |path: &str| session.evaluate_static("agent_drive_get", &json::object! {remote_path: "/a", local_path: path});
         assert!(matches!(get("notes.md"), PolicyVerdict::Allow { .. }));
         assert!(matches!(get(".pi/settings.json"), PolicyVerdict::Ask { cause: AskCause::OwnSettings, .. }));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_file_the_person_names_is_withheld_by_a_deny_rule_and_not_by_an_ask_rule() {
+        use super::{PermissionMode, PermissionPolicy, PermissionRule};
+        let root = std::env::temp_dir().join(format!("typo-withheld-{}-{}", std::process::id(), crate::session::millis()));
+        let agent = root.join("agent");
+        std::fs::create_dir_all(&agent).unwrap();
+        let rules = r#"{"deny":[{"tool":"read","path":"secret.txt","reason":"Keep it here."}],"ask":[{"tool":"read","path":"ask.txt"}]}"#;
+        std::fs::write(agent.join("permissions.json"), rules).unwrap();
+        for file in ["secret.txt", "ask.txt", "open.txt", "agent/auth.json"] {
+            std::fs::write(root.join(file), "x").unwrap();
+        }
+        for mode in ["unrestricted", "ask", "auto", "read-only"] {
+            let policy = PermissionPolicy::load(&agent, &root, false, Some(mode), None, None);
+            let why = |tool: &str, file: &str| policy.withheld_in(tool, &root.join(file), Some(&agent));
+            for tool in ["read", "share_document"] {
+                let said = why(tool, "secret.txt").unwrap();
+                assert!(said.starts_with("secret.txt is not sent") && said.contains(r#"{"tool":"read","path":"secret.txt"}"#), "{said}");
+                assert!(said.contains(&*agent.join("permissions.json").to_string_lossy()) && said.contains("(Keep it here)"), "{said}");
+                assert!(why(tool, "agent/auth.json").is_some());
+                assert_eq!(why(tool, "ask.txt"), None);
+                assert_eq!(why(tool, "open.txt"), None);
+            }
+        }
+        // A rule for another tool says nothing about an attached file; broken rules withhold all.
+        let other = PermissionPolicy { mode: PermissionMode::Ask, deny: vec![PermissionRule::from_json(&"share_document".into()).unwrap()], cwd: Some(root.clone()), ..Default::default() };
+        assert_eq!(other.withheld_in("read", &root.join("open.txt"), Some(&agent)), None);
+        assert!(other.withheld_in("share_document", &root.join("open.txt"), Some(&agent)).is_some());
+        let broken = PermissionPolicy { broken: Some("Rules cannot be read.".into()), ..Default::default() };
+        assert!(broken.withheld_in("read", &root.join("open.txt"), Some(&agent)).unwrap().ends_with("Rules cannot be read."));
         std::fs::remove_dir_all(root).unwrap();
     }
 

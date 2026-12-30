@@ -2889,7 +2889,12 @@ fn command(
             }
         }
         "/journal" => {
-            journal_command(agent, arg, fullscreen, &sink.cancel)?;
+            if let Err(error) = journal_command(agent, arg, fullscreen, &sink.cancel) {
+                if !sink.cancel.aborted() {
+                    return Err(error);
+                }
+                emit_notice(fullscreen, "Journal stopped. Nothing was saved.");
+            }
         }
         "/sound" => {
             sound_command(agent, arg, fullscreen)?;
@@ -4459,7 +4464,7 @@ fn journal_command(
         if account.is_none() {
             config.model = None;
         }
-        cancellable(cancel, || {
+        run_extension("Writing the journal · Esc to stop", cancel, || {
             crate::journal::generate_and_save(
                 stats,
                 &window_label,

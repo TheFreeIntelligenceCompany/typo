@@ -2216,15 +2216,17 @@ PRIV cut_off_note
     call json_new_obj
     mov r12, rax
     lea rdi, [a_run]
-    KSTR rdi, r12, "type", "custom_message"
-    lea rdi, [a_run]
     KSTR rdi, r12, "customType", "cut-off-reply"
     mov r13, [l_note + BUF.ptr]
     mov r14, [l_note + BUF.len]
     lea rdi, [a_run]
     JSETS rdi, r12, "content", r13, r14
     lea rdi, [a_run]
+    KSTR rdi, r12, "timestamp", ""  ; keeps the place that Rust gives it; sess_append sets it
+    lea rdi, [a_run]
     JSETB rdi, r12, "display", 0
+    lea rdi, [a_run]
+    KSTR rdi, r12, "type", "custom_message"
     mov rdi, r12
     call sess_append
     LEAVE

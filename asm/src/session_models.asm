@@ -1,6 +1,7 @@
 ; Models: the bundled catalog, models.json (catalog.rs, model_config.rs), the choice of
 ; the model for a run, and the sign-in of a request (connection.rs key_spec).
 %include "inc/typo.inc"
+API signin_refresh, sg_supported
 %include "src/session.inc"
 
 EMBED catalog_data, "../data/chat-models.jsonl"
@@ -1116,7 +1117,7 @@ PRIV load_config
     LEAVE
 
 ; provider_config: models.json's entry of a provider.  in rdi, rsi  out rax = node or 0
-PRIV provider_config
+FUNC provider_config
     ENTER
     mov rbx, rdi
     mov r12, rsi
@@ -2069,7 +2070,7 @@ section .text
 
 ; resolve_value: a configured credential: "!command", or text with variables.
 ; in  rdi, rsi = text, rdx = env object or 0     out rax, rdx; rax = -E_MSG
-PRIV resolve_value
+FUNC resolve_value
     ENTER BUF_size + 8
     mov r12, rdi
     mov r13, rsi
@@ -2172,7 +2173,7 @@ PRIV load_auth
     LEAVE
 
 ; is_retired: a Claude subscription sign-in saved earlier.  in rdi = record or 0  out eax
-PRIV is_retired
+FUNC is_retired
     push rbx
     mov rbx, rdi
     LSTR rsi, rdx, "oauth"
@@ -2203,7 +2204,7 @@ PRIV is_subscription_token
     ret
 
 ; stored_kind: in rdi = record or 0     out eax = 0 absent, 1 api_key, 2 oauth, 3 unusable
-PRIV stored_kind
+FUNC stored_kind
     push rbx
     mov rbx, rdi
     call sutil_truthy
@@ -2239,7 +2240,7 @@ PRIV stored_kind
 
 ; env_name: the variable that holds a provider's key.  in rdi, rsi = provider (lasting)
 ; out rax, rdx; rax = 0 for a provider Typo does not ship
-PRIV env_name
+FUNC env_name
     ENTER
     mov r12, rdi
     mov r13, rsi
@@ -2413,7 +2414,7 @@ PRIV cloudflare_ready
 
 ; has_credentials: can requests to this provider be signed?
 ; in  rdi, rsi = provider (lasting), rdx = auth.json node     out eax
-PRIV has_credentials
+FUNC has_credentials
     ENTER 64
     %define .p      L(0)
     %define .plen   L(8)
@@ -2489,7 +2490,7 @@ PRIV has_credentials
     jne .bedrock
     mov rdi, [.p]
     mov rsi, [.plen]
-    call oauth_provider
+    call sg_supported
     test eax, eax
     jnz .cloudflare
 .bedrock:
@@ -2585,7 +2586,7 @@ PRIV list_auth
     jne .not_oauth
     mov rdi, [.p]
     mov rsi, [.plen]
-    call oauth_provider
+    call sg_supported
     jmp .out
 .not_oauth:
     mov rdi, [.p]
@@ -2741,28 +2742,6 @@ PRIV list_auth
 %undef .env
 %undef .has
 %undef .kind
-
-; oauth_provider: providers with a subscription sign-in.  in rdi, rsi  out eax
-PRIV oauth_provider
-    lea rdx, [oauth_names]
-    mov rcx, rdi
-    mov rdi, rdx
-    mov rdx, rsi
-    mov rsi, rcx
-    jmp in_table
-
-section .rodata
-align 8
-oauth_names:
-    WORD_ "openai"
-    WORD_ "openai-codex"
-    WORD_ "xai"
-    WORD_ "github-copilot"
-    WORD_ "meta"
-    WORD_ "kimi-coding"
-    WORD_ "radius"
-    dq 0
-section .text
 
 ; vertex_configured: application default credentials for Google Vertex.  in rdi = env
 PRIV vertex_configured
@@ -4273,6 +4252,9 @@ PRIV utf16_len
 
 section .bss
 m_level:        resb STR_size       ; thinking level written after the chosen model
+global m_fallback, m_quiet
+m_fallback:     resq 1              ; cli_model made up a model for an id the provider lacks
+m_quiet:        resq 1              ; cli_model says nothing about it
 m_note:         resb STR_size       ; a session's model that could not be restored
 m_key_provider: resb STR_size       ; the provider --api-key belongs to
 section .text
@@ -4608,7 +4590,7 @@ PRIV signed_in
 
 ; cli_model: the model named by --provider and --model (model_scope.rs).
 ; in  rdi = ARGS*      out rax = model node, or -E_MSG; sets m_level
-PRIV cli_model
+FUNC cli_model
     ENTER 192
     %define .args   L(0)
     %define .all    L(8)
@@ -4815,6 +4797,7 @@ PRIV cli_model
     mov [m_level + 8], r14
     mov [.patlen], r12
 .resolve:
+    mov qword [m_fallback], 1
     lea rdi, [arena_mod]
     mov rsi, [.pat]
     mov rdx, [.patlen]
@@ -4827,7 +4810,10 @@ PRIV cli_model
     mov [.patlen], rcx
     call resolve
     mov rbx, rax
+    cmp qword [m_quiet], 0
+    jne .quiet
     ERRLN "Warning: Model %c%s%c not found for provider %c%s%c. Using custom model id.", 34, qword [.pat], qword [.patlen], 34, 34, qword [.prov], qword [.plen], 34
+.quiet:
     mov rax, rbx
     jmp .out
 .no_provider:
@@ -6059,6 +6045,13 @@ FUNC cfg_auth
     ERRF "Missing stored API key"
     jmp .out
 .oauth:
+    mov rdi, [.p]                   ; renewed under the lock of auth.json when it lapses
+    mov rsi, [.plen]
+    mov rdx, [.rec]
+    mov rcx, [.arena]
+    call signin_refresh
+    JERR .out
+    mov [.rec], rax
     JSTR qword [.rec], "access"
     mov [.key], rax
     mov [.klen], rdx

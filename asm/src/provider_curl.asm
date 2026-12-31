@@ -47,8 +47,9 @@ temps_hooked: resb 1
 
 section .text
 
-; quoted: append a curl config string.  in rdi = BUF*, rsi, rdx = text
-PRIV quoted
+; prov_quoted: append a curl config string.  in rdi = BUF*, rsi, rdx = text
+%define quoted prov_quoted
+FUNC quoted
     ENTER
     mov rbx, rdi
     mov r12, rsi

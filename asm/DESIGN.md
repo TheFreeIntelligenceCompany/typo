@@ -177,7 +177,8 @@ Calendar `/loop` schedules use the zone in `TZ` or `/etc/localtime`.
 
 `PARITY.md` lists every flag, subcommand, slash command, tool, RPC command,
 provider, file format and environment variable of the Rust version, taken from
-the sources and not from memory. Each row has a state:
+the sources and not from memory. The section "Interactive and runtime behaviour" has the rest a
+user sees; `scripts/parity.py` cannot find those rows, so they are added by hand. Each row has a state:
 
 - `done`: works, and names the test or command that showed it
 - `untested`: written, but could not be exercised; says what was missing

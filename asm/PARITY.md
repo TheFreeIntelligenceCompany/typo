@@ -6,7 +6,7 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-191 done, 39 untested, 845 open, 7 blocked.
+213 done, 39 untested, 1025 open, 7 blocked.
 
 ## Modes
 
@@ -1179,3 +1179,210 @@ Tests are named as `make test` prints them.
 | macOS clipboard (`pbcopy`, `osascript`) | blocked | macOS-only |
 | macOS screenshots (`screencapture`) | blocked | macOS-only |
 | macOS scheduled jobs (`launchd`) | blocked | macOS-only |
+
+## Interactive and runtime behaviour
+
+| Name | State | Evidence or reason |
+| --- | --- | --- |
+| first start: how to start (free models or own account) | open | src/freepi/choice.rs, src/interactive/auth.rs, src/interactive.rs; Esc asks again next time, Ctrl+C leaves and saves nothing |
+| first start: theme picker with live preview | open | src/interactive/settings/theme.rs, src/interactive/settings.rs; key `c` for colour-blind colours, `TYPO_SKIP_ONBOARDING` skips it |
+| first start: how to work (ask me first or run freely) | open | src/interactive.rs, src/permissions.rs; until it is answered Typo asks before changes |
+| trust question for a project folder | open | src/lib.rs, src/resources.rs, src/interactive.rs; lists what the folder would load, code first; here an undecided folder is not asked about |
+| start card: model, folder and tips | open | src/interactive.rs, src/canvas.rs; model and folder are drawn (`tui:terminal_is_restored` sees the card), its layout at each width and its tips were not compared |
+| start listing of context files, skills, prompts, extensions and themes | open | src/interactive/startup.rs; `quietStartup`, `--verbose`, conflicts between skills |
+| start warnings: theme, `models.json`, `mcp.json`, settings, packages that do not load | open | src/interactive.rs, src/lib.rs; broken permission modes and rules are named (`limits:terminal_says_that_it_asks`), the others are not |
+| notes of a new version shown once at start | open | src/interactive/changelog.rs; `lastChangelogVersion`, `collapseChangelog` |
+| rotating tips at the prompt and during a long wait | open | src/working_indicator.rs, src/interactive.rs; `FREEPI_NO_TIPS` |
+| message kept in the box when no model is connected | open | src/interactive.rs; opens the provider list; not tested here |
+| leaving asks when agents or background commands work | open | src/interactive.rs; `/quit` a second time during a reply |
+| `exit`, `quit`, `:q` and `bye` as a whole message leave | open | src/interactive.rs; here only `/quit` and `/exit` do |
+| resume command shown on leaving | open | src/interactive.rs, src/lib.rs; `typo --session …`; here only a goodbye line |
+| conversation printed on leaving full screen | open | src/interactive.rs, src/editor_viewport.rs; `fullscreenExitOutput` set to `transcript` |
+| terminal given back on exit and on SIGTERM, SIGHUP and SIGINT | done | `tui:terminal_is_restored`: modes, main screen, cursor and exit code, in both screen modes |
+| suspend and continue (Ctrl+Z, `fg`) redraws the screen | open | src/editor.rs, src/terminal.rs; written, no test |
+| window title with session name and folder | open | src/interactive.rs, src/events.rs |
+| terminal progress report (OSC 9;4) | open | src/events.rs; `terminal.showTerminalProgress` |
+| hostile or broken terminal input never crashes the interface | done | `tui:hostile_input` |
+| text in the conversation cannot send terminal commands | done | `tui:transcript_of_events`, `tui:shell_commands_history_and_abort` |
+| keyboard protocols: Kitty, modifyOtherKeys, plain | open | src/keyboard_protocol.rs, src/stdin_buffer.rs, src/terminal.rs; written, tested only with the keys that tmux sends |
+| terminal colours asked for (OSC 10 and 11) and light or dark theme chosen from them | open | src/terminal_palette.rs, src/system_theme.rs; here only from `COLORFGBG` (`screens:theme_variants`) |
+| colour depth: 24 bit, 256 colours, `TERM=dumb` | open | src/canvas.rs, src/terminal_image.rs; Markdown in 24 bit and 256 colours is the same (`screens:theme_variants`); `terminal.trueColor` and `dumb` missing |
+| links clickable in terminals that support it, also through tmux | open | src/terminal_image.rs, src/interactive/markdown.rs; written, the link targets were not compared; no `terminal.hyperlinks`, no question to tmux |
+| terminal resize wraps everything again | open | src/editor_viewport.rs, src/interactive.rs; full screen works (`tui:fullscreen_scroll_and_resize`); regular mode not tested |
+| narrow windows never overflow | open | src/wrap.rs, src/editor_layout.rs, src/footer.rs; drawn at 1 to 45 columns without a crash (`tui:narrow_transcript_never_overflows`); the width of the rows is not measured |
+| inner margins of editor and output, bottom margin, shrinking frame, hardware cursor | open | src/editor_layout.rs, src/editor.rs, src/canvas.rs; `editorPaddingX`, `outputPad`, `fullscreenBottomMargin`, `terminal.clearOnShrink`, `showHardwareCursor` |
+| theme applied to the whole screen | open | src/canvas.rs, src/interactive/markdown.rs; background, editor, footer, cards and diffs; here only Markdown (`screens:theme_colours`) |
+| mouse wheel scrolls the conversation, faster on quick turns | open | src/wheel_scroll.rs, src/editor.rs; here a fixed number of rows, without a test; `terminal.fullscreenWheelScrollLines` |
+| mouse selection copies text, over the edge of the screen too | open | src/editor_viewport.rs, src/editor.rs; `terminal.fullscreenCopyOnSelect`, and a note that it was copied |
+| mouse in the message box: click places the cursor | open | src/editor.rs, src/editor_layout.rs |
+| mouse in dialogs, pickers and panels | open | src/session_picker.rs, src/modal.rs, src/interactive/panel/mod.rs; click a choice, a tab or a key, wheel to scroll |
+| scrollbar in full screen | open | src/editor_viewport.rs; drawn, dragged, hidden after a second; `terminal.fullscreenScrollbar` |
+| scroll position kept while a reply streams, with a way back to the end | open | src/editor_viewport.rs; scrolling is there, the button and the pinning to a new prompt are not |
+| transcript search | open | src/transcript_search.rs, src/editor_viewport.rs; overlay, count, next and previous, marks in the text |
+| Markdown: headings, emphasis, lists, tasks, quotes, code blocks, rules, HTML | done | `screens:markdown_dark`, `screens:markdown_narrow`, `screens:markdown_very_narrow`, the same cells and colours as the Rust version |
+| Markdown: tables, also wider than the window | done | `screens:markdown_dark`, `screens:markdown_narrow`, `screens:markdown_very_narrow` |
+| Markdown: links, references and bare addresses | done | `screens:markdown_dark`; text and colours; the clickable part is a row of its own |
+| Markdown: LaTeX formulas | open | src/interactive/markdown/latex.rs, src/interactive/markdown.rs; `$…$`, `$$…$$`, `\(…\)`, `\[…\]`; here only prices and variables stay as they are (`screens:markdown_dark`) |
+| Markdown: a reply that is still being written | open | src/interactive/markdown.rs, src/turn_input.rs; half a fence or formula is held back and the text does not jump; the fence is written, no test |
+| user messages with chevron and tinted background | open | src/interactive/markdown.rs; the chevron is drawn (`tui:transcript_of_events`), the look was not compared |
+| reasoning: heading, bar at the side, collapsed or hidden | open | src/interactive/transcript.rs; shown before the answer (`chat:reasoning_is_shown`); look not compared, `hideThinkingBlock` not read or saved |
+| live reasoning: last three lines while the model thinks | open | src/working_indicator.rs |
+| working line: time, stop key, tokens, speed, what runs | open | src/working_indicator.rs; names a slow shell command; here a spinner and `Esc to interrupt` |
+| answer time, speed and date under a finished reply | open | src/interactive/transcript.rs; `showResponseStats` |
+| tool rows: calls of one tool share a row that counts up | open | src/interactive/tool_rows.rs; here a row for each call |
+| tool rows: folded results and Ctrl+O to open all | open | src/interactive/transcript.rs; Ctrl+O works for shell output (`tui:fullscreen_scroll_and_resize`); the summary line of each tool was not compared |
+| tool rows: preview of an edit or a new file with coloured diff | open | src/interactive/transcript.rs, src/edit.rs; the diff is shown (`tui:transcript_of_events`); colours, line numbers and folding not compared |
+| tool rows: denied, stopped and never run calls | open | src/interactive/transcript.rs; denied is shown (`policy_turns:the_terminal_asks`); a saved call without a result is not marked as not run |
+| tool rows: MCP and extension tools as `server · tool key=value` | open | src/interactive/transcript.rs |
+| tool rows: live output of a running command | open | src/interactive/transcript.rs, src/turn_input.rs; not compared |
+| tool rows: pictures from `read` and other tools | open | src/terminal_image.rs, src/image_render.rs, src/interactive/transcript.rs; `terminal.showImages`, `terminal.imageWidthCells` |
+| failed requests in plain words with what to do | open | src/interactive/transcript.rs; an unreachable server is (`limits:unreachable_server_in_words`); refused key, unknown model, limits, no credit, model without tools not tested |
+| compaction and branch summaries as one line until opened | open | src/interactive/transcript.rs |
+| a continued session shows its earlier conversation | open | src/interactive.rs, src/interactive/transcript.rs; messages and answers (`chat:continue_rename_and_new`, `screens:markdown_dark`); saved tool, shell and summary entries not compared |
+| cache miss notices | open | src/cache_stats.rs, src/interactive.rs; `showCacheMissNotices` |
+| footer: folder, branch, tokens, cost, context, model and thinking level | open | src/footer.rs; drawn, without a comparison; cache hit rate and what is cut first in narrow windows not checked |
+| footer: cost of the current model apart from the session, unknown prices, limits left of a subscription, TIMP | open | src/footer.rs, src/plan_usage.rs, src/timp_proxy.rs |
+| footer: permission mode, planning, agent mode, coordinator, freehand, speed tier | open | src/footer.rs; only the permission mode (`limits:terminal_says_that_it_asks`) |
+| footer: background commands and agents at work | open | src/footer.rs, src/background_shells.rs |
+| footer: branch follows a checkout | open | src/footer.rs; here it is read once |
+| title line above the message box | open | src/footer.rs, src/interactive.rs; the session's name, else the first message |
+| message box wraps and moves by what is seen | done | `tui:editor_wraps_like_rust`, `tui:widths`, `tui:editing_keys` |
+| bracketed paste: a long paste becomes a marker, sent whole | open | src/editor.rs; the marker is one unit (`tui:paste_collapses`); that the text is sent whole has no test; paste into a search field missing |
+| prompt history, also from the continued session | open | src/editor.rs, src/interactive.rs; within one run (`tui:shell_commands_history_and_abort`); for a continued session no test |
+| draft kept across dialogs, commands and failed sends | open | src/editor.rs, src/interactive.rs |
+| external editor for the message | open | src/editor.rs; written for `$VISUAL` and `$EDITOR`, no test; setting `externalEditor` missing; Ctrl+C there must not end Typo |
+| picture from the clipboard as an attachment | open | src/clipboard_image.rs, src/clipboard_native_linux.rs, src/clipboard_command.rs; X11, Wayland, WSL; a numbered marker |
+| dropped picture file as an attachment with thumbnail | open | src/editor.rs, src/image_render.rs |
+| copy to the clipboard: helpers on the desktop, OSC 52 over SSH | open | src/clipboard.rs, src/clipboard_command.rs; here only OSC 52 |
+| double Esc on an empty prompt opens tree or fork | open | src/editor.rs, src/interactive.rs; `doubleEscapeAction` |
+| `@path` that names no file holds the message once | open | src/interactive.rs |
+| mistyped command: suggestion, second Enter sends it as text | open | src/interactive.rs, src/turn_input.rs; held once (`tui:commands`); no `Did you mean` |
+| completion: names of commands | open | src/editor_completion.rs, src/fuzzy.rs; same rows for `/th` (`tui:command_list_like_rust`); other words for a command, templates, skills and extension commands missing; `autocompleteMaxVisible` |
+| completion: files after `@` | open | src/editor_completion.rs, src/fuzzy.rs; also quoted names, folders, ignored files |
+| completion: paths with Tab | open | src/editor_completion.rs |
+| completion: models after `/model` | open | src/editor_completion.rs |
+| completion: providers after `/login` and `/provider` | open | src/editor_completion.rs, src/interactive/auth.rs |
+| completion: arguments of the other commands | open | src/editor_completion.rs; `/theme`, `/thinking`, `/permissions`, `/panel`, `/fast`, `/agent`, `/coordinator`, `/aside`, `/tasks`, `/peers`, `/jobs`, `/timp` |
+| one box for all dialogs, with footer keys and what Esc does | open | src/modal.rs, docs/UX_RULES.md; at 60x18, 80x24, 100x30 and 120x36; only the approval question exists |
+| search in lists: ignores hyphens, one wrong letter, words anywhere | open | src/fuzzy.rs, src/session_picker.rs |
+| picker: sessions (`--resume`, `/resume`) | open | src/session_picker.rs, src/session_list.rs; search with words, quotes and patterns, sort, named only, all folders, rename, delete |
+| picker: models, with provider tabs, prices, favourites and thinking level | open | src/session_picker.rs, src/interactive.rs, src/catalog/account_models.rs; the first choice becomes the default |
+| picker: favourite models with order | open | src/interactive/scoped_models.rs, src/model_scope.rs |
+| picker: thinking level, remembered for each model | open | src/interactive.rs, src/interactive/settings_thinking.rs |
+| picker: session tree with folding, filters and labels | open | src/interactive/tree.rs; `treeFilterMode` |
+| leaving a branch in the tree can summarize it | open | src/interactive/tree.rs, src/compaction.rs; own instructions, Esc stops it, setting `branchSummary` |
+| picker: message to fork from | open | src/session_picker.rs, src/interactive.rs; the message returns to the box |
+| picker: themes with live preview | open | src/interactive/settings/theme.rs |
+| picker: settings with search and submenus, saved at once | open | src/interactive/settings.rs |
+| picker: providers, sign-in methods and address of an own server | open | src/interactive/provider_setup.rs, src/interactive/provider_setup/setup.rs, src/interactive/provider_setup/endpoint.rs; finds the model list and format, checks the key before it saves |
+| provider page: what is connected and what is left | open | src/interactive/provider_setup/overview.rs, src/balance.rs; replace, add and remove keys |
+| several Claude or Codex accounts: add, rename, switch, remove | open | src/accounts.rs, src/account_records.rs, src/interactive/provider_setup/claude_accounts.rs, src/interactive/provider_setup/codex_accounts.rs |
+| sign-in dialog: link, code, copy with Tab, pasted redirect | open | src/interactive/sign_in.rs, src/interactive/auth.rs |
+| picker: MCP servers with error, reconnect, exposure and removal | open | src/interactive/panel/mcp.rs, src/interactive.rs, src/mcp/registry.rs |
+| approval question: what runs, once, until exit or deny | done | `policy_turns:the_terminal_asks`, `policy_turns:allowed_in_the_terminal`, both programs; `policy:session_answers` |
+| approval question: long command or edit read in pages before allowing | open | src/session_picker.rs, src/permissions.rs; pages are written, no test; must start on Deny while a line is out of sight |
+| approval question: typing goes to the message box and never answers | open | src/session_picker.rs, src/terminal.rs; an early Enter is refused here, but typed text is dropped; no test |
+| approval question: several at once, and those of agents | open | src/session_picker.rs, src/terminal.rs, src/subagent/ask.rs; several are answered in order here, no test |
+| spending limit question in the terminal | open | src/agent/spend.rs, src/spend_limit.rs; continue for the same amount or stop; the stop without a terminal is `policy_turns:spending_limit` |
+| panel: sections, tabs, keys, search and `N` for a new task | open | src/interactive/panel/mod.rs, src/interactive/panel/view.rs, src/interactive/panel/open.rs; also while a reply runs |
+| panel: Now | open | src/interactive/panel/now.rs, src/interactive/panel/source.rs |
+| panel: Agents, also `/tasks` | open | src/interactive/tasks.rs; output, message, stop, stop all, peers |
+| panel: Changes with diffs, staging and commits | open | src/interactive/panel/changes.rs, src/interactive/panel/git.rs |
+| panel: Schedule | open | src/interactive/panel/schedule.rs |
+| panel: MCP | open | src/interactive/panel/mcp.rs |
+| panel: Skills | open | src/interactive/panel/skills.rs |
+| panel: Permissions | open | src/interactive/panel/permissions.rs |
+| panel: Usage | open | src/interactive/panel/usage.rs |
+| document panel: open, scroll, close and reopen beside the chat | open | src/doc_panel.rs; by `/doc` and by the agent, updated live with changed words marked |
+| document panel: comments on a block, answered by a model | open | src/doc_panel.rs |
+| todo list and goal shown while they run | open | src/tasks_loop.rs, src/interactive.rs; the list as text is `context:commands` |
+| Esc stops the reply and puts waiting messages before the draft | done | `chat:stop_returns_the_queue`, the same session as the Rust version |
+| next message tells the model that the last reply was stopped | done | `chat:stop_returns_the_queue` |
+| next message tells the model that Typo was closed during the last reply | open | src/session.rs; after a crash or kill; nothing here says it |
+| signal during a turn saves the stopped reply | done | `saving:signal_records_the_stopped_turn`, `saving:signal_records_a_shell_command`, in RPC mode; `turns:interrupt_in_print_mode` |
+| retry countdown in the terminal, with reason and Esc | open | src/working_indicator.rs, src/interactive/transcript.rs; the retries are `context:retry`; how they look was not tested |
+| requests of all Typo processes share a line for each provider | open | src/request_line.rs; spacing after a refusal, `maxRequests`, several keys, the wait shown |
+| reply cut off by the output limit is named | open | src/lib.rs, src/interactive/transcript.rs, src/agent.rs; written, no test; its tool calls do not run |
+| tool calls of a changed model are repaired for the new provider | open | src/tool_history.rs, src/session_message.rs; ids and calls without a result; written for the three APIs here, switching between them in a session not tested |
+| model or level changed during a reply counts from the next request | open | src/interactive.rs, src/turn_input.rs |
+| commands typed while a reply runs | open | src/turn_input.rs, src/interactive.rs; `/compact` waits (`chat:compact_waits_for_the_run`); `/session`, `/name`, `/panel`, `/todo` and shell commands not tested |
+| calls of one reply run side by side, changes to one file in order | done | `turns:tools_run_in_parallel`, `tools:queue`, `tools:write_pipes_and_locks` |
+| automatic compaction shown, stopped with Esc | open | src/working_indicator.rs, src/interactive.rs; the line is written, no test; the compaction is `context:overflow_and_threshold` |
+| idle compaction saves a work log and says where | open | src/idle_compaction.rs, src/idle_handoff.rs; written, no test waits for it |
+| prompt cache kept warm | open | src/cache_warmer.rs; `cacheWarming`; written, no test |
+| context size that Ollama really loaded | open | src/ollama.rs, src/agent.rs; footer, compaction and a warning under 16,000 tokens |
+| model answers without tools or images it cannot take | open | src/image.rs, src/anthropic.rs, src/provider.rs; a note stands for a picture the model does not accept; written, no test |
+| pictures made smaller for the model or kept back | open | src/image.rs; at most 2000x2000, `images.autoResize`, `images.blockImages`, turned as the camera held it |
+| tools that call tools: progress, nested results and summed usage | open | src/nested_calls.rs, src/codemode.rs |
+| plan mode asks before the first change | open | src/interactive.rs, src/agent.rs, src/builtin_files.rs; `/plan`, `/plan off` |
+| agent mode limits every tool call | open | src/agents_mode.rs, src/agent.rs; `tools` and `mode` of the file |
+| built-in `typo` skill and guide files written to the agent folder | open | src/builtin_files.rs, src/guide.rs |
+| shell commands stop at the time limit of the settings | done | `tools:bash_settings`, setting `shellToolTimeoutSeconds` |
+| cut shell output names a file with all of it | done | `tui:long_shell_output_is_kept`, `tools:bash_output` |
+| vault values are taken out of tool and shell output | done | `policy_turns:secrets_are_redacted`, `limits:vault_values_in_shell_output` |
+| search programs `rg` and `fd` found or downloaded | open | src/tools_manager.rs; checked by SHA-256, offline skips it |
+| subagents: one task, its row and card | open | src/subagent.rs, src/interactive/transcript.rs |
+| subagents: a group of tasks side by side, with queue | open | src/subagent/group.rs, src/subagent/group_result.rs; `maxSubagents`, `maxSubagentsTotal` |
+| subagents: in the background, continued with a message | open | src/subagent.rs; the end is told to the model and the user |
+| subagents: depth limit and rights never wider than the parent's | open | src/subagent.rs, src/permissions.rs; `maxSubagentDepth`, rules, trust, money left |
+| subagents: their questions reach the user, or the parent answers | open | src/subagent/ask.rs, src/subagent/answer.rs |
+| subagents: live panel above the message box | open | src/interactive/tasks.rs, src/crew.rs; state, time, tokens, activity |
+| subagents: failures named, stopped with the parent | open | src/subagent.rs; no process is left behind, also when Typo is killed |
+| workflow `build`: plan, workers and review rounds | open | src/subagent/review.rs, src/subagent/workflow.rs, src/workflows.rs |
+| Claude Code, Codex, OpenCode and ACP programs as agents | open | src/harness/mod.rs, src/harness/claude.rs, src/harness/codex.rs, src/harness/opencode.rs, src/harness/acp.rs, src/harness/process.rs; rights, trust and keys taken out of their environment |
+| background commands: end reported at the prompt | open | src/background_shells.rs; how they start and stop is `agents:shell_life` and `agents:slash_commands` |
+| background commands stopped and named when Typo ends | open | src/background_shells.rs, src/lib.rs; written, no test |
+| scheduled prompts run while the terminal waits | open | src/tasks_loop.rs, src/interactive.rs; `context:loop_says_one_time` shows only the making of one |
+| one Typo at a time works in a session | done | `saving:one_typo_works_in_a_session`, `saving:terminal_shows_that_another_typo_works` |
+| a session file changed by another program is not overwritten | done | `saving:terminal_says_what_was_not_saved`, `saving:rpc_says_what_was_not_saved`, `saving:print_stops_when_nothing_can_be_saved` |
+| damaged session files are read as far as they go | done | `session_store:read_damaged_session` |
+| continued session restores model and thinking level, or says what it uses | done | `session_store:resume_restores_model`, `saving:resume_adds_only_what_is_missing`, `saving:terminal_names_the_model_it_could_not_restore` |
+| session whose folder is gone asks where to go on | open | src/startup_session.rs, src/interactive.rs, src/lib.rs |
+| file checkpoint before each message | open | src/freepi/checkpoints.rs; with and without git, only in trusted folders; `/undo` restores it |
+| settings and credentials written under a lock, unknown keys kept | open | src/resources.rs, src/fsutil.rs; two programs at once, stale lock, broken file kept as `.bak`; only the vault, `mcp.json` and the permission mode are written here |
+| hot reload of settings, skills, prompts, themes, keys and extensions | open | src/agent.rs, src/interactive.rs, src/resources.rs; `/reload` in a running session |
+| hot reload of the program keeps session, agents and schedule | open | src/hot_reload.rs, src/interactive.rs; a new build is noticed; `TYPO_DEV_RELOAD` |
+| reload asked for by the model: policy, question and limit | open | src/hot_reload.rs, src/agent.rs; `hotReloadPolicy`, `allowSelfBinaryExec`, `hotReloadMaxPerWindow` |
+| update check in the background and what each way of installing does | open | src/auto_update.rs, src/packages/managed_update.rs, src/packages/self_update.rs; `autoUpdate` |
+| sounds and bell when a reply ends or a question waits | open | src/sound.rs, src/events.rs; on Linux the terminal bell, off unless `sound` is set |
+| media cards: pictures side by side, video frames, waveform, 3D model | open | src/media.rs, src/media/view.rs, src/image_render.rs, src/video_card.rs, src/waveform.rs, src/mesh.rs |
+| pictures in Kitty and iTerm2 terminals, half blocks elsewhere | open | src/terminal_image.rs, src/image_render.rs; kept through redraws and scrolling, freed again |
+| media cards: turn a model with the mouse, play sound, open the file | open | src/media/view.rs, src/audio_card.rs; refused over SSH |
+| media files are checked before they are shown or sent | open | src/media_file.rs; inside the project, size, kind, links |
+| Secret Shield: known secrets are masked in what is sent | open | src/freepi/shield.rs; formats, addresses with passwords, 2 MiB limit; a request it cannot check is not sent |
+| Secret Shield: tool calls get the real value back | open | src/freepi/shield.rs, src/agent.rs; also across pieces of a stream and inside JSON arguments; masked again for hosted tools |
+| Secret Shield: offered in the first session, badge in the footer | open | src/freepi/shield_prompt.rs, src/footer.rs |
+| FreePi: switching privacy question between own and free models | open | src/interactive.rs, src/interactive/auth.rs, src/freepi/auth.rs; continue, start fresh or cancel; consent to the terms |
+| FreePi: questions before saved or paid credits are used | open | src/freepi/spending.rs, src/freepi/credits.rs; a declined message returns to the box |
+| FreePi: errors, outages and limits in plain words, offer of another model | open | src/freepi/errors.rs, src/interactive.rs |
+| FreePi: pause after 40 turns or three compactions on its own, second try for a silent reply | open | src/freepi/recovery.rs |
+| FreePi: header, streak, meter, notices and cards | open | src/freepi/header.rs, src/freepi/credits.rs, src/crew.rs, src/freepi/recap.rs |
+| FreePi: banner above the message box | open | src/freepi/ads.rs; switched off in the Rust version (`ADS_ON`), the request says so |
+| FreePi: guides by `/skill:<id>` with release pins | open | src/freepi/skill_lookup.rs, src/agent/hosted_skills.rs, src/freepi/skills.rs |
+| FreePi: shared rooms and Telegram: what others may do | open | src/freepi/rooms.rs, src/freepi/room_policy.rs, src/freepi/relay.rs; prompts are read before they are sent, trust mark in the session |
+| FreePi: private models only with a verified enclave | open | src/freepi/private.rs; no way back to a public request |
+| extensions: found, trusted, loaded in a Node.js process | open | src/extensions.rs, src/extensions/host.cjs; load order, conflicts, 30 second limit, Node.js missing or too old, `process` ended with Typo |
+| extensions: tools with progress and own drawing | open | src/extensions.rs, src/extensions/render-components.mjs, src/agent.rs; schemas checked before the call, exposure, `defaultActive` |
+| extensions: commands and shortcuts | open | src/extensions.rs, src/interactive.rs; Esc stops one, also during a reply |
+| extensions: events around tools can block or change a call | open | src/extensions.rs, src/agent.rs; `tool_call`, `tool_result`, `user_bash`; rules apply again after a change |
+| extensions: events around prompts and requests | open | src/agent.rs, src/extensions.rs; `input`, `before_agent_start`, `context`, payload, headers, stream events |
+| extensions: events of runs, sessions, compaction and tree can cancel or continue | open | src/agent.rs, src/extensions/boundary.rs |
+| extensions: messages, entries, labels and session changes | open | src/agent.rs, src/extensions/session-manager.mjs |
+| extensions: dialogs in the terminal | open | src/extensions/custom_ui.rs, src/session_picker.rs; notify, select, confirm, input, editor |
+| extensions: status, widgets, header, footer, title and working line | open | src/extensions/custom_ui.rs, src/footer.rs, src/working_indicator.rs, src/editor.rs |
+| extensions: own components, editor and key input | open | src/extensions/custom_ui.rs, src/extensions/custom-ui.mjs, src/editor.rs |
+| extensions: own completion and Markdown changes | open | src/editor_completion.rs, src/extensions/render-components.mjs |
+| extensions: providers, virtual models, sign-in and MCP servers | open | src/extensions/oauth.rs, src/extensions/builtin-oauth.mjs, src/extensions/model-stream.mjs, src/agent.rs |
+| extensions: errors are reported and the session goes on | open | src/extensions.rs, src/events.rs; `extension_error` in RPC |
+| packages: missing ones are installed at start, project ones only when trusted | open | src/package_startup.rs, src/packages.rs, src/package_resources.rs |
+| MCP: servers start in the background and their tools arrive later | open | src/mcp/registry.rs, src/agent.rs; direct tools work (`mcp:session_direct_tools`); late, changed and failed servers in the terminal not tested |
+| MCP: large results are cut and saved whole | open | src/mcp/result.rs; `MAX_MCP_OUTPUT_TOKENS`; not tested here |
+| MCP: server processes and their children are ended | done | `mcp:stdio_processes_are_ended` |
+| print mode without a prompt prints the last answer | open | src/lib.rs; `typo -c -p`; not tested here |
+| several prompts in print mode run one after the other | open | src/lib.rs; written; compared only when the first request fails (`turns:flags_without_a_server`) |
+| print and RPC mode refuse commands of the terminal by name | open | src/editor_completion.rs, src/rpc.rs; RPC does (`agent:rpc_terminal_command`), print mode too (`turns:flags_without_a_server`); a list of all names was not compared |
+| a call that nobody can approve is refused with what to do | done | `policy_turns:nobody_to_ask`, `policy:session_answers` |
+| RPC: a client that closes its end or stops reading does not hold Typo | open | src/rpc.rs, src/rpc/output.rs; exit code 1 and stopped commands, or the rest dropped after 3 seconds; not tested here |
+| RPC: commands answered while a reply runs | open | src/rpc.rs; queues are done (`turns:rpc_queues_during_a_run`); the other commands during a reply not compared |
+| RPC: approval questions of an agent as `permission_request` | open | src/rpc.rs, src/subagent/ask.rs |
+| API keys never appear in a process list | done | `turns:key_is_not_in_the_process_list` |

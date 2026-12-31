@@ -54,7 +54,9 @@ def told(events):
     for event in events:
         kind = event.get("type", "")
         if kind.startswith(("compaction_", "summarization_", "auto_retry_", "context_budget")) or kind == "response":
-            out.append({key: value for key, value in event.items() if key != "data"})
+            # curl says how long it took to be refused
+            out.append({key: re.sub(r"after \d+ ms", "after N ms", value) if isinstance(value, str) else value
+                        for key, value in event.items() if key != "data"})
         elif kind == "agent_end":
             out.append((kind, event["willRetry"], len(event["messages"])))
         elif kind in ("agent_start", "turn_start", "turn_end", "agent_settled", "entry_appended"):
@@ -250,8 +252,7 @@ def test_overflow_and_threshold(case):
             rpc.ask("prompt", message="hi")
             rpc.settled()
             rpc.end()
-            # curl says how long it took to be refused
-            results.append(re.sub(r"after \d+ ms", "after N ms", json.dumps(told(rpc.lines))))
+            results.append(told(rpc.lines))
         assert results[0] == results[1], (mode, results)
 
 

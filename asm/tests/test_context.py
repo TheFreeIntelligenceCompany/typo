@@ -259,3 +259,42 @@ def test_spending_limit_stops_compaction(case):
             results.append(told(rpc.lines))
         assert results[0] == results[1], (limit, results)
         assert compacts == any(isinstance(e, dict) and e["type"] == "compaction_start" for e in results[0]), results[0]
+
+
+def test_switches(case):
+    """set_auto_retry, abort_retry and set_auto_compaction do what they say."""
+    retry = {"retry": {"baseDelayMs": 20, "maxRetries": 2}}
+    ours, theirs = both(case, retry, [{"type": "set_auto_retry", "enabled": False}, {"type": "prompt", "message": "hi"}])
+    assert ours == theirs, (ours, theirs)
+    assert not any(isinstance(e, dict) and e["type"] == "auto_retry_start" for e in ours), ours
+
+    results = []
+    for side in closed(case, {"retry": {"baseDelayMs": 60000, "maxRetries": 2}}):
+        rpc = turns.Rpc(side, "-ns")
+        rpc.send(type="prompt", id="prompt", message="hi")
+        rpc.until(lambda event: event.get("type") == "auto_retry_start")
+        rpc.send(type="abort_retry", id="abort")
+        rpc.settled()
+        rpc.end()
+        # the answer to the command and the end of the wait race with each other
+        results.append(sorted(json.dumps(event) for event in told(rpc.lines) if isinstance(event, dict)))
+    assert results[0] == results[1], results
+    assert any("auto_retry_end" in event for event in results[0]), results[0]
+
+    results = []
+    for side in closed(case, {**QUIET, "compaction": {"keepRecentTokens": 600}}):
+        path = f"{side.home}/seeded.jsonl"
+        seed(path, side.work)
+        with open(path) as file:
+            lines = [json.loads(line) for line in file]
+        lines[-1]["message"]["usage"].update(input=59000, totalTokens=59010)
+        with open(path, "w") as file:
+            file.write("".join(json.dumps(line, separators=(",", ":")) + "\n" for line in lines))
+        rpc = turns.Rpc(side, "-ns", "--session", path)
+        rpc.ask("set_auto_compaction", enabled=False)
+        rpc.ask("prompt", message="hi")
+        rpc.settled()
+        rpc.end()
+        results.append(told(rpc.lines))
+    assert results[0] == results[1], results
+    assert not any(isinstance(e, dict) and e["type"] == "compaction_start" for e in results[0]), results[0]

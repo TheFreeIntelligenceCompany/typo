@@ -6,17 +6,17 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-147 done, 32 untested, 896 open, 7 blocked.
+191 done, 39 untested, 845 open, 7 blocked.
 
 ## Modes
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| interactive terminal | open | chats, runs tools, stops, queues and continues sessions (`chat:*`, `tui:*`); missing: Markdown, pickers, panels, themes, title line, answer times, retry, approval questions |
+| interactive terminal | open | chats, runs tools, asks for approval, compacts, stops, queues and continues sessions (`chat:*`, `tui:*`, `policy_turns:the_terminal_asks`, `policy_session:commands_in_the_terminal`, `context:commands`); answers are drawn as Markdown (`screens:*`); missing: pickers, panels, title line, answer times, the slash commands open below |
 | print (`-p`) | done | `turns:flags_without_a_server`, `turns:print_mode_answers` |
 | `--mode text` | done | `turns:flags_without_a_server`, `turns:print_mode_answers` |
 | `--mode json` | done | `turns:openai_completions_turns`, `turns:openai_responses_turns`, `turns:anthropic_messages_turns` compare every event. Retry and compaction events have rows of their own |
-| `--mode rpc` | open | `turns:rpc_answers_without_a_server`, `turns:rpc_conversation`; still missing: the commands open below, skills, `contextUsage` |
+| `--mode rpc` | open | `turns:rpc_answers_without_a_server`, `turns:rpc_conversation`, `context:switches`; still missing: the commands open below, skills, `contextUsage`, approval questions |
 | `--mode acp` | open |  |
 | TUI mode `regular` | open | works (`chat:*`, `tui:*`); what the interactive terminal lacks is missing here too |
 | TUI mode `fullscreen` | open | scrolls and resizes (`tui:fullscreen_scroll_and_resize`); no search, selection or panels |
@@ -63,8 +63,8 @@ Tests are named as `make test` prints them.
 | `--auto-hot-reload` | open | parsed as in the Rust version, without effect yet |
 | `--allow-self-exec` | open | parsed as in the Rust version, without effect yet |
 | `--hot-reload-policy` | open | parsed as in the Rust version, without effect yet |
-| `--spend-limit` | open | parsed as in the Rust version; a limit refuses every prompt with an error, `off` works (`limits:spending_limit_is_not_ignored`) |
-| `--permission-mode` | open | `unrestricted` works; the others refuse every tool until the policy module exists (`turns:unenforceable_rules_stop_the_tools`, `limits:modes_that_cannot_be_read_stop_the_tools`) |
+| `--spend-limit` | done | `policy_turns:spending_limit`, `policy_session:spending_limit_of_a_continued_session`, `limits:spending_limit_is_not_ignored` |
+| `--permission-mode` | open | `ask`, `read-only` and `unrestricted` work (`policy:floor_and_modes`, `policy_turns:*`); `auto` has no classifier, so what the rules do not decide is asked or refused (`policy:look_only_and_auto`) |
 | `--reload-handoff` | open | parsed as in the Rust version, without effect yet |
 | `--verbose` | open | parsed as in the Rust version, without effect yet |
 | `--offline` | open | accepted; nothing in this build goes online on its own yet |
@@ -134,11 +134,11 @@ Tests are named as `make test` prints them.
 | `typo update` | open |  |
 | `typo extension` | open |  |
 | `typo extensions` | open |  |
-| `typo mcp` | open |  |
+| `typo mcp` | open | `login` and `bus-bridge` are missing; the other subcommands have rows of their own |
 | `typo preview` | open |  |
 | `typo config` | open |  |
 | `typo timp` | open |  |
-| `typo secret` | open |  |
+| `typo secret` | done | `policy_secret:*` |
 | `typo trigger` | open |  |
 | `typo cron` | open |  |
 | `typo dream` | open |  |
@@ -148,7 +148,7 @@ Tests are named as `make test` prints them.
 | `typo panel` | open |  |
 | `typo classify` | open |  |
 | `typo acp` | open |  |
-| `typo workflow` | open |  |
+| `typo workflow` | done | `agents_workflow:*`; running one is the tool `workflow` |
 | `typo logout` | open |  |
 | `typo cron add` | open |  |
 | `typo cron list` | open |  |
@@ -171,30 +171,30 @@ Tests are named as `make test` prints them.
 | `typo trigger install` | open |  |
 | `typo trigger uninstall` | open |  |
 | `typo trigger status` | open |  |
-| `typo mcp list` | open |  |
-| `typo mcp add` | open |  |
-| `typo mcp remove` | open |  |
-| `typo mcp login` | open |  |
-| `typo mcp logout` | open |  |
-| `typo mcp serve` | open |  |
-| `typo mcp bus-bridge` | open |  |
-| `typo secret set` | open |  |
-| `typo secret list` | open |  |
-| `typo secret rm` | open |  |
-| `typo secret get` | open |  |
-| `typo secret run` | open |  |
-| `typo secret path` | open |  |
+| `typo mcp list` | done | `mcp:list_stdio_servers`, `mcp:list_the_reference_server`, `mcp:list_time_limit` |
+| `typo mcp add` | done | `mcp:add_and_remove_write_what_rust_writes`, `mcp:add_keeps_the_file_and_its_indentation`, `mcp:rejections` |
+| `typo mcp remove` | done | `mcp:add_and_remove_write_what_rust_writes`, `mcp:rejections` |
+| `typo mcp login` | open | fails with a message: no OAuth |
+| `typo mcp logout` | done | `mcp:list_and_logout_without_a_server` |
+| `typo mcp serve` | open | works, with rules and modes (`mcp:serve_*`); `typo_classify`, `typo_todo`, `read_only` of `typo_prompt` and prompt templates are missing |
+| `typo mcp bus-bridge` | open | not written |
+| `typo secret set` | done | `policy_secret:store_list_get_remove`, `policy_secret:hidden_prompt` |
+| `typo secret list` | done | `policy_secret:store_list_get_remove`, `policy_secret:broken_vault` |
+| `typo secret rm` | done | `policy_secret:store_list_get_remove` |
+| `typo secret get` | done | `policy_secret:store_list_get_remove` |
+| `typo secret run` | done | `policy_secret:run` |
+| `typo secret path` | done | `policy_secret:refusals` |
 | `typo extension new` | open |  |
 | `typo extension list` | open |  |
 | `typo extension check` | open |  |
 | `typo auth check` | open |  |
 | `typo auth print-api-key` | open |  |
 | `typo auth print-bearer-token` | open |  |
-| `typo workflow list` | open |  |
-| `typo workflow show` | open |  |
-| `typo workflow runs` | open |  |
-| `typo workflow status` | open |  |
-| `typo workflow delete` | open |  |
+| `typo workflow list` | done | `agents_workflow:list_and_show`, `agents_workflow:refused_files` |
+| `typo workflow show` | done | `agents_workflow:list_and_show`, `agents_workflow:long_chain` |
+| `typo workflow runs` | done | `agents_workflow:runs` |
+| `typo workflow status` | done | `agents_workflow:runs` |
+| `typo workflow delete` | done | `agents_workflow:delete` |
 | `typo harnesses list` | open |  |
 | `typo harnesses check` | open |  |
 
@@ -205,7 +205,7 @@ Tests are named as `make test` prints them.
 | `/settings` | open |  |
 | `/provider` | open |  |
 | `/card` | open |  |
-| `/theme` | open |  |
+| `/theme` | open | says that it is missing |
 | `/help` | open | lists this build's commands only |
 | `/drive` | open |  |
 | `/hive` | open |  |
@@ -238,18 +238,18 @@ Tests are named as `make test` prints them.
 | `/copy-code` | open |  |
 | `/rename` | done | `chat:continue_rename_and_new`, `chat:command_names` |
 | `/tools` | open |  |
-| `/todos` | open |  |
+| `/todos` | untested | same code as `/todo`; not typed in a test |
 | `/panel` | open |  |
 | `/tasks` | open |  |
 | `/subagents` | open |  |
-| `/workflow` | open |  |
+| `/workflow` | open | `list`, `show`, `status` (`agents:slash_commands`); running one is missing |
 | `/wf` | open |  |
 | `/codemode` | open |  |
-| `/shells` | open |  |
-| `/todo` | open |  |
-| `/goal` | open |  |
-| `/loop` | open |  |
-| `/permissions` | open |  |
+| `/shells` | open | list, start and stop (`agents:slash_commands`); no panel |
+| `/todo` | done | `context:commands` |
+| `/goal` | done | `context:commands`, `chat:goal_goes_on` |
+| `/loop` | done | `context:commands` |
+| `/permissions` | open | `status`, modes, `save`, `forget`, `reload` (`policy_session:commands_in_the_terminal`); without an argument it prints, it has no chooser |
 | `/peers` | open |  |
 | `/fast` | open |  |
 | `/freehand` | open |  |
@@ -270,13 +270,13 @@ Tests are named as `make test` prints them.
 | `/logout` | open |  |
 | `/new` | done | `chat:continue_rename_and_new`, `chat:command_names` |
 | `/clear` | done | `chat:continue_rename_and_new`, `chat:command_names` |
-| `/compact` | open |  |
+| `/compact` | done | `chat:compact_waits_for_the_run`, `chat:compact_in_the_terminal`; the summary itself is `context:compaction` |
 | `/resume` | open |  |
 | `/reload` | open |  |
-| `/hooks` | open |  |
+| `/hooks` | done | `policy_session:commands_in_the_terminal` |
 | `/reload-app` | open |  |
 | `/exit` | done | `chat:command_names` |
-| `/context` | open |  |
+| `/context` | open | the summary line (`context:commands`); not compared in full, `/context` over a long session untested |
 | `/skills` | open |  |
 | `/extensions` | open |  |
 | `/cost` | open |  |
@@ -297,7 +297,7 @@ Tests are named as `make test` prints them.
 | `/feedback` | open |  |
 | `/whats-new` | open |  |
 | `/update` | open |  |
-| `/mcp` | open |  |
+| `/mcp` | open | unknown to this build |
 | `/llama` | open |  |
 | commands of extensions, prompt templates and skills | open |  |
 
@@ -314,7 +314,7 @@ Tests are named as `make test` prints them.
 | `bash` | done | `tools:bash`, `tools:bash_processes`, `chat:chat_and_tools` |
 | `powershell` | blocked | Windows-only: ../src/shell.rs refuses it elsewhere |
 | `scheduled_job` | open |  |
-| `background_shell` | open |  |
+| `background_shell` | done | `agents:background_turn`, `agents:shell_life`, `agents:background_bash_turn` |
 | `codemode` | open |  |
 | `classify` | open |  |
 | `load_tools` | open |  |
@@ -329,7 +329,7 @@ Tests are named as `make test` prints them.
 | `mobile_device` | open |  |
 | `save_capability` | open |  |
 | `reload_harness` | open |  |
-| `tool_search` | open |  |
+| `tool_search` | done | `mcp:turn_tool_search`, `mcp:turn_search_then_call` |
 | `capture_screenshot` | open |  |
 | `search_skills` | open |  |
 | `subagent` | open |  |
@@ -338,19 +338,19 @@ Tests are named as `make test` prints them.
 | `wait_subagent` | open |  |
 | `git_inspect` | open |  |
 | `submit_review` | open |  |
-| `todo` | open |  |
-| `cron_create` | open |  |
-| `cron_list` | open |  |
-| `cron_update` | open |  |
-| `cron_delete` | open |  |
-| `workflow` | open |  |
+| `todo` | done | `context:todo_tool`, `policy_turns:own_tools_of_other_modules` |
+| `cron_create` | untested | same code as `/loop` (`context:commands`); no model called it in a test |
+| `cron_list` | untested | same code as `/loop` (`context:commands`); no model called it in a test |
+| `cron_update` | untested | no model called it in a test |
+| `cron_delete` | untested | same code as `/loop` (`context:commands`); no model called it in a test |
+| `workflow` | open | `list`, `status` and the refusals (`agents:workflow_tool`, `agents:workflow_turn`); it cannot start agents |
 | `poll_messages` | open |  |
 | `wait_for_message` | open |  |
-| `typo_prompt` | open |  |
+| `typo_prompt` | open | over `typo mcp serve` (`mcp:serve_prompt_and_sessions`); `read_only` and `goal_max_continuations` are refused |
 | `typo_classify` | open |  |
 | `typo_todo` | open |  |
-| `typo_sessions` | open |  |
-| `typo_models` | open |  |
+| `typo_sessions` | done | `mcp:serve_prompt_and_sessions` |
+| `typo_models` | open | lists the models (`mcp:serve_protocol`), but no classifier models |
 | `typo_goal` | open |  |
 | `find_skill` | open |  |
 | `free_pi_usage` | open |  |
@@ -373,7 +373,7 @@ Tests are named as `make test` prints them.
 | `agent_drive_save` | open |  |
 | `agent_drive_get` | open |  |
 | `agent_drive_list` | open |  |
-| `mcp__<server>__<tool>` | open |  |
+| `mcp__<server>__<tool>` | open | called, with progress, images and links (`mcp:turn_*`); arguments are not checked against the schema, no codemode |
 | tools of extensions | open |  |
 
 ## RPC commands
@@ -385,7 +385,7 @@ Tests are named as `make test` prints them.
 | `follow_up` | done | `turns:rpc_queues_during_a_run`; queueing while idle is `agent:rpc_queues` |
 | `abort` | done | `turns:rpc_abort_stops_the_command` |
 | `abort_subagent` | open |  |
-| `list_subagents` | open |  |
+| `list_subagents` | open | answers that there are none (`agents:rpc_without_agents`) |
 | `list_peers` | open |  |
 | `send_bus_message` | open |  |
 | `poll_bus_inbox` | open |  |
@@ -396,7 +396,7 @@ Tests are named as `make test` prints them.
 | `get_available_models` | open | lacks the Claude Code models |
 | `set_model` | done | `turns:rpc_answers_without_a_server` |
 | `set_thinking_level` | done | `turns:rpc_answers_without_a_server` |
-| `compact` | open |  |
+| `compact` | done | `context:compaction`, `context:compaction_too_small`, `context:compaction_summary_fails` |
 | `new_session` | done | `turns:rpc_answers_without_a_server`, `turns:rpc_session_change_ends_the_run` |
 | `switch_session` | done | `session_store:new_and_switch`, `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
@@ -415,9 +415,9 @@ Tests are named as `make test` prints them.
 | `set_steering_mode` | done | `turns:rpc_answers_without_a_server` |
 | `set_follow_up_mode` | done | `turns:rpc_answers_without_a_server` |
 | `clear_queue` | done | `turns:rpc_queues_during_a_run`, `agent:rpc_queues` |
-| `set_auto_compaction` | open | answers as the Rust version; there is nothing to switch yet |
-| `set_auto_retry` | open | answers as the Rust version; there is nothing to switch yet |
-| `abort_retry` | open | answers as the Rust version; there is nothing to switch yet |
+| `set_auto_compaction` | done | `context:switches` |
+| `set_auto_retry` | done | `context:switches` |
+| `abort_retry` | done | `context:switches` |
 | `extension_ui_response` | open |  |
 
 ## Events (JSON and RPC output)
@@ -438,8 +438,8 @@ Tests are named as `make test` prints them.
 | `turn_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
 | `agent_end` | done | `turns:openai_completions_turns`, `turns:tools_run_in_parallel` |
 | `agent_settled` | done | `turns:rpc_conversation` |
-| `compaction_start` | open |  |
-| `compaction_end` | open |  |
+| `compaction_start` | done | `context:overflow_and_threshold`, `context:compaction_too_small` |
+| `compaction_end` | done | `context:overflow_and_threshold`, `context:compaction_too_small` |
 
 ## Provider APIs
 
@@ -619,12 +619,12 @@ Tests are named as `make test` prints them.
 | `auth.json` (keys and tokens) | open | read (`session_models:list_auth_file`); no sign-in writes it |
 | `models.json` (custom providers and models) | done | `session_models:list_custom_provider`, `session_models:models_json_errors`, `session_models:no_model_and_broken_models_json` |
 | `trust.json` (trusted folders) | open | read (`session_models:project_settings_need_trust`); no command changes it |
-| `permissions.json` (tool permissions) | open | not read: its presence refuses every tool (`turns:unenforceable_rules_stop_the_tools`) |
-| `keybindings.json` (keys) | open |  |
-| `mcp.json` (MCP servers) | open |  |
+| `permissions.json` (tool permissions) | done | `policy:rules`, `policy:broken_rules`, `policy_session:commands_in_the_terminal` |
+| `keybindings.json` (keys) | open | read for the actions this interface has (`screens:keybindings`) |
+| `mcp.json` (MCP servers) | open | read and written (`mcp:*`); OAuth options and codemode have no effect |
 | `harnesses.json` (external harnesses) | open |  |
 | `coordinators.json` (coordinator profiles) | open |  |
-| `secrets.json` (`typo secret` store) | open |  |
+| `secrets.json` (`typo secret` store) | done | `policy_secret:*` |
 | `accounts.json` (several accounts) | open |  |
 | `freepi.json` (FreePi state) | open |  |
 | `package.json` (package manifests) | open |  |
@@ -636,7 +636,7 @@ Tests are named as `make test` prints them.
 | `SKILL.md` | open |  |
 | prompt templates | open |  |
 | agent modes (Markdown with frontmatter) | open |  |
-| themes (JSON) | open |  |
+| themes (JSON) | open | colour Markdown (`screens:theme_colours`, `screens:theme_variants`), not yet the rest of the terminal |
 | models.dev and bundled model catalog | open | bundled (`session_models:list_every_key`, `session_models:catalog_index`); no refresh from models.dev |
 | cron and trigger jobs | open |  |
 | journal entries | open |  |
@@ -918,7 +918,7 @@ Tests are named as `make test` prints them.
 | `TYPO_DEV_RELOAD` | open |  |
 | `TYPO_FRAME_MARK` | open |  |
 | `TYPO_HARNESS_NAME` | open |  |
-| `TYPO_HOOK_EVENT` | open |  |
+| `TYPO_HOOK_EVENT` | done | `policy_session:what_hooks_read_and_when_a_session_ends` |
 | `TYPO_HOT_RELOAD_POLICY` | open |  |
 | `TYPO_JOB_ID` | open |  |
 | `TYPO_JOB_NAME` | open |  |
@@ -1091,7 +1091,7 @@ Tests are named as `make test` prints them.
 | `asideModel` | open |  |
 | `authServerMetadataUrl` | open |  |
 | `autoResize` | open |  |
-| `baseDelayMs` | open |  |
+| `baseDelayMs` | done | `context:retry`, `context:switches` |
 | `blockImages` | open |  |
 | `bytesPerToolToken` | open |  |
 | `callbackPort` | open |  |
@@ -1100,8 +1100,8 @@ Tests are named as `make test` prints them.
 | `clientName` | open |  |
 | `clientSecret` | open |  |
 | `colorBlindFriendly` | open |  |
-| `compaction` | open |  |
-| `contextBudget` | open |  |
+| `compaction` | done | `context:overflow_and_threshold`, `context:switches`, `context:budget_settings` |
+| `contextBudget` | untested | read and reported as in the Rust version (`context:budget_settings`); a prompt that had to be cut to fit was not compared |
 | `defaultClassifierModel` | open |  |
 | `defaultModel` | done | `session_models:settings_default_model` |
 | `defaultProvider` | done | `session_models:settings_default_model` |
@@ -1117,17 +1117,17 @@ Tests are named as `make test` prints them.
 | `fullscreenBottomMargin` | open |  |
 | `fullscreenExitOutput` | open |  |
 | `harnesses` | open |  |
-| `hooks` | open | not enforced: every tool is refused when it is set to a limit (`turns:unenforceable_rules_stop_the_tools`) |
+| `hooks` | done | `policy_session:*`, `policy_turns:hooks_around_a_call`, `policy_turns:a_stop_hook_sends_the_model_on` |
 | `httpIdleTimeoutMs` | open |  |
 | `httpProxy` | open |  |
-| `idleCompaction` | open |  |
+| `idleCompaction` | untested | written; no test waits for an idle session |
 | `images` | open |  |
 | `journal` | open |  |
-| `keepRecentTokens` | open |  |
+| `keepRecentTokens` | done | `context:overflow_and_threshold` |
 | `lastChangelogVersion` | open |  |
 | `maxAgentDelayMs` | open |  |
 | `maxRequests` | open |  |
-| `maxRetries` | open |  |
+| `maxRetries` | done | `context:retry` |
 | `maxSubagents` | open |  |
 | `maxSubagentsTotal` | open |  |
 | `modelOverrides` | open |  |
@@ -1136,12 +1136,12 @@ Tests are named as `make test` prints them.
 | `outputPad` | open |  |
 | `packages` | open |  |
 | `permissionClassifierThreshold` | open |  |
-| `permissionMode` | open | not enforced: every tool is refused when it is set to a limit or cannot be read (`turns:unenforceable_rules_stop_the_tools`, `limits:modes_that_cannot_be_read_stop_the_tools`) |
+| `permissionMode` | open | as `--permission-mode` (`policy:modes_of_files`, `limits:modes_that_cannot_be_read_stop_the_tools`); `auto` has no classifier |
 | `reserveTokens` | open |  |
-| `retry` | open | read; no request is retried yet |
+| `retry` | done | `context:retry`, `context:switches` |
 | `scope` | open |  |
 | `serviceTier` | open |  |
-| `sessionSpendLimit` | open | a limit refuses every prompt with an error (`limits:spending_limit_is_not_ignored`) |
+| `sessionSpendLimit` | done | `context:spending_limit_stops_compaction`, `policy_session:spending_limit_of_a_continued_session`, `limits:spending_limit_is_not_ignored` |
 | `shellCommandPrefix` | done | `tools:bash_settings` |
 | `shellPath` | done | `tools:bash_settings` |
 | `showResponseStats` | open |  |
@@ -1152,7 +1152,7 @@ Tests are named as `make test` prints them.
 | `steeringMode` | open |  |
 | `taskRetention` | open |  |
 | `telemetry` | open |  |
-| `theme` | open |  |
+| `theme` | open | colours Markdown only (`screens:theme_colours`) |
 | `thinkingBudgets` | open |  |
 | `transport` | open |  |
 | `tuiMode` | open |  |
@@ -1164,7 +1164,7 @@ Tests are named as `make test` prints them.
 | --- | --- | --- |
 | 0: Success | done | `cli:version` |
 | 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_without_a_server` |
-| 3: Spending limit reached (-p and --mode json) | open |  |
+| 3: Spending limit reached (-p and --mode json) | done | `policy_turns:spending_limit` |
 | 129: Terminated by SIGHUP | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 | 130: Terminated by SIGINT | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 | 143: Terminated by SIGTERM | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode`, `saving:signal_records_a_shell_command` |

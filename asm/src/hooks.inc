@@ -74,6 +74,8 @@ struc TOOLSET
                                     ; {name, description, parameters}, or negative
     .start       resq 1             ; start(rdi = TOOLCALL*) -> as tool_start
     .cancel      resq 1             ; cancel(rdi = handle)
+    .foreign     resq 1             ; 1: tools of an extension; their names prove nothing
+                                    ; about them, so the policy trusts none as read-only
 endstruc
 
 ; One HTTP request through the system curl, for prov_curl. Zero it, then fill in.

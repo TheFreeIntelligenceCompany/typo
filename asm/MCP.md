@@ -32,10 +32,10 @@ Client:
 
 - `typo_classify` and `typo_todo` are not offered. `typo_prompt` has no `read_only` and no
   `goal_max_continuations`; a call that sends one is refused.
-- There is no permission engine. With `permissions.json` or hooks configured every direct
-  tool is refused. Without them `read`, `grep`, `find` and `ls` run in every mode, and
-  `write`, `edit` and `bash` only when the mode is `unrestricted`. The Rust program's
-  safety floor for credential files is not applied.
+- Rules, modes and the safety floor decide about the direct tools as in the Rust program
+  (`policy_gate.asm`, `pol_serve_check`); `mcp:serve_rules` compares both. Hooks are not run
+  for direct calls, as in the Rust program. In `auto` mode there is no classifier, so a call
+  that would need one is refused.
 - `typo_models` lists no classifier models. `prompts/list` has `typo_goal` only, not the
   prompt templates.
 - With `--no-session`, only the conversation that is open can be continued.

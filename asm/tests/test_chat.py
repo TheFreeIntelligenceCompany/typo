@@ -252,3 +252,35 @@ def test_command_names(case):
         type_text(case, pane, leave)
         keys(case, pane, "Enter")
         case.wait_screen(pane, "EXIT=0")
+
+
+@whole
+def test_goal_goes_on(case):
+    """A goal asks the model once more on its own, then ends; both sessions record the same."""
+    seen = []
+    for side in turns.sides(case, settings={"freeModeAtStartup": False}):
+        pane = open_chat(case, side, "-ns", "-nt", "--system-prompt", "Be brief.")
+        ask(case, pane, "/goal --max 1 Say hello.", "Goal mode started")
+        case.wait_screen(pane, "Goal mode ended without a task list, so nothing was checked: Say hello.", WAIT)
+        ask(case, pane, "/goal status", "No goal yet")
+        close(case, pane)
+        seen.append(branch(side))
+    roles = [e["message"]["role"] for e in seen[0] if "message" in e]
+    same(roles.count("assistant"), 2, "answers")
+    turns.alike(seen[0], seen[1], "session")
+
+
+@whole
+def test_compact_in_the_terminal(case):
+    """The notice after a compaction that a model summarized."""
+    from test_context import seed
+    for side in turns.sides(case, settings={"freeModeAtStartup": False, "retry": {"enabled": False},
+                                            "compaction": {"keepRecentTokens": 600, "reserveTokens": 900}}):
+        path = f"{side.home}/seeded.jsonl"
+        seed(path, side.work, rounds=2)
+        pane = open_chat(case, side, "-ns", "--session", path)
+        ask(case, pane, "/compact", "Compacting")
+        case.wait_screen(pane, "tokens to approximately", WAIT)
+        shown = " ".join(case.screen(pane).split())
+        assert re.search(r"Compacted [\d,.k]+ tokens to approximately [\d,.k]+", shown), shown
+        close(case, pane)

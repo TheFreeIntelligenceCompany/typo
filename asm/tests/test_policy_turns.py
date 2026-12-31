@@ -196,3 +196,22 @@ def test_a_stop_hook_sends_the_model_on(case):
         seen.append((done.code, users))
     same(seen[0], seen[1], "exit code and messages")
     same(seen[0][1][1:], ["[Stop hook] say goodbye"], "the hook's message")
+
+
+@whole
+def test_own_tools_of_other_modules(case):
+    """todo changes nothing, so no mode asks about it; a command is still refused."""
+    system = ("-nc", "--thinking", "off", "--system-prompt", "You are a helpful assistant. Use tools when asked.")
+    for mode in ("ask", "read-only"):
+        runs = both(case, {"permissionMode": mode}, "Call the todo tool with action add and title docs. Then say done.",
+                    arguments=("--tools", "todo", *system))
+        alike(runs, mode)
+        assert runs[0][2] and not runs[0][2][0][2], runs[0][2]
+    runs = both(case, {"permissionMode": "ask"},
+                'Call the background_shell tool with the action "start" and the command "echo made > made.txt".',
+                arguments=("--tools", "bash,background_shell"))
+    # both programs refuse the call that the model chose, in the same words
+    for run in runs:
+        assert run[2] and "blocked in non-interactive mode" in run[2][0][3], run[2]
+    same(runs[0][2][0][0], runs[1][2][0][0], "the tool")
+    same(runs[0][2][0][3], runs[1][2][0][3], "what the model is told")

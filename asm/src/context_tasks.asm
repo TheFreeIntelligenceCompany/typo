@@ -1666,10 +1666,7 @@ FUNC ct_inject
     mov rdi, rax
     LSTR rsi, rdx, "role"
     call json_remove
-    mov rdi, r13
-    LSTR rsi, rdx, "timestamp"
-    call json_remove
-    lea rdi, [ct_arena]
+    lea rdi, [ct_arena]             ; sess_append sets the timestamp, which keeps its place
     KSTR rdi, r13, "type", "custom_message"
     mov rdi, r13
     call sess_append

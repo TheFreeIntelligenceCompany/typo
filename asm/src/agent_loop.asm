@@ -2143,9 +2143,12 @@ PRIV launch
     jz .unknown
     mov [r12 + CALL.set], rdx
     ; hooks, rules, mode and the user's answer come first
-    xor ecx, ecx
-    cmp qword [r12 + CALL.set], 0
-    sete cl
+    mov ecx, 1                      ; a tool of Typo's own
+    mov rax, [r12 + CALL.set]
+    test rax, rax
+    jz .own
+    xor ecx, [rax + TOOLSET.foreign]
+.own:
     lea rdi, [r12 + CALL.tc]
     lea rsi, [begin_call]
     lea rdx, [cancel_call]

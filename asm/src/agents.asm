@@ -15,7 +15,7 @@ ag_added:   resq 1                  ; the tool set is registered
 
 section .rodata
 align 8
-agents_set: dq ag_list, ag_start, sh_cancel
+agents_set: dq ag_list, ag_start, sh_cancel, 0
 def_wf:     incbin "src/agents_wf.json"
 def_wf_len  equ $ - def_wf
 def_bg:     incbin "src/agents_bg.json"

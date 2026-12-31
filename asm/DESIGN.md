@@ -113,10 +113,17 @@ for each one, so the program always links. A module replaces its own entries.
   defines `main_dispatch` and links with everything except `main.asm`.
 - `build/catalog.inc`, made with `awk`, says where each provider's models start in the
   catalog. Only the providers in use are parsed; `shipped` asks for a name without parsing.
-- Until the policy module exists, a permission mode, `permissions.json` or `hooks` refuses
-  every tool (`permission` in `src/agent.asm`), and so does a settings file that cannot be read
-  or whose mode is unknown (`cfg_mode_problem`). Until requests are priced, a spending limit
-  refuses every prompt (`cfg_spend_limit`). A limit is never dropped in silence.
+- Every tool call of a run goes through `policy_start` (`src/policy_gate.asm`): safety floor,
+  hooks, rules, mode, then the question. A settings file that cannot be read or whose mode is
+  unknown refuses every tool (`cfg_mode_problem`). `grep` asks `pol_hides` about each file, and
+  `typo mcp serve` uses `pol_serve_check`. A limit is never dropped in silence.
+- A module's tools are a `TOOLSET`. `.foreign` marks tools of an extension: the policy trusts
+  none of them as read-only, whatever their names are.
+- `ag_busyq` says whether a run, a compaction or a Stop hook is under way; `agent_settled` is
+  its end. The terminal shows itself busy until then and holds `/compact` back meanwhile.
+- `pol_over_limit` is asked before a compaction that the user did not ask for. A run that ends
+  at the spending limit also stops cache warming (`cw_cancel`) and holds the goal's follow-ups
+  back (`ctx_goal_hold`), and so does a Deny for the latter.
 - One process works in a session at a time: a run or a shell command takes `sess_hold` and ends
   with `sess_unhold`. An entry that cannot be saved ends the run with the error in `ag_failure`.
 - Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; the

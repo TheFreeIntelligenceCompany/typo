@@ -2,8 +2,8 @@ export const meta = {
   name: 'typo-asm-wave',
   description: 'Build one wave of the assembly rebuild of typo: modules in parallel, integrate, review, fix',
   phases: [
-    { title: 'Foundation', detail: 'shared core, wave 1 only' },
-    { title: 'Modules', detail: 'five modules in separate git worktrees' },
+    { title: 'Foundation', detail: 'shared core in wave 1, smaller code in wave 3' },
+    { title: 'Modules', detail: 'separate git worktrees' },
     { title: 'Integrate', detail: 'merge, test against the Rust build, measure' },
     { title: 'Review', detail: 'adversarial review of the merged result' },
     { title: 'Fix', detail: 'repair confirmed findings' },
@@ -33,6 +33,7 @@ const WAVES = {
     ['media', 'BMP, PNG, JPEG, GIF and WebP decoding, resizing, terminal images, clipboard, preview of video, audio and meshes. Spec: image.rs, media/, media_file.rs, terminal_image.rs, mesh.rs, clipboard*'],
   ],
   4: [
+    ['screens2', 'what wave 2 left of the screens: model, session and tree pickers, settings, theme chooser, panel, document panel, completion, transcript search, title line, and the slash commands and key actions that need them. Spec: interactive/, session_picker.rs, doc_panel.rs, keybindings.rs, editor_completion.rs'],
     ['extensions', 'JSONL host for Node extensions and Code Mode. The existing JavaScript in ../src/extensions and ../vendor is loaded, not rewritten. Spec: extensions.rs, codemode.rs'],
     ['packages', 'package install, remove, update, tools manager, self-update, skills, hot reload. Spec: packages/, tools_manager.rs, skills.rs, hot_reload.rs'],
     ['automation', 'cron, trigger, automation, classify, Telegram remote and hive. Spec: automation.rs, trigger.rs, classifier.rs'],
@@ -85,13 +86,25 @@ Task: on branch feat/typo-asm in the main checkout, build the shared core listed
   log(`Foundation at ${f.commit}; not done: ${f.notDone.length}`)
 }
 
+// Every module of a wave copies the shared macros, so they get smaller before the next modules.
+if (wave === 3) {
+  phase('Foundation')
+  const f = await agent(`${RULES}
+On feat/typo-asm in the main checkout, make the program smaller without losing a feature or a check. After wave 2 it has 755 284 bytes without embedded data; the budget is 262 144. First measure where the bytes are, by section, by source file and by macro, and write the table to asm/BENCHMARKS.md. Then take the largest first. Leads counted in the sources, to be measured and not trusted: ENTER (1435 uses) and LEAVE (2128) expand in full, and a shared epilogue is one jump; FUNC and PRIV align 2237 functions to 16 bytes, which only hot loops need; 4295 text constants in macros are 1422 distinct ones, about 23 000 bytes twice (if you merge them with the linker, check that relocations into merged sections are right and that texts with a NUL inside survive); JGET, JSTR, STREQ and JSET* expand to about 20 bytes per use; mcp_client, mcp_serve, mcp_registry, provider_* and tools_* may hold their own copies of helpers that belong in the core. Turn repeated instruction sequences into tables or shared routines. Keep the macro names and their contracts so that other modules still assemble. Idle memory is 864 KiB of 1 MiB: make large static buffers smaller or allocate them when first used. Run make test and make bench before and after; startup must not get slower. Commit and push after each step that saves bytes, with the number in the message.`,
+    { label: 'smaller', phase: 'Foundation', schema: RESULT, model: 'opus' })
+  if (!f) throw new Error('the size agent returned nothing')
+  base = f.commit
+  log(`Smaller at ${f.commit}; not done: ${f.notDone.length}`)
+}
+
 phase('Modules')
 const built = await parallel(modules.map(([name, scope]) => () =>
   agent(`${RULES}
 Module "${name}" of wave ${wave}. Scope: ${scope}.
 Work in your own worktree: git worktree add ../asm-${name} -b asm/w${wave}-${name} ${base === 'the current HEAD of feat/typo-asm' ? 'feat/typo-asm' : base}. If that worktree or branch already exists from an earlier run, continue in it. Use absolute paths in your worktree and never edit the main checkout. Other agents are building the other modules (${modules.map(m => m[0]).filter(n => n !== name).join(', ')}) in their own worktrees; do not touch those.
 Own asm/src/${name}*.asm and asm/tests/${name}*. If a core file needs a change, keep it small and additive and name it in evidence. Do not edit PARITY.md; the integrator updates it from your result.
-Work through the whole scope, not a sample of it. Test against the real Rust executable where both accept the same input. Commit in working steps and push asm/w${wave}-${name}.`,
+Start by listing every open row of asm/PARITY.md that your scope covers, in all its sections: subcommands, flags, slash commands, key actions, tools, settings, file formats, and each environment variable and provider address that your Rust files read. That list is your work. Wave 2 closed only 44 rows because modules returned after the first working part; you are finished when each row on your list works and has a test, or needs an account this machine does not have, or meets a reason for blocked in DESIGN.md. Working on it for hours is expected. Do not return because a part works or a milestone is reached: commit, push and take the next row. In done, give each closed row by its exact name with its test; in notDone, each remaining row with what you tried.
+Write small code: look for a helper in the core before writing one, use tables, and record the bytes your module adds. Test against the real Rust executable where both accept the same input. Commit in working steps and push asm/w${wave}-${name}.`,
     { label: `build:${name}`, phase: 'Modules', schema: RESULT, model: 'sonnet' })))
 const ok = built.filter(Boolean)
 const missing = modules.filter((_, i) => !built[i]).map(m => m[0])

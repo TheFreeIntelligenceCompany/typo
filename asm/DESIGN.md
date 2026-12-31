@@ -167,6 +167,8 @@ Calendar `/loop` schedules use the zone in `TZ` or `/etc/localtime`.
   at once for a user like `nobody`. Root sees no folder it may not search, others do.
 - Module code is written dense from the start: look for a helper in the core and in the other
   modules before writing one, and use tables for repeated cases. The size budget is missed.
+- The ledger measures progress. Wave 2 added about 55 000 lines and closed 44 rows. A module
+  owns the open rows of its scope and works until none is left that this machine can close.
 - A feature that restricts something (permission, limit, secret handling) fails closed.
 - Check the result of every call that can fail, also of internal functions: the worst
   findings of wave 1 were results of `sess_*`, `json_write` and settings readers ignored.

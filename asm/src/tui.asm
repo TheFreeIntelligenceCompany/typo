@@ -749,6 +749,23 @@ FUNC tui_run
     mov rsi, [tmp + BUF.len]
     call tui_notice
 .no_problem:
+    mov qword [tmp + BUF.len], 0
+    lea rdi, [tmp]
+    LSTR rsi, rdx, 10
+    call cfg_api_notes
+    mov rsi, [tmp + BUF.len]
+    test rsi, rsi
+    jz .rules
+    mov rdi, [tmp + BUF.ptr]
+    inc rdi                         ; the first newline
+    dec rsi
+    cmp qword [tui_full], 0
+    jne .api_rows
+    ERRLN "%s", rdi, rsi
+    jmp .rules
+.api_rows:
+    call tui_notice
+.rules:
     mov rdi, [ag_rules_note + STR.ptr]
     mov rsi, [ag_rules_note + STR.len]
     test rdi, rdi

@@ -184,6 +184,20 @@ def test_list_stdio_servers(case):
     both.same("mcp", "list", "--json")
 
 
+def test_nul_in_a_server_command(case):
+    """No part of a command with a NUL byte runs."""
+    both = Two(case)
+    servers = {"program": {"command": "touch\0x", "args": ["program-ran"]},
+               "argument": {"command": "touch", "args": ["argument-ran\0x"]},
+               "variable": {"command": "touch", "args": ["variable-ran"], "env": {"A": "b\0c"}},
+               "folder": {"command": "touch", "args": ["folder-ran"], "cwd": ".\0x"}}
+    both.put(GLOBAL, json.dumps({"mcpServers": servers}))
+    code, _, _ = both.same("mcp", "list")
+    assert code == 1
+    for home in both.places.values():
+        assert os.listdir(f"{home}/w") == [], home
+
+
 def test_list_time_limit(case):
     both = Two(case)
     both.put(GLOBAL, '{"mcpServers": {"slow": {"command": "sleep", "args": ["5"], "timeout": 0.3}}}')

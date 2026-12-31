@@ -203,7 +203,7 @@ def test_continue_rename_and_new(case):
     answered(case, pane, side, 2)
     type_text(case, pane, "!echo one; exit 4")
     keys(case, pane, "Enter")
-    case.wait_screen(pane, "exited with code 4")
+    case.wait_screen(pane, "(exit 4)")
     entries = side.session()
     same([e["name"] for e in entries if e["type"] == "session_info"], ["my own name"], "name")
     shell = [e["message"] for e in entries if e.get("message", {}).get("role") == "bashExecution"]

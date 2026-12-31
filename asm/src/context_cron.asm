@@ -712,7 +712,8 @@ PRIV drop                           ; in rdi = index
     LEAVE
 
 ; create: add a job.  in rdi, rsi = schedule, rdx, rcx = prompt, r8, r9 = name or 0,
-; stack-free: max_runs in `new_max`   out rax = JOB*, or 0 with `err` set
+; stack-free: max_runs in `new_max`   out rax = JOB*, rdx = the time it was made at, or
+; rax = 0 with `err` set
 PRIV create
     ENTER 48
     mov r12, rdi
@@ -760,6 +761,7 @@ PRIV create
     mov [new_job + JOB.seq], rax
     mov qword [new_job + JOB.enabled], 1
     call time_now_ms
+    mov [L(32)], rax
     mov rsi, rax
     lea rdi, [new_job]
     call next_fire
@@ -773,6 +775,7 @@ PRIV create
     call mem_copy
     inc qword [njobs]
     mov rax, r12
+    mov rdx, [L(32)]
     LEAVE
 .no_prompt:
     SAY "Scheduled prompt cannot be empty"
@@ -1153,9 +1156,9 @@ FUNC cj_command
     test rax, rax
     jz .error
     mov r12, rax
+    mov r13, rdx
     BFMT rbx, "Loop cron-%u scheduled [%s] (next ", qword [r12 + JOB.seq], qword [r12 + JOB.raw + STR.ptr], qword [r12 + JOB.raw + STR.len]
-    call time_now_ms
-    mov rdx, rax
+    mov rdx, r13                    ; the same time as in create: "in 5m", not "in 4m"
     mov rdi, rbx
     mov rsi, [r12 + JOB.next]
     call relative
@@ -1322,6 +1325,7 @@ FUNC cj_tool
     test rax, rax
     jz .error
     mov r15, rax
+    mov r14, rdx
     mov rdi, r12
     call arg_max
     test edx, edx
@@ -1329,8 +1333,7 @@ FUNC cj_tool
     mov [r15 + JOB.max], rax
 .created:
     BFMT rbx, "Scheduled cron-%u [%s] (next ", qword [r15 + JOB.seq], qword [r15 + JOB.raw + STR.ptr], qword [r15 + JOB.raw + STR.len]
-    call time_now_ms
-    mov rdx, rax
+    mov rdx, r14
     mov rdi, rbx
     mov rsi, [r15 + JOB.next]
     call relative

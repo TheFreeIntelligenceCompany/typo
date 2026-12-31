@@ -3,10 +3,11 @@ loop. Both programs are run on the same input. Tests marked @turns.whole need th
 import json
 import os
 import re
+import shutil
 import time
 
 import turns
-from support import RUST
+from support import RUST, TYPO, Skip
 
 QUIET = {"retry": {"enabled": False}}
 
@@ -169,6 +170,22 @@ def test_commands(case):
 
 
 @turns.whole
+def test_loop_says_one_time(case):
+    """The time to the next run is counted from when the job was made, however slow the clock is."""
+    strace = shutil.which("strace")
+    if not strace:
+        raise Skip("strace is not installed")
+    slow = f"{strace} -o /dev/null -e trace=clock_gettime -e inject=clock_gettime:delay_exit=1500"
+    pane = case.terminal(f"{slow} {TYPO} -ns --no-session --tui-mode regular; echo EXIT=$?", 100, 30)
+    case.wait_screen(pane, "Welcome to Typo!", 30)
+    for number in range(1, 6):
+        case.tmux("send-keys", "-t", pane, "-l", "/loop 5m x")
+        time.sleep(0.5)
+        case.tmux("send-keys", "-t", pane, "Enter")
+        shown = case.wait_screen(pane, f"Loop cron-{number} scheduled", 20)
+        assert f"Loop cron-{number} scheduled [5m] (next in 5m): x" in shown, shown
+
+
 def test_todo_tool(case):
     """The model is told to call todo; both programs keep the same list in the session."""
     results = []
@@ -233,7 +250,8 @@ def test_overflow_and_threshold(case):
             rpc.ask("prompt", message="hi")
             rpc.settled()
             rpc.end()
-            results.append(told(rpc.lines))
+            # curl says how long it took to be refused
+            results.append(re.sub(r"after \d+ ms", "after N ms", json.dumps(told(rpc.lines))))
         assert results[0] == results[1], (mode, results)
 
 

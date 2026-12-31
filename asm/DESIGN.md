@@ -126,6 +126,15 @@ for each one, so the program always links. A module replaces its own entries.
   back (`ctx_goal_hold`), and so does a Deny for the latter.
 - One process works in a session at a time: a run or a shell command takes `sess_hold` and ends
   with `sess_unhold`. An entry that cannot be saved ends the run with the error in `ag_failure`.
+- Text from a user, a model or a settings file that becomes an argument, a command or a folder
+  of another program goes through `tool_nul` first: a NUL byte would cut it, and a part of
+  what was written would run.
+- Commands the user typed (`!command`, RPC `bash`) run through `tool_shell_run`
+  (`src/tools_bash.asm`), which shares shell, environment and output capture (`CAP`) with the
+  `bash` tool: the end of the output is kept, all of it is in a 0600 file when it is cut, and
+  escapes are left out. `tool_shell_message` takes vault values out of what a model reads.
+- `cfg_model_pick` returns edx = 1 when the command line is wrong. That ends a start in every
+  mode; other reasons to have no model matter only once there is a prompt.
 - Limits to know: `json_parse` accepts 512 nested levels as the Rust version does; the
   writers take any depth. Nodes keep the text of a number; the writers lay it out as the Rust
   version does (`buf_num`), which drops digits that do not fit. `str_to_f64` can be off by one

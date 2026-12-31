@@ -565,9 +565,34 @@ def test_nul_in_a_search(case):
     calls = [("grep", {"pattern": "\0zz"}), ("grep", {"pattern": "alpha\0zz", "path": "sub"}),
              ("grep", {"pattern": "alpha", "glob": "*.py\0zz"}), ("grep", {"pattern": "alpha"})]
     if shutil.which("fd") or shutil.which("fdfind"):
-        calls += [("find", {"pattern": "a*\0zz"}), ("find", {"pattern": "sub/*\0zz"})]
+        calls += [("find", {"pattern": "a*\0zz"}), ("find", {"pattern": "sub/*\0zz"}),
+                  ("find", {"pattern": "*", "path": "sub\0zz"})]
     finals = compare(case, search_files, calls, normalize=sorted_blocks)
     assert [final["isError"] for final in finals] == [True] * 3 + [False] + [True] * (len(calls) - 4), finals
+
+
+def test_file_urls(case):
+    """A path that is a file URL: what it names, and an error for one that names nothing."""
+    need("rg")
+    if not (shutil.which("fd") or shutil.which("fdfind")):
+        raise Skip("fd is not installed")
+    calls = []
+    for url in ("file://notes.txt", "file://sub", "file:///%zz", "file:///%2f", "file:///a%", "file://localhostx/a"):
+        calls += [("read", {"path": url}), ("write", {"path": url, "content": "x"}), ("ls", {"path": url}),
+                  ("edit", {"path": url, "edits": [{"oldText": "a", "newText": "b"}]}),
+                  ("grep", {"path": url, "pattern": "a"}), ("find", {"path": url, "pattern": "*"})]
+    refused = len(calls)
+    calls += [("read", {"path": url}) for url in ("file://", "file://localhost", "file://?q", "file://#f")]
+    calls += [("ls", {"path": f"file://localhost{case.work}/sub"}), ("ls", {"path": f"file://{case.work}/sub?x"})]
+    finals = compare(case, search_files, calls, normalize=sorted_blocks)
+    assert all(final["isError"] for final in finals[:refused]), finals
+    # the permission checks look at the path first
+    asked = "".join(json.dumps({"jsonrpc": "2.0", "id": i, "method": "tools/call",
+                                "params": {"name": name, "arguments": arguments}}) + "\n"
+                    for i, (name, arguments) in enumerate(calls[:refused]))
+    for mode in ("unrestricted", "ask", "auto"):
+        done = case.typo("mcp", "serve", "--permission-mode", mode, input=asked)
+        same((mode, done.code, len(done.out.splitlines())), (mode, 0, refused), repr(done))
 
 
 def test_find(case):

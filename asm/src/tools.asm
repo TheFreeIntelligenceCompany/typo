@@ -1171,7 +1171,7 @@ FUNC tool_resolve
     lea rdi, [L(16)]
     call buf_free
     test r14, r14
-    js .out
+    js .resolved
     ; a new file in a folder with such a name stays in that folder
     test r13, r13
     jz .check

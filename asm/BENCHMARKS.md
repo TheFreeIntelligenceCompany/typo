@@ -1,6 +1,6 @@
 # Measurements
 
-Measured on 2026-12-31, after the merge of wave 2. The Rust version is
+Measured on 2026-12-31, after the merge of wave 2. Sizes are those of the review fixes after it. The Rust version is
 `cargo build --release --locked` (rustc 1.100.1) of the same tree, version 0.1.56.
 
 Machine: virtual machine, 4 processors of an Intel Xeon at 2.30 GHz, 16 GB memory,
@@ -8,8 +8,8 @@ Linux 6.18.44, NASM 2.16.01.
 
 | Measure | Assembly | Rust | Budget | |
 |---|---|---|---|---|
-| Stripped executable, embedded data excluded | 755 284 bytes | not separable | 262 144 bytes | **missed** by 493 140 bytes |
-| Stripped executable, whole file | 1 914 264 bytes | 53 205 904 bytes | | |
+| Stripped executable, embedded data excluded | 755 508 bytes | not separable | 262 144 bytes | **missed** by 493 364 bytes |
+| Stripped executable, whole file | 1 914 488 bytes | 53 205 904 bytes | | |
 | `--version` | 0.221 ms | 1.603 ms | under 1 ms | met |
 | `--help` | 0.246 ms | 1.761 ms | | |
 | RPC start, `get_state`, exit | 0.483 ms | 3.152 ms | under 2 ms | met |

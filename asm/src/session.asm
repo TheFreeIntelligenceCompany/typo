@@ -890,16 +890,22 @@ FUNC sess_new
 ; sess_switch: open another session file, or name a new one.
 ; in  rdi, rsi = path      out rax = 0 / -E_MSG
 FUNC sess_switch
-    ENTER 32
+    ENTER 32 + STAT_size
+    mov [L(16)], rdi
+    mov [L(24)], rsi
     call abs_path
     JERR .out
     mov r12, rax
     mov r13, rdx
     mov rdi, rax
     mov rsi, rdx
-    call file_kind
-    test eax, eax
-    jz .new
+    lea rdx, [L(32)]
+    call file_stat
+    cmp rax, -ENOENT
+    je .new
+    JERR .refused                   ; a name that no file can have is no new session
+    mov eax, [L(32) + STAT.mode]
+    and eax, S_IFMT
     cmp eax, S_IFDIR
     je .load
     cmp eax, S_IFREG
@@ -918,6 +924,7 @@ FUNC sess_switch
     mov rsi, rdx
     mov edx, 0o777
     call dir_make_all
+    JERR .io
     mov [L(0)], r12
     mov [L(8)], r13
     xor edi, edi
@@ -947,6 +954,22 @@ FUNC sess_switch
 .other:
     ERRF "Not a session file: %s", r12, r13
 .out:
+    LEAVE
+.refused:
+    mov rbx, rax
+    mov rdi, r12
+    mov rsi, r13
+    call tool_nul
+    test rax, rax
+    js .nul
+    mov rax, rbx
+.io:                                ; rax = -errno: say which path
+    mov rdi, rax
+    call err_text
+    ERRF "%s: %s", qword [L(16)], qword [L(24)], rax, rdx
+    LEAVE
+.nul:
+    ERRF "%s: file name contained an unexpected NUL byte", qword [L(16)], qword [L(24)]
     LEAVE
 
 ; branch_to: copy the path to a leaf into a new session and make it the open one.
@@ -1276,8 +1299,6 @@ FUNC session_main
     call cfg_load
     JERR .error
     call scfg_init_auth
-    call args_unknown_flags         ; extensions that register flags are not part of this build
-    JERR .error
     mov rdi, rbx
     call agent_init
     JERR .error

@@ -884,6 +884,11 @@ FUNC tool_search_start
     test rax, rax
     js .spawn_failed
 .whole:
+    mov rdi, [rbx + SEA.dir + STR.ptr]
+    mov rsi, [rbx + SEA.dir + STR.len]
+    call tool_nul
+    test rax, rax
+    js .spawn_failed
     lea rdi, [v_tool_search_start_spawn]
     mov esi, SPAWN_size
     call mem_zero

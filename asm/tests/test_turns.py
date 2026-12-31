@@ -380,6 +380,13 @@ ANSWERED = [
 
 
 @whole
+def test_a_path_that_is_refused(case):
+    """The model names a file URL with a host: the call fails, and the run goes on."""
+    name, arguments, failed, text = turns.calls(compare(case, turns.READ_URL).session())[0]
+    same((name, arguments, failed, text), ("read", {"path": "file://notes.txt"}, True, "Invalid file URL path or host"), "the call")
+
+
+@whole
 def test_flags_in_a_turn(case):
     """Command lines of -p and json mode: the answer, the exit code and what the session keeps,
     with the number of tokens in each request."""

@@ -15,6 +15,7 @@ import subprocess
 import termios
 import time
 
+import turns
 from support import ASM, RUST, TYPO, Skip, same
 
 TUI = f"{ASM}/build/tui"
@@ -212,18 +213,54 @@ def test_shell_commands_history_and_abort(case):
     keys(case, pane, "Enter")
     case.wait_screen(pane, "sleep 30; touch done …")
     keys(case, pane, "Escape")
-    case.wait_screen(pane, "Command aborted")
+    case.wait_screen(pane, "(cancelled)")
     type_text(case, pane, "!printf 'a\\033[2Jb\\n'; false")
     keys(case, pane, "Enter")
-    shown = case.wait_screen(pane, "Command exited with code 1")
+    shown = case.wait_screen(pane, "(exit 1)")
     assert "\n     ab" in shown and "Welcome to Typo!" in case.screen(pane, "-S", "-"), shown
     # a command that leaves a writer behind holding the pipe must not hang the interface
-    type_text(case, pane, "!yes & sleep 0.2")
+    type_text(case, pane, "!timeout 0.5 yes & sleep 0.2")
     keys(case, pane, "Enter", pause=1.5)
     type_text(case, pane, "still here", 0.5)
     same(editor_rows(case.screen(pane)), [" still here"], "responsive")
     keys(case, pane, "C-c", "C-d")
     case.wait_screen(pane, "EXIT=0")
+
+
+def test_long_shell_output_is_kept(case):
+    """A !command keeps the end of a long output, says so, and names the file with all of it."""
+    seen = []
+    for side in turns.sides(case, **{**turns.CLOSED, "settings": {**SETTINGS, "retry": {"enabled": False}}}):
+        program = side.program
+        side.run("-ns", "-p", "hello", input=b"")       # a session is saved from its first message on
+        pane = case.terminal(f"cd {side.work}; HOME={side.home} TMPDIR={side.home} {program} -c -ns --tui-mode regular; "
+                             "echo EXIT=$?", 100, 30)
+        case.wait_screen(pane, "────")
+        time.sleep(1)
+
+        def saved():
+            return [e["message"] for e in side.session() if e.get("message", {}).get("role") == "bashExecution"]
+        for number, (command, end) in enumerate((("seq 5000000", "Output truncated. Full output:"), ("seq 3000", "Output truncated."),
+                                                 ("printf 'a\\rb\\tc\\n'; exit 4", "(exit 4)"))):
+            type_text(case, pane, f"!{command}")
+            keys(case, pane, "Enter")
+            for _ in range(400):
+                if len(saved()) > number:
+                    break
+                time.sleep(0.1)
+            case.wait_screen(pane, end)
+            time.sleep(0.3)
+        entries = saved()
+        same(len(entries), 3, f"entries of {program}")
+        for entry in entries:
+            entry.pop("timestamp")
+            if "fullOutputPath" in entry:
+                with open(entry["fullOutputPath"]) as file:
+                    entry["fullOutputPath"] = file.read().count("\n")
+        seen.append(entries)
+        keys(case, pane, "C-c", "C-d")
+    same(json.dumps(seen[0]), json.dumps(seen[1]), "the saved commands")
+    same([e.get("fullOutputPath") for e in seen[0]], [5000000, 3000, None], "lines in the files")
 
 
 def test_commands(case):

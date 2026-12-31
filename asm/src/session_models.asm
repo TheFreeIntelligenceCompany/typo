@@ -2007,6 +2007,11 @@ PRIV command_value
     xor eax, eax
     mov ecx, (CAPTURE_size + BUF_size) / 8
     rep stosq
+    mov rdi, r12
+    mov rsi, r13
+    call tool_nul                   ; the shell would run the part before it
+    test rax, rax
+    js .failed
     lea rax, [sh_path]
     mov [.argv], rax
     lea rax, [sh_flag]
@@ -3665,25 +3670,21 @@ FUNC cfg_models_error
     mov rdx, [m_config_err + 8]
     ret
 
-; warnings: what --list-models says about models.json.
-PRIV list_warnings
-    ENTER BUF_size + 8
+; cfg_api_notes: which models of models.json are hidden because Typo does not know their api.
+; in  rdi = BUF* to append to, rsi, rdx = text before each note
+FUNC cfg_api_notes
+    ENTER 32
+    mov [L(0)], rdi
+    mov [L(8)], rsi
+    mov [L(16)], rdx
     call load_config
-    cmp qword [m_config_err], 0
-    je .apis
-    ERRLN "Warning: errors loading models.json:%c%s", 10, qword [m_config_err], qword [m_config_err + 8]
-    jmp .out
-.apis:
     JGET qword [m_config], "providers"
     mov rdi, rax
-    test rax, rax
-    jz .out
-    mov r15, rax
     call json_first
     mov rbx, rax
 .unknown:
     test rbx, rbx
-    jz .names
+    jz .out
     JGET rbx, "models"
     mov rdi, rax
     test rax, rax
@@ -3715,7 +3716,12 @@ PRIV list_warnings
     jnz .next_model
     STREQ r13, r14, "pi-virtual"
     jnz .next_model
-    ERRLN "Warning: models.json: Typo does not know the api %c%s%c of provider %c%s%c, so the models that use it are hidden. Most servers use %c%s%c; others are %c%s%c, %c%s%c and %c%s%c.", 34, r13, r14, 34, 34, qword [rbx + JN.key], qword [rbx + JN.klen], 34, 34, completions_word, 18, 34, 34, responses_word, 16, 34, 34, messages_word, 18, 34, 34, google_word, 20, 34
+    mov rdi, [L(0)]
+    mov rsi, [L(8)]
+    mov rdx, [L(16)]
+    call buf_append
+    mov rcx, [L(0)]
+    BFMT rcx, "models.json: Typo does not know the api %c%s%c of provider %c%s%c, so the models that use it are hidden. Most servers use %c%s%c; others are %c%s%c, %c%s%c and %c%s%c.", 34, r13, r14, 34, 34, qword [rbx + JN.key], qword [rbx + JN.klen], 34, 34, completions_word, 18, 34, 34, responses_word, 16, 34, 34, messages_word, 18, 34, 34, google_word, 20, 34
     jmp .next_unknown
 .next_model:
     mov r12, [r12 + JN.next]
@@ -3723,7 +3729,39 @@ PRIV list_warnings
 .next_unknown:
     mov rbx, [rbx + JN.next]
     jmp .unknown
+.out:
+    LEAVE
+
+; warnings: what --list-models says about models.json.
+PRIV list_warnings
+    ENTER BUF_size + 8
+    call load_config
+    cmp qword [m_config_err], 0
+    je .apis
+    ERRLN "Warning: errors loading models.json:%c%s", 10, qword [m_config_err], qword [m_config_err + 8]
+    jmp .out
+.apis:
+    xor eax, eax
+    mov [L(0)], rax
+    mov [L(8)], rax
+    mov [L(16)], rax
+    lea rdi, [L(0)]
+    LSTR rsi, rdx, 10, "Warning: "
+    call cfg_api_notes
+    mov rsi, [L(BUF.len)]
+    test rsi, rsi
+    jz .names
+    mov rdi, [L(0)]
+    inc rdi                         ; the first newline
+    dec rsi
+    ERRLN "%s", rdi, rsi
+    lea rdi, [L(0)]
+    call buf_free
 .names:
+    JGET qword [m_config], "providers"
+    mov r15, rax
+    test rax, rax
+    jz .out
     call load_auth
     test rax, rax
     js .out
@@ -4970,6 +5008,7 @@ PRIV scoped
     %define .enabled L(80)          ; node of enabledModels when no --models
     %define .pat    L(88)
     %define .patlen L(96)
+    %define .whole  L(104)          ; its length with the level
     mov [.args], rdi
     mov [.models], rsi
     mov [.wp], rdx
@@ -5017,6 +5056,7 @@ PRIV scoped
 .pattern:
     mov r14, [.pat]
     mov r15, [.patlen]
+    mov [.whole], r15
     xor ecx, ecx
 .wild:
     cmp rcx, r15
@@ -5103,7 +5143,7 @@ PRIV scoped
     test r15, r15
     jnz .next
 .unmatched:
-    ERRLN "Warning: No models match pattern %c%s%c", 34, qword [.pat], qword [.patlen], 34
+    ERRLN "Warning: No models match pattern %c%s%c", 34, qword [.pat], qword [.whole], 34
     jmp .next
 .done:
     mov rax, [.first]
@@ -5167,6 +5207,7 @@ PRIV scoped
 %undef .enabled
 %undef .pat
 %undef .patlen
+%undef .whole
 
 ; full_name: "provider/id".  in rdi = ARENA*, rsi = model     out rax, rdx
 PRIV full_name
@@ -5360,7 +5401,9 @@ FUNC cfg_model_note
 
 ; cfg_model_pick: flags, then the --models list, the session's model, the saved default,
 ; the first usable one.
-; in  rdi = ARGS*      out rax = model node; -E_MSG
+; in  rdi = ARGS*
+; out rax = model node; or -E_MSG, with edx = 1 when the command line is wrong (Typo must not
+;     start) and 0 when only no model is there to use
 FUNC cfg_model_pick
     ENTER 128
     %define .args   L(0)
@@ -5383,18 +5426,63 @@ FUNC cfg_model_pick
     mov qword [m_note], 0
     mov qword [m_note + 8], 0
     mov qword [m_key_provider], 0
+    ; a flag for the model wins, but the patterns of --models are still looked at
+    mov rax, [rbx + ARGS.model + STR.ptr]
+    or rax, [rbx + ARGS.provider + STR.ptr]
+    jz .settings
+    call cfg_settings
+    JGET rax, "enabledModels"
+    mov rdi, rax
+    call json_first
+    or rax, [rbx + ARGS.models + BUF.len]
+    jz .flags
+    mov edi, 1
+    call enumerate
+    JERR .out
+    mov rdi, rbx
+    mov rsi, rax
+    xor edx, edx
+    xor r8d, r8d
+    call scoped
+    call .no_level
+.flags:
     cmp qword [rbx + ARGS.model + STR.ptr], 0
     je .no_flag
     mov rdi, rbx
     call cli_model
-    JERR .out
+    JERR .unknown
     mov [.picked], rax
     jmp .chosen
 .no_flag:
-    cmp qword [rbx + ARGS.provider + STR.ptr], 0
-    je .settings
     ERRF "Error: --provider requires --model (for example: --provider %s --model <pattern>)", qword [rbx + ARGS.provider + STR.ptr], qword [rbx + ARGS.provider + STR.len]
-    jmp .out
+    jmp .wrong
+.unknown:                           ; a mistake in models.json may be why
+    sub rsp, BUF_size + 8
+    mov rbx, rsp
+    xor ecx, ecx
+    mov [rbx], rcx
+    mov [rbx + 8], rcx
+    mov [rbx + 16], rcx
+    mov rdi, rax
+    call err_text
+    mov rdi, rbx
+    mov rsi, rax
+    call buf_append
+    call cfg_models_error
+    test rax, rax
+    jz .apis
+    BFMT rbx, "%cmodels.json error: %s", 10, rax, rdx
+.apis:
+    mov rdi, rbx
+    LSTR rsi, rdx, 10
+    call cfg_api_notes
+    ERRF "%s", qword [rbx + BUF.ptr], qword [rbx + BUF.len]
+    mov rdi, rbx
+    call buf_free
+    mov rax, -E_MSG
+.wrong:
+    mov edx, 1
+    LEAVE
 .settings:
     call saved_model
     mov [.sp], rax
@@ -5414,8 +5502,6 @@ FUNC cfg_model_pick
     JSTR rbx, "defaultModel"
     mov [.dm], rax
     mov [.dmlen], rdx
-    cmp qword [.existing], 0
-    jne .resume
     mov rdi, [.args]
     mov rsi, [.usable]
     mov rdx, [.dp]
@@ -5423,14 +5509,18 @@ FUNC cfg_model_pick
     mov r8, [.dm]
     mov r9, [.dmlen]
     call scoped
+    cmp qword [.existing], 0
+    jne .named
     mov [.picked], rax
     test rax, rax
     jnz .chosen
-    ; only a model the command line names says whose key --api-key is
+.named:
+    call .no_level
+    ; only a model the command line names says whose key --api-key is: a key must not go to
+    ; whatever provider a continued session used last
     mov rax, [.args]
     cmp qword [rax + ARGS.api_key + STR.len], 0
     jne .key_needs_model
-.resume:
     mov rdi, [.usable]
     cmp qword [.sp], 0
     je .default
@@ -5469,9 +5559,6 @@ FUNC cfg_model_pick
     test rax, rax
     jnz .chosen
 .nothing:
-    mov rbx, [.args]
-    cmp qword [rbx + ARGS.api_key + STR.ptr], 0
-    jne .key_needs_model
     sub rsp, BUF_size + 8
     mov qword [rsp], 0
     mov qword [rsp + 8], 0
@@ -5489,7 +5576,7 @@ FUNC cfg_model_pick
     jmp .out
 .key_needs_model:
     ERRF "--api-key requires a model to be specified via --model, --provider/--model, or --models"
-    jmp .out
+    jmp .wrong
 .chosen:
     mov rdi, [.picked]
     LSTR rsi, rdx, "provider"
@@ -5501,7 +5588,12 @@ FUNC cfg_model_pick
     mov [m_key_provider + 8], rdx
     mov rax, [.picked]
 .out:
+    xor edx, edx
     LEAVE
+.no_level:
+    mov qword [m_level], 0
+    mov qword [m_level + 8], 0
+    ret
 .keep_note:                         ; rax = -E_MSG
     sub rsp, 8
     mov rdi, rax

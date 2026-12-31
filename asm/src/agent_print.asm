@@ -2,7 +2,7 @@
 ; (prompts, @file attachments).
 %include "src/agent.inc"
 
-LIMIT equ 16 * 1024 * 1024          ; most bytes of stdin or of one attachment
+LIMIT equ 16 * 1024 * 1024          ; most bytes of one attachment
 
 section .bss
 alignb 8
@@ -105,9 +105,7 @@ PRIV stdin_ready
     js .failed
     jz .ended
     add [o_piped + BUF.len], rax
-    cmp qword [o_piped + BUF.len], LIMIT
-    jbe .out
-    mov rax, -E_TOOBIG
+    jmp .out
 .failed:
     mov [o_failed], rax
 .ended:
@@ -116,7 +114,8 @@ PRIV stdin_ready
     LEAVE
 
 ; read_stdin: what was piped in, trimmed as JavaScript trims. Read on the loop, so that a
-; signal ends the wait for a writer that never closes the pipe.  out rax, rdx
+; signal ends the wait for a writer that never closes the pipe.
+; out rax, rdx = text (0, 0 for none), or rax = -1 after printing why it cannot be read
 PRIV read_stdin
     ENTER
     xor edi, edi
@@ -155,6 +154,8 @@ PRIV read_stdin
 .bad:
     mov rdi, r12
     call err_report
+    mov rax, -1
+    LEAVE
 .none:
     xor eax, eax
     xor edx, edx
@@ -267,6 +268,8 @@ PRIV gather
     call json_new_arr
     mov [o_images], rax
     call read_stdin
+    test rax, rax
+    js .out
     mov r14, rax
     mov r15, rdx
     xor ebx, ebx

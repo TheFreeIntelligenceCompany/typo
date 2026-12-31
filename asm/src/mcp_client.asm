@@ -2909,8 +2909,20 @@ PRIV child_environment
     call smod_resolve
     test rax, rax
     js .out
-    mov r8, rax
-    mov r9, rdx
+    mov [L(0)], rax
+    mov [L(8)], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call tool_nul
+    test rax, rax
+    js .out
+    mov rdi, [r14 + JN.key]
+    mov rsi, [r14 + JN.klen]
+    call tool_nul
+    test rax, rax
+    js .out
+    mov r8, [L(0)]
+    mov r9, [L(8)]
     mov rdi, rbx
     mov rsi, r13
     mov rdx, [r14 + JN.key]
@@ -2969,8 +2981,14 @@ PRIV start_stdio
     JSTR [rbx + SRV.cfg], "command"
     mov [L(SPAWN_size + 16)], rax
     mov [L(SPAWN_size + 24)], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call tool_nul                   ; it would run another program than the one named
+    test rax, rax
+    js .msg
     mov rdi, r12
-    mov rsi, rax
+    mov rsi, [L(SPAWN_size + 16)]
+    mov rdx, [L(SPAWN_size + 24)]
     call expand_home
     mov [r15], rax
     mov [L(SPAWN_size + 32)], r15
@@ -2981,6 +2999,11 @@ PRIV start_stdio
     add r15, 8
     test r13, r13
     jz .args_done
+    mov rdi, [r13 + JN.ptr]
+    mov rsi, [r13 + JN.len]
+    call tool_nul
+    test rax, rax
+    js .msg
     mov rdi, r12
     mov rsi, [r13 + JN.ptr]
     mov rdx, [r13 + JN.len]
@@ -2998,8 +3021,16 @@ PRIV start_stdio
     JSTR [rbx + SRV.cfg], "cwd"
     test rax, rax
     jz .env
+    mov [L(SPAWN_size + 56)], rax
+    mov [L(SPAWN_size + 64)], rdx
+    mov rdi, rax
+    mov rsi, rdx
+    call tool_nul
+    test rax, rax
+    js .msg
     mov rdi, r12
-    mov rsi, rax
+    mov rsi, [L(SPAWN_size + 56)]
+    mov rdx, [L(SPAWN_size + 64)]
     call expand_home
     mov rcx, rax
     mov r8, rdx

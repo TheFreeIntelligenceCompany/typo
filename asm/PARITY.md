@@ -69,9 +69,9 @@ Tests are named as `make test` prints them.
 | `--verbose` | open | parsed as in the Rust version, without effect yet |
 | `--offline` | open | accepted; nothing in this build goes online on its own yet |
 | `--timp` | open | parsed as in the Rust version, without effect yet |
-| `--provider` | done | `turns:flags_without_a_server` |
-| `--model` | done | `turns:flags_without_a_server` |
-| `--api-key` | done | `turns:flags_without_a_server` |
+| `--provider` | done | `turns:flags_without_a_server`, `limits:model_flags_without_a_prompt` |
+| `--model` | done | `turns:flags_without_a_server`, `limits:model_flags_without_a_prompt` |
+| `--api-key` | done | `turns:flags_without_a_server`, `limits:model_flags_without_a_prompt`, `limits:api_key_names_its_model` |
 | `--system-prompt` | done | `turns:flags_without_a_server` |
 | `--session` | done | `turns:session_flags_without_a_server`, `session_store:*` |
 | `--session-id` | done | `turns:session_flags_without_a_server`, `session_store:*` |
@@ -84,7 +84,7 @@ Tests are named as `make test` prints them.
 | `--skill` | open | parsed as in the Rust version, without effect yet |
 | `--prompt-template` | open | parsed as in the Rust version, without effect yet |
 | `--theme` | open | parsed as in the Rust version, without effect yet |
-| `--models` | done | `turns:flags_without_a_server` |
+| `--models` | done | `turns:flags_without_a_server`, `limits:model_flags_without_a_prompt` |
 | `--tools` | done | `turns:flags_without_a_server` |
 | `-t` | done | `turns:flags_without_a_server` |
 | `--exclude-tools` | done | `turns:flags_without_a_server` |
@@ -114,7 +114,7 @@ Tests are named as `make test` prints them.
 | argument errors: every message, stream and exit code | done | `cli:argument_errors` compares 73 command lines with the Rust version |
 | `@file` arguments | done | text, empty, missing and folder: `turns:flags_without_a_server`, `chat:prompt_and_file_from_the_command_line`; pictures are attached without resizing: row images |
 | arguments behind `--` | done | `turns:flags_without_a_server` |
-| piped stdin as part of the prompt | done | `turns:flags_without_a_server` |
+| piped stdin as part of the prompt | done | `turns:flags_without_a_server`, `limits:piped_input_is_whole` |
 | a misplaced subcommand is reported | done | `cli:argument_errors` |
 | arguments that are not UTF-8 are refused | done | `cli:invalid_utf8_argument` |
 | session flags that conflict are refused | done | `cli:argument_errors` |
@@ -248,7 +248,7 @@ Tests are named as `make test` prints them.
 | `/shells` | open | list, start and stop (`agents:slash_commands`); no panel |
 | `/todo` | done | `context:commands` |
 | `/goal` | done | `context:commands`, `chat:goal_goes_on` |
-| `/loop` | done | `context:commands` |
+| `/loop` | done | `context:commands`, `context:loop_says_one_time` |
 | `/permissions` | open | `status`, modes, `save`, `forget`, `reload` (`policy_session:commands_in_the_terminal`); without an argument it prints, it has no chooser |
 | `/peers` | open |  |
 | `/fast` | open |  |
@@ -305,12 +305,12 @@ Tests are named as `make test` prints them.
 
 | Name | State | Evidence or reason |
 | --- | --- | --- |
-| `ls` | done | `tools:ls` |
-| `find` | done | `tools:find`, `tools:nul_in_a_search` |
-| `grep` | done | `tools:grep`, `tools:nul_in_a_search` |
-| `read` | done | `tools:read`, `tools:read_ranges`, `chat:chat_and_tools`; pictures: row images |
-| `write` | done | `tools:write`, `chat:chat_and_tools` |
-| `edit` | done | `tools:edit`, `tools:edit_random`, `chat:chat_and_tools` |
+| `ls` | done | `tools:ls`, `tools:file_urls` |
+| `find` | done | `tools:find`, `tools:nul_in_a_search`, `tools:file_urls` |
+| `grep` | done | `tools:grep`, `tools:nul_in_a_search`, `tools:file_urls` |
+| `read` | done | `tools:read`, `tools:read_ranges`, `chat:chat_and_tools`; pictures: row images, `tools:file_urls`, `turns:a_path_that_is_refused` |
+| `write` | done | `tools:write`, `chat:chat_and_tools`, `tools:file_urls` |
+| `edit` | done | `tools:edit`, `tools:edit_random`, `chat:chat_and_tools`, `tools:file_urls` |
 | `bash` | done | `tools:bash`, `tools:bash_processes`, `chat:chat_and_tools` |
 | `powershell` | blocked | Windows-only: ../src/shell.rs refuses it elsewhere |
 | `scheduled_job` | open |  |
@@ -389,7 +389,7 @@ Tests are named as `make test` prints them.
 | `list_peers` | open |  |
 | `send_bus_message` | open |  |
 | `poll_bus_inbox` | open |  |
-| `get_state` | done | `turns:rpc_answers_without_a_server` |
+| `get_state` | done | `turns:rpc_answers_without_a_server`, `limits:state_without_a_model` |
 | `get_messages` | done | `turns:rpc_answers_without_a_server` |
 | `get_last_assistant_text` | done | `turns:rpc_conversation`, `turns:rpc_answers` |
 | `get_session_stats` | open | lacks `contextUsage` |
@@ -398,12 +398,12 @@ Tests are named as `make test` prints them.
 | `set_thinking_level` | done | `turns:rpc_answers_without_a_server` |
 | `compact` | done | `context:compaction`, `context:compaction_too_small`, `context:compaction_summary_fails` |
 | `new_session` | done | `turns:rpc_answers_without_a_server`, `turns:rpc_session_change_ends_the_run` |
-| `switch_session` | done | `session_store:new_and_switch`, `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
+| `switch_session` | done | `session_store:new_and_switch`, `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server`, `limits:switch_to_a_session_that_cannot_be` |
 | `fork` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `clone` | done | `turns:rpc_fork_clone_new_and_switch`, `turns:rpc_answers_without_a_server` |
 | `export_html` | open |  |
-| `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command`, `saving:rpc_says_what_was_not_saved`, `limits:nul_in_an_rpc_command` |
-| `abort_bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command` |
+| `bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command`, `saving:rpc_says_what_was_not_saved`, `limits:nul_in_an_rpc_command`, `limits:output_of_an_rpc_command`, `limits:vault_values_in_shell_output` |
+| `abort_bash` | done | `agent:rpc_shell_command`, `agent:rpc_abort_shell_command`, `limits:background_writer_does_not_block_rpc` |
 | `get_entries` | done | `turns:rpc_answers_without_a_server` |
 | `get_tree` | done | `tree:shapes`, `tree:labels`, `tree:random_trees`, `tree:deep_branch` |
 | `get_commands` | open | answers an empty list |
@@ -617,7 +617,7 @@ Tests are named as `make test` prints them.
 | --- | --- | --- |
 | `settings.json` (global and project settings) | open | read, merged and trusted (`session_models:*`); most settings have no effect yet, nothing writes the file |
 | `auth.json` (keys and tokens) | open | read (`session_models:list_auth_file`); no sign-in writes it |
-| `models.json` (custom providers and models) | done | `session_models:list_custom_provider`, `session_models:models_json_errors`, `session_models:no_model_and_broken_models_json` |
+| `models.json` (custom providers and models) | done | `session_models:list_custom_provider`, `session_models:models_json_errors`, `session_models:no_model_and_broken_models_json`, `limits:model_flags_without_a_prompt` |
 | `trust.json` (trusted folders) | open | read (`session_models:project_settings_need_trust`); no command changes it |
 | `permissions.json` (tool permissions) | done | `policy:rules`, `policy:broken_rules`, `policy_session:commands_in_the_terminal` |
 | `keybindings.json` (keys) | open | read for the actions this interface has (`screens:keybindings`) |
@@ -1117,7 +1117,7 @@ Tests are named as `make test` prints them.
 | `fullscreenBottomMargin` | open |  |
 | `fullscreenExitOutput` | open |  |
 | `harnesses` | open |  |
-| `hooks` | done | `policy_session:*`, `policy_turns:hooks_around_a_call`, `policy_turns:a_stop_hook_sends_the_model_on` |
+| `hooks` | done | `policy_session:*`, `policy_turns:hooks_around_a_call`, `policy_turns:a_stop_hook_sends_the_model_on`, `limits:nul_in_a_configured_command` |
 | `httpIdleTimeoutMs` | open |  |
 | `httpProxy` | open |  |
 | `idleCompaction` | untested | written; no test waits for an idle session |
@@ -1142,7 +1142,7 @@ Tests are named as `make test` prints them.
 | `scope` | open |  |
 | `serviceTier` | open |  |
 | `sessionSpendLimit` | done | `context:spending_limit_stops_compaction`, `policy_session:spending_limit_of_a_continued_session`, `limits:spending_limit_is_not_ignored` |
-| `shellCommandPrefix` | done | `tools:bash_settings` |
+| `shellCommandPrefix` | done | `tools:bash_settings`, for the user's own commands `limits:output_of_an_rpc_command` |
 | `shellPath` | done | `tools:bash_settings` |
 | `showResponseStats` | open |  |
 | `skills` | open |  |
@@ -1163,7 +1163,7 @@ Tests are named as `make test` prints them.
 | Name | State | Evidence or reason |
 | --- | --- | --- |
 | 0: Success | done | `cli:version` |
-| 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_without_a_server` |
+| 1: Error or aborted request | done | `cli:argument_errors`, `turns:flags_without_a_server`, `limits:model_flags_without_a_prompt`, `limits:piped_input_is_whole` |
 | 3: Spending limit reached (-p and --mode json) | done | `policy_turns:spending_limit` |
 | 129: Terminated by SIGHUP | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |
 | 130: Terminated by SIGINT | done | `agent:signal_while_waiting_for_stdin`, `turns:interrupt_in_print_mode` |

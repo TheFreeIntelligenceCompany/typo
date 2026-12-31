@@ -46,6 +46,7 @@ TWICE = ("Call the bash tool two times in the same reply: first with the command
 WRITE = 'Use the write tool to create made.txt with the content "hello".'
 EDIT = 'Use the edit tool to replace "two" with "three" in made.txt.'
 READ = "Use the read tool to read made.txt, then say done."
+READ_URL = "Use the read tool to read file://notes.txt"
 READ_MISSING = "Use the read tool to read missing.txt."
 
 _servers = {}

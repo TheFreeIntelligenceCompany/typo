@@ -6,23 +6,13 @@ API ag_line, ag_retrying, ag_terminal_only, ag_on_start
 
 LINE_MAX_BYTES equ 64 * 1024 * 1024
 BASH_SLOTS equ 4
-BASH_TAIL equ 50 * 1024             ; most bytes of output in a response
-BASH_KEEP equ 16 * 1024 * 1024      ; most bytes kept while it runs
 
 struc BASH
     .used   resq 1
-    .pid    resq 1
-    .fd     resq 1                  ; -1 once closed
-    .exited resq 1
-    .status resq 1
-    .cancel resq 1
     .cmd    resq 1                  ; the command object, in .arena
     .arena  resb ARENA_size
-    .out    resb BUF_size
-    .total  resq 1
-    .utf    resq 8                  ; bytes of a character cut by a read
-    .nutf   resq 1
     .hold   resq 1                  ; keeps other Typos out of the session
+    .sh     resb USHELL_size
 endstruc
 
 section .rodata
@@ -113,7 +103,6 @@ r_compact_arena: resb ARENA_size
 r_prompt:   resq 1                  ; the prompt command waiting for its run to start
 r_prompt_arena: resb ARENA_size
 r_bash:     resb BASH_size * BASH_SLOTS
-r_chunk:    resb 65536
 r_exit:     resq 1
 r_signal:   resq 1                  ; the signal that ends us, or 0
 r_gone:     resq 1                  ; the client stopped reading after a signal
@@ -1788,133 +1777,21 @@ PRIV cmd_agents
 
 ; ---- bash ----
 
-; bash_data: the response data of an ended command.  in rdi = BASH*   out rax = node
-PRIV bash_data
-    ENTER 80
-    mov r12, rdi
-    mov r13, [r12 + BASH.out + BUF.ptr]
-    mov r14, [r12 + BASH.out + BUF.len]
-    xor r15d, r15d                  ; truncated
-    mov qword [L(0)], 0             ; path of the full output
-    cmp r14, BASH_TAIL
-    jbe .text
-    mov r15d, 1
-    ; the whole output goes to a private file, the tail to the client
-    lea rdi, [r_arena]
-    LSTR rsi, rdx, "typo-bash-"
-    mov rcx, r13
-    mov r8, r14
-    call file_temp
-    test rax, rax
-    js .tail
-    mov [L(0)], rdx
-    mov edi, eax
-    call sys_close
-.tail:
-    mov rax, r14
-    sub rax, BASH_TAIL
-    add r13, rax
-    mov r14, BASH_TAIL
-.boundary:
-    test r14, r14
-    jz .text
-    movzx eax, byte [r13]
-    and eax, 0xc0
-    cmp eax, 0x80
-    jne .text
-    inc r13
-    dec r14
-    jmp .boundary
-.text:
-    mov qword [r_line + BUF.len], 0
-    lea rdi, [r_line]
-    mov rsi, r13
-    mov rdx, r14
-    call utf8_lossy
-    call new_obj
-    mov rbx, rax
-    lea rdi, [r_arena]
-    lea rsi, [r_line]
-    call buf_dup
-    mov r13, rax
-    mov r14, rdx
-    lea rdi, [r_arena]
-    JSETS rdi, rbx, "output", r13, r14
-    lea rdi, [r_arena]
-    JSETB rdi, rbx, "truncated", r15
-    lea rdi, [r_arena]
-    JSETB rdi, rbx, "cancelled", [r12 + BASH.cancel]
-    cmp qword [r12 + BASH.cancel], 0
-    jne .path
-    mov edi, [r12 + BASH.status]
-    call proc_exit_code
-    mov r13d, eax
-    lea rdi, [r_arena]
-    JSETI rdi, rbx, "exitCode", r13
-.path:
-    cmp qword [L(0)], 0
-    je .out
-    mov rdi, [L(0)]
-    call str_len
-    mov r14, rax
-    lea rdi, [r_arena]
-    JSETS rdi, rbx, "fullOutputPath", [L(0)], r14
-.out:
-    mov rax, rbx
-    LEAVE
-
-; bash_finish: when a command has ended and its output is read: record and answer.
-; in  rdi = BASH*
-PRIV bash_finish
+PRIV bash_done                      ; rdi = BASH*: a command has ended: record and answer
     ENTER 16
     mov r12, rdi
-    cmp qword [r12 + BASH.used], 0
-    je .out
-    cmp qword [r12 + BASH.exited], 0
-    je .out
-    cmp qword [r12 + BASH.fd], -1
-    jne .out
-    call bash_data
-    mov r13, rax
-    ; the message of the transcript: role, command, timestamp, then the data
-    call new_obj
-    mov r14, rax
-    lea rdi, [r_arena]
-    KSTR rdi, r14, "role", "bashExecution"
-    JSTR [r12 + BASH.cmd], "command"
-    mov r15, rax
-    mov rbx, rdx
-    lea rdi, [r_arena]
-    JSETS rdi, r14, "command", r15, rbx
-    call time_now_ms
-    mov r15, rax
-    lea rdi, [r_arena]
-    JSETI rdi, r14, "timestamp", r15
-    %macro COPY 1
-        JGET r13, %1
-        test rax, rax
-        jz %%skip
-        lea rdi, [r_arena]
-        mov rsi, rax
-        call json_clone
-        lea rdi, [r_arena]
-        JSETN rdi, r14, %1, rax
-    %%skip:
-    %endmacro
-    COPY "output"
-    COPY "exitCode"
-    COPY "cancelled"
-    COPY "truncated"
-    COPY "fullOutputPath"
     JGET [r12 + BASH.cmd], "excludeFromContext"
-    test rax, rax
-    jz .record
-    lea rdi, [r_arena]
+    mov rdi, rax
+    or esi, -1
+    call json_bool
+    mov ebx, eax
+    JSTR [r12 + BASH.cmd], "command"
+    lea rdi, [r12 + BASH.sh]
     mov rsi, rax
-    call json_clone
-    lea rdi, [r_arena]
-    JSETN rdi, r14, "excludeFromContext", rax
-.record:
+    mov ecx, ebx
+    call tool_shell_message
+    mov r14, rax
+    mov r13, rdx
     xor eax, eax
     cmp qword [ag_busyq], 0
     je .now
@@ -1944,36 +1821,23 @@ PRIV bash_finish
     lea rdi, [r12 + BASH.hold]
     call sess_unhold
     mov qword [r12 + BASH.used], 0
-    lea rdi, [r12 + BASH.out]
-    call buf_free
     lea rdi, [r12 + BASH.arena]
     call arena_free
     ; as end_run does: let the caller see that nothing runs any more
     lea rdi, [nothing]
     xor esi, esi
     call loop_defer
-.out:
     LEAVE
 
 ; bash_update: send what arrived as bash_execution_update.
-; in  rdi = BASH*, rsi, rdx = bytes
+; in  rdi = BASH*, rsi, rdx = text
 PRIV bash_update
     ENTER 16
     mov r12, rdi
     mov r13, rsi
     mov r14, rdx
-    mov qword [r_line + BUF.len], 0
-    lea rdi, [r_line]
-    mov rsi, r13
-    mov rdx, r14
-    call utf8_lossy
     EVENT "bash_execution_update"
     mov rbx, rax
-    lea rdi, [a_evt]
-    lea rsi, [r_line]
-    call buf_dup
-    mov r13, rax
-    mov r14, rdx
     lea rdi, [a_evt]
     JSETS rdi, rbx, "delta", r13, r14
     JGET [r12 + BASH.cmd], "id"
@@ -1988,82 +1852,8 @@ PRIV bash_update
     call ag_emit
     LEAVE
 
-; bash_read: one read of the pipe.  in rdi = BASH*      out rax = bytes, <= 0 at the end
-PRIV bash_read
-    ENTER
-    mov r12, rdi
-    mov edi, [r12 + BASH.fd]
-    lea rsi, [r_chunk]
-    mov edx, 65536
-    call sys_read
-    mov r13, rax
-    test rax, rax
-    jle .out
-    cmp qword [r12 + BASH.out + BUF.len], BASH_KEEP
-    jae .update
-    lea rdi, [r12 + BASH.out]
-    lea rsi, [r_chunk]
-    mov rdx, r13
-    call buf_append
-.update:
-    mov rdi, r12
-    lea rsi, [r_chunk]
-    mov rdx, r13
-    call bash_update
-.out:
-    mov rax, r13
-    LEAVE
-
-PRIV bash_close                     ; rdi = BASH*
-    ENTER
-    mov r12, rdi
-    cmp qword [r12 + BASH.fd], -1
-    je .out
-    mov edi, [r12 + BASH.fd]
-    call loop_fd_del
-    mov edi, [r12 + BASH.fd]
-    call sys_close
-    mov qword [r12 + BASH.fd], -1
-.out:
-    LEAVE
-
-PRIV bash_ready                     ; rdi = BASH*, esi = events, edx = fd
-    ENTER
-    mov r12, rdi
-    call bash_read
-    cmp rax, -EAGAIN
-    je .out
-    test rax, rax
-    jg .out
-    mov rdi, r12
-    call bash_close
-    mov rdi, r12
-    call bash_finish
-.out:
-    LEAVE
-
-PRIV bash_exited                    ; rdi = BASH*, esi = status
-    ENTER
-    mov r12, rdi
-    mov [r12 + BASH.status], rsi
-    mov qword [r12 + BASH.exited], 1
-    ; take what is left without waiting for a background process that holds the pipe
-.drain:
-    cmp qword [r12 + BASH.fd], -1
-    je .done
-    mov rdi, r12
-    call bash_read
-    test rax, rax
-    jg .drain
-    mov rdi, r12
-    call bash_close
-.done:
-    mov rdi, r12
-    call bash_finish
-    LEAVE
-
 PRIV cmd_bash
-    ENTER 208
+    ENTER
     mov r12, rdi
     JSTR r12, "command"
     test rax, rax
@@ -2072,10 +1862,6 @@ PRIV cmd_bash
     mov r14, rdx
     mov rdi, rax
     mov rsi, rdx
-    xor edx, edx
-    call str_find_byte
-    test rax, rax
-    jns .nul
     lea r15, [r_bash]
     mov ebx, BASH_SLOTS
 .slot:
@@ -2090,7 +1876,6 @@ PRIV cmd_bash
     mov rdi, r15
     mov esi, BASH_size
     call mem_zero
-    mov qword [r15 + BASH.fd], -1
     call sess_hold
     test rax, rax
     js .refused
@@ -2099,44 +1884,24 @@ PRIV cmd_bash
     mov rsi, r12
     call json_clone
     mov [r15 + BASH.cmd], rax
-    lea rdi, [r15 + BASH.arena]
+    lea rdi, [r15 + BASH.sh]
+    lea rax, [r15 + BASH.arena]
+    mov [rdi + USHELL.arena], rax
+    mov [rdi + USHELL.ctx], r15
+    lea rax, [bash_update]
+    mov [rdi + USHELL.on_text], rax
+    lea rax, [bash_done]
+    mov [rdi + USHELL.on_done], rax
+    movups xmm0, [ag_cwd]
+    movups [rdi + USHELL.cwd], xmm0
     mov rsi, r13
     mov rdx, r14
-    call arena_dup
-    ; argv = bash -c command, past the SPAWN at L(0)
-    ZSTR rcx, "bash"
-    mov [L(160)], rcx
-    ZSTR rcx, "-c"
-    mov [L(168)], rcx
-    mov [L(176)], rax
-    mov qword [L(184)], 0
-    lea rdi, [L(0)]
-    mov esi, SPAWN_size
-    call mem_zero
-    lea rax, [L(160)]
-    mov [L(0) + SPAWN.argv], rax
-    mov rax, [ag_cwd + STR.ptr]
-    mov [L(0) + SPAWN.cwd], rax
-    mov qword [L(0) + SPAWN.flags], SP_PIPE_OUT | SP_MERGE_ERR | SP_NULL_IN | SP_GROUP | SP_LISTED | SP_NONBLOCK
-    lea rdi, [L(0)]
-    call proc_spawn
+    call tool_shell_run
     test rax, rax
-    js .spawn_failed
-    mov [r15 + BASH.pid], rax
+    js .failed
     mov qword [r15 + BASH.used], 1
-    mov rax, [L(0) + SPAWN.out_fd]
-    mov [r15 + BASH.fd], rax
-    mov edi, eax
-    mov esi, 1
-    lea rdx, [bash_ready]
-    mov rcx, r15
-    call loop_fd_add
-    mov edi, [r15 + BASH.pid]
-    lea rsi, [bash_exited]
-    mov rdx, r15
-    call loop_child_add
     LEAVE
-.spawn_failed:
+.failed:
     mov rbx, rax
     lea rdi, [r15 + BASH.arena]
     call arena_free
@@ -2146,9 +1911,6 @@ PRIV cmd_bash
 .refused:
     mov rdi, rax
     call fail_code
-    LEAVE
-.nul:
-    FAIL "nul byte found in provided data"
     LEAVE
 .no_command:
     FAIL "Expected shell command"
@@ -2162,10 +1924,8 @@ PRIV kill_bash
 .next:
     cmp qword [r12 + BASH.used], 0
     je .skip
-    mov qword [r12 + BASH.cancel], 1
-    mov edi, [r12 + BASH.pid]
-    mov esi, 9
-    call proc_kill_group
+    lea rdi, [r12 + BASH.sh]
+    call tool_shell_kill
 .skip:
     add r12, BASH_size
     dec ebx
@@ -2324,7 +2084,7 @@ PRIV stopping_bash
     xor eax, eax
 .next:
     mov r8, [rcx + BASH.used]
-    and r8, [rcx + BASH.cancel]
+    and r8, [rcx + BASH.sh + USHELL.cancel]
     or rax, r8
     add rcx, BASH_size
     dec edx

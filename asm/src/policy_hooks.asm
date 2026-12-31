@@ -819,8 +819,12 @@ PRIV start_job
     lea rax, [sh_c]
     mov [ARGV + 8], rax
     mov rax, [rbx + JOB.entry]
-    mov rax, [rax + HENT.command + STR.ptr]
-    mov [ARGV + 16], rax
+    mov rdi, [rax + HENT.command + STR.ptr]
+    mov [ARGV + 16], rdi
+    mov rsi, [rax + HENT.command + STR.len]
+    call tool_nul                   ; the shell would run the part before it
+    test rax, rax
+    js .refused
     mov qword [ARGV + 24], 0
     lea rax, [sh_path]
     mov [SP + SPAWN.path], rax
@@ -833,6 +837,7 @@ PRIV start_job
     call proc_spawn
     test rax, rax
     jns .running
+.refused:
     mov rdi, rax
     call err_text
     mov r14, rax

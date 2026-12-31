@@ -32,16 +32,12 @@ work:            resb BUF_size      ; scratch for command answers
 scratch:         resb BUF_size
 work2:           resb BUF_size
 held:            resb BUF_size      ; a mistyped command that Enter would send
-shell_pid:       resq 1
-shell_fd:        resq 1             ; -1 closed
-shell_blk:       resq 1
+shell_blk:       resq 1             ; of the running command, or 0
+shell_run:       resb USHELL_size
+shell_arena:     resb ARENA_size
 shell_hold:      resq 1             ; keeps other Typos out of the session meanwhile
-shell_status:    resq 1
-shell_exited:    resq 1
-shell_killed:    resq 1
 shell_private:   resq 1             ; "!!": not for the model
 shell_cmd:       resb BUF_size
-chunk:           resb 8192
 
 section .rodata
 %include "src/tui_commands.inc"
@@ -1095,12 +1091,8 @@ FUNC tui_load_session
     lea rdi, [r12 + BLK.title]
     mov rsi, rax
     call tui_clean
-    JSTR rbx, "output"
-    test rax, rax
-    jz .next
-    lea rdi, [r12 + BLK.text]
-    mov rsi, rax
-    call tui_clean
+    mov rdi, rbx
+    call shell_show
 .next:
     mov rbx, [rbx + JN.next]
     jmp .msg
@@ -1116,16 +1108,11 @@ PRIV shell_drop
     ENTER
     cmp qword [shell_blk], 0
     je .done
-    mov edi, [shell_pid]
-    mov esi, 9
-    call proc_kill_group
-    mov edi, [shell_pid]
-    call loop_child_del
-    mov edi, [shell_pid]
-    call proc_wait
-    call shell_close
+    lea rdi, [shell_run]
+    call tool_shell_drop
+    lea rdi, [shell_arena]
+    call arena_reset
     mov qword [shell_blk], 0
-    mov qword [shell_pid], 0
     lea rdi, [shell_hold]
     call sess_unhold
 .done:
@@ -1140,26 +1127,78 @@ PRIV shell_header
 
 ; ---- "!" shell commands ----
 
-; shell_read: take what the command wrote. out eax = 1 at the end of the output
-PRIV shell_read
+; shell_show: the output of a command and how it ended, as bash_block in transcript.rs.
+; in  rdi = its bashExecution message, r12 = BLK*
+PRIV shell_show
     ENTER
-    mov r12d, 256                   ; a background child may write for ever
-    mov rdi, [shell_fd]
-    test rdi, rdi
-    js .end
-.again:
-    mov edi, [shell_fd]
-    lea rsi, [chunk]
-    mov edx, 8192
-    call sys_read
-    cmp rax, -EAGAIN
-    je .more
+    mov rbx, rdi
+    lea r13, [r12 + BLK.text]
+    mov qword [r13 + BUF.len], 0
+    JSTR rbx, "output"
+    mov rdi, r13
+    mov rsi, rax
+    call tui_clean
+    JGET rbx, "cancelled"
+    mov rdi, rax
+    xor esi, esi
+    call json_bool
+    test eax, eax
+    jz .code
+    call .note
+    BFMT r13, "(cancelled)"
+    jmp .failed
+.code:
+    JGET rbx, "exitCode"
+    mov rdi, rax
+    call json_i64
+    mov r14, rax
     test rax, rax
-    jle .end
+    jz .truncated
+    call .note
+    BFMT r13, "(exit %d)", r14
+.failed:
+    or qword [r12 + BLK.flags], BF_FAILED
+.truncated:
+    JGET rbx, "truncated"
+    mov rdi, rax
+    xor esi, esi
+    call json_bool
+    test eax, eax
+    jz .out
+    JSTR rbx, "fullOutputPath"
+    test rax, rax
+    jz .out
+    mov r14, rax
+    mov r15, rdx
+    call .note
+    BFMT r13, "Output truncated. Full output: "
+    mov rdi, r13
+    mov rsi, r14
+    mov rdx, r15
+    call tui_clean
+.out:
+    LEAVE
+.note:                              ; a note begins on its own line
+    mov rdx, [r13 + BUF.len]
+    test rdx, rdx
+    jz .noted
+    mov rax, [r13 + BUF.ptr]
+    cmp byte [rax + rdx - 1], 10
+    je .noted
+    sub rsp, 8
+    mov rdi, r13
+    mov esi, 10
+    call buf_byte
+    add rsp, 8
+.noted:
+    ret
+
+; shell_text: show what a command writes; the block keeps the end of it.
+; in  rdi = context, rsi, rdx = text
+PRIV shell_text
+    push rbx
     mov rbx, [shell_blk]
     lea rdi, [rbx + BLK.text]
-    lea rsi, [chunk]
-    mov rdx, rax
     call tui_clean
     mov rax, [rbx + BLK.text + BUF.len]
     cmp rax, 2 * SHELL_KEEP
@@ -1171,166 +1210,44 @@ PRIV shell_read
     mov rdi, rbx
     call tui_block_dirty
     call tui_dirty
-    cmp qword [shell_exited], 0
-    je .more
-    dec r12d
-    jnz .again
-.end:
-    mov eax, 1
-    LEAVE
-.more:
-    xor eax, eax
-    LEAVE
+    pop rbx
+    ret
 
-PRIV shell_close
+; shell_done: a command ended and its output is read: show and record the result.
+PRIV shell_done
     ENTER
-    cmp qword [shell_fd], 0
-    jl .done
-    mov edi, [shell_fd]
-    call loop_fd_del
-    mov edi, [shell_fd]
-    call sys_close
-    mov qword [shell_fd], -1
-.done:
-    LEAVE
-
-PRIV shell_ready
-    ENTER
-    call shell_read
-    test eax, eax
-    jz .done
-    call shell_close
-    call shell_finish
-.done:
-    LEAVE
-
-; in  rdi = context, esi = wait status
-PRIV shell_child
-    ENTER
-    mov [shell_status], rsi
-    mov qword [shell_exited], 1
-    ; what is in the pipe now is the output; a background child may hold it open for ever
-    call shell_read
-    call shell_close
-    call shell_finish
-    LEAVE
-
-; shell_finish: once the command ended and its output is read, show and record the result.
-PRIV shell_finish
-    ENTER 48
-    cmp qword [shell_exited], 0
-    je .done
-    cmp qword [shell_blk], 0
-    je .done
-    mov rbx, [shell_blk]
+    mov r12, [shell_blk]
     mov qword [shell_blk], 0
-    mov qword [shell_pid], 0
-    and qword [rbx + BLK.flags], ~BF_RUNNING
-    mov edi, [shell_status]
-    call proc_exit_code
-    mov r12d, eax                   ; exit code
-    lea rdi, [ev_arena]
-    call json_new_obj
+    and qword [r12 + BLK.flags], ~BF_RUNNING
+    lea rdi, [shell_run]
+    mov rsi, [shell_cmd + BUF.ptr]
+    mov rdx, [shell_cmd + BUF.len]
+    mov ecx, [shell_private]
+    call tool_shell_message
     mov r13, rax
-    JSETS rdi_arena, r13, "role", qword [p_role], 13
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "command"
-    mov r8, [shell_cmd + BUF.ptr]
-    mov r9, [shell_cmd + BUF.len]
-    call json_set_str
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "output"
-    mov r8, [rbx + BLK.text + BUF.ptr]
-    mov r9, [rbx + BLK.text + BUF.len]
-    test r8, r8
-    jnz .has_out
-    mov r8, [shell_cmd + BUF.ptr]
-    xor r9d, r9d
-.has_out:
-    call json_set_str
-    cmp qword [shell_killed], 0
-    jne .no_code
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "exitCode"
-    mov r8, r12
-    call json_set_i64
-.no_code:
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "cancelled"
-    mov r8, [shell_killed]
-    call json_set_bool
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "truncated"
-    xor r8d, r8d
-    call json_set_bool
-    call time_now_ms
-    mov r8, rax
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "timestamp"
-    call json_set_i64
-    lea rdi, [ev_arena]
-    mov rsi, r13
-    LSTR rdx, rcx, "excludeFromContext"
-    mov r8, [shell_private]
-    call json_set_bool
-    mov rdi, r13
+    mov rdi, rax
     call sess_append_message
-    mov r13, rax
+    mov r14, rax
+    mov rdi, r13
+    call shell_show
+    lea rdi, [shell_arena]
+    call arena_reset
     lea rdi, [shell_hold]
     call sess_unhold
-    lea rdi, [ev_arena]
-    call arena_reset
-    test r13, r13
+    test r14, r14
     jns .noted
-    mov rdi, r13
+    mov rdi, r14
     LSTR rsi, rdx, "Saving the output"
     call fail
 .noted:
-    ; the note on the screen is not output
-    test r12d, r12d
-    jz .shown
-    or qword [rbx + BLK.flags], BF_FAILED
-    mov qword [work + BUF.len], 0
-    lea r13, [work]
-    cmp qword [shell_killed], 0
-    je .code
-    BFMT r13, "%cCommand aborted", 10
-    jmp .note
-.code:
-    BFMT r13, "%cCommand exited with code %u", 10, r12
-.note:
-    lea rdi, [rbx + BLK.text]
-    mov rsi, [work + BUF.ptr]
-    mov rdx, [work + BUF.len]
-    cmp qword [rdi + BUF.len], 0
-    jne .add_note
-    inc rsi                         ; nothing to separate it from
-    dec rdx
-.add_note:
-    call buf_append
-.shown:
-    mov rdi, rbx
+    mov rdi, r12
     call tui_block_dirty
     call tui_dirty
-.done:
     LEAVE
-section .rodata
-role_shell: db "bashExecution"
-align 8
-p_role: dq role_shell
-section .text
-rdi_arena equ ev_arena
 
 ; shell_start: in rdi, rsi = command, rdx = 1 when the model must not see it
 PRIV shell_start
-    ENTER SPAWN_size + 64
-%define SP L(64)
+    ENTER
     mov rbx, rdi
     mov r12, rsi
     mov [shell_private], rdx
@@ -1350,40 +1267,23 @@ PRIV shell_start
     mov rsi, rbx
     mov rdx, r12
     call buf_append
-    lea rdi, [shell_cmd]
-    call buf_z
-    lea rdi, [SP]
-    mov esi, SPAWN_size
+    lea rdi, [shell_run]
+    mov esi, USHELL_size
     call mem_zero
-    LSTR rax, rdx, "/bin/bash"
-    mov [SP + SPAWN.path], rax
-    mov [L(0)], rax
-    mov qword [scratch + BUF.len], 0
-    lea rdi, [scratch]
-    mov rsi, [tui_cwd]
-    mov rdx, [tui_cwd + STR.len]
-    call buf_append
-    lea rdi, [scratch]
-    call buf_z
-    mov rax, [scratch + BUF.ptr]
-    mov [SP + SPAWN.cwd], rax
-    ZSTR rax, "-c"
-    mov [L(8)], rax
-    mov rax, [shell_cmd + BUF.ptr]
-    mov [L(16)], rax
-    mov qword [L(24)], 0
-    lea rax, [L(0)]
-    mov [SP + SPAWN.argv], rax
-    mov qword [SP + SPAWN.flags], SP_PIPE_OUT | SP_MERGE_ERR | SP_NULL_IN | SP_GROUP | SP_LISTED | SP_NONBLOCK
-    lea rdi, [SP]
-    call proc_spawn
+    lea rdi, [shell_run]
+    lea rax, [shell_arena]
+    mov [rdi + USHELL.arena], rax
+    lea rax, [shell_text]
+    mov [rdi + USHELL.on_text], rax
+    lea rax, [shell_done]
+    mov [rdi + USHELL.on_done], rax
+    movups xmm0, [tui_cwd]
+    movups [rdi + USHELL.cwd], xmm0
+    mov rsi, [shell_cmd + BUF.ptr]
+    mov rdx, [shell_cmd + BUF.len]
+    call tool_shell_run
     test rax, rax
     js .failed
-    mov [shell_pid], rax
-    mov rax, [SP + SPAWN.out_fd]
-    mov [shell_fd], rax
-    mov qword [shell_exited], 0
-    mov qword [shell_killed], 0
     mov edi, BK_SHELL
     call tui_block_new
     mov [shell_blk], rax
@@ -1394,15 +1294,6 @@ PRIV shell_start
     mov rsi, [shell_cmd + BUF.ptr]
     mov rdx, [shell_cmd + BUF.len]
     call tui_clean
-    mov edi, [shell_fd]
-    mov esi, 1
-    lea rdx, [shell_ready]
-    xor ecx, ecx
-    call loop_fd_add
-    mov edi, [shell_pid]
-    lea rsi, [shell_child]
-    xor edx, edx
-    call loop_child_add
     mov qword [tui_scroll_off], 0
     call tui_dirty
     LEAVE
@@ -1451,10 +1342,8 @@ FUNC tui_escape
     ENTER
     cmp qword [shell_blk], 0
     je .agent
-    mov qword [shell_killed], 1
-    mov edi, [shell_pid]
-    mov esi, 9
-    call proc_kill_group
+    lea rdi, [shell_run]
+    call tool_shell_kill
     mov eax, 1
     LEAVE
 .agent:

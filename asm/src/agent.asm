@@ -508,6 +508,13 @@ FUNC ag_context
 .out:
     LEAVE
 
+section .rodata
+no_model: db '{"id":"unknown","name":"unknown","api":"unknown","provider":"unknown","baseUrl":"",'
+          db '"reasoning":false,"input":[],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},'
+          db '"contextWindow":0,"maxTokens":0}'
+no_model_len equ $ - no_model
+section .text
+
 ; agent_state: the object of RPC get_state.  in rdi = ARENA*  out rax = node
 FUNC agent_state
     ENTER 32
@@ -536,7 +543,10 @@ FUNC agent_state
     JSETB r12, r13, "autoCompactionEnabled", r14
     mov rdi, r12
     mov rsi, [ag_model]
+    test rsi, rsi
+    jz .no_model
     call json_clone
+.model:
     JSETN r12, r13, "model", rax
     call sess_file
     test rax, rax
@@ -592,6 +602,12 @@ FUNC agent_state
     JSETS r12, r13, "followUpMode", r14, r15
     mov rax, r13
     LEAVE
+.no_model:                          ; as Selection::describe
+    mov rdi, r12
+    lea rsi, [no_model]
+    mov edx, no_model_len
+    call json_parse
+    jmp .model
 
 ; agent_session_changed: the session was replaced: take its folder, settings, model and level.
 FUNC agent_session_changed
@@ -1071,6 +1087,8 @@ PRIV load_session
     call cfg_model_pick
     test rax, rax
     jg .have_model
+    test edx, edx
+    jnz .out                        ; whether or not a prompt comes
     mov rdi, rax
     call err_text
     mov rsi, rax
@@ -1087,6 +1105,9 @@ PRIV load_session
     call json_clone
     mov [ag_model], rax
 .level:
+    call args_unknown_flags         ; extensions that register flags are not part of this build
+    test rax, rax
+    js .out
     ; --thinking, --model x:level, what the session holds, the setting, medium
     call saved_thinking
     mov [.saved + STR.ptr], rax

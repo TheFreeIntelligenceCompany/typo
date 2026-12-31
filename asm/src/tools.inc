@@ -34,7 +34,7 @@ OP_BASH   equ 3
 ; src/tools.asm
 API tool_text_result, tool_fs_error, tool_resolve, tool_read_path, tool_complete
 API tool_op_new, tool_op_finish, tool_cred_fd, tool_cred_path
-API tool_append_size, tool_nul
+API tool_append_size
 API tool_open_file, tool_setting, tool_settings_override, tool_first_op
 ; src/tools_file.asm
 API tool_read, tool_mutate_start, tool_mutate_cancel, tool_preview_edit, tool_unmark
@@ -48,6 +48,7 @@ API tool_lower, tool_coll_key
 API tool_ls, tool_search_start, tool_search_cancel, tool_add_output
 ; src/tools_bash.asm
 API tool_bash_start, tool_bash_cancel
+API pol_redact
 
 ; generated tables (src/tools_tables.asm, by scripts/gen_tools_tables.py)
 API tbl_ccc, tbl_ccc_n, tbl_canon, tbl_canon_n, tbl_compat, tbl_compat_n, tbl_chars

@@ -68,6 +68,44 @@ endstruc
 ; Result nodes are {content: [{type: "text", text} | {type: "image", data, mimeType}],
 ; details: {...}}. An error result has its message as the text.
 
+; What a command printed, as shell.rs captures it. Module tools keeps it.
+struc CAP
+    .arena       resq 1             ; ARENA* for the path of the log
+    .user        resq 1             ; 1: a command of the user, whose escapes are left out
+    .esc         resq 1             ; where such an escape stopped
+    .rawlen      resq 1             ; bytes read (user commands)
+    .total       resq 1             ; bytes of decoded text
+    .newlines    resq 1
+    .ended       resq 1             ; the text ends with a newline
+    .last        resq 1             ; bytes of the last line
+    .began       resq 1             ; some text was decoded
+    .log_fd      resq 1             ; -1 without a log
+    .log_path    resq 1             ; NUL-terminated, or 0
+    .log_len     resq 1
+    .log_gone    resq 1             ; a write failed: no log any more
+    .raw         resb BUF_size      ; all bytes until a log takes them (tools)
+    .carry       resb BUF_size      ; bytes not yet decoded
+    .tail        resb BUF_size      ; the end of the decoded text
+    .text        resb BUF_size      ; the last piece of it (user commands)
+endstruc
+
+; A command the user typed (`!command`, RPC bash). Zero it, then fill in the first five.
+struc USHELL
+    .arena       resq 1             ; ARENA*; lives until tool_shell_message's result is used
+    .on_text     resq 1             ; (rdi = context, rsi, rdx = text) as output arrives
+    .on_done     resq 1             ; (rdi = context) once, when it ended and all is read
+    .ctx         resq 1
+    .cwd         resb STR_size
+    .pid         resq 1
+    .fd          resq 1             ; -1 once closed
+    .exited      resq 1
+    .status      resq 1             ; wait status
+    .cancel      resq 1             ; tool_shell_kill was called
+    .last_at     resq 1             ; when it ended or last wrote after that
+    .timer       resq 1
+    .cap         resb CAP_size
+endstruc
+
 ; A family of tools from another module (MCP, subagents, extensions, FreePi).
 struc TOOLSET
     .list        resq 1             ; list(rdi = ARENA*) -> rax = array node of
@@ -118,6 +156,8 @@ API cfg_models                   ; in rdi = ARENA*, esi = 1 for usable ones only
 API cfg_model_find               ; in rdi, rsi = provider (0 = any), rdx, rcx = id or
                                     ; pattern. out rax = model node or 0
 API cfg_models_error             ; out rax, rdx = why models.json was not used, or 0, 0
+API cfg_api_notes                ; models hidden for an unknown api. in rdi = BUF*, rsi, rdx
+                                    ; = text before each note
 API cfg_model_level              ; out rax, rdx = level written with the chosen model or 0, 0
 API cfg_provider_name            ; in rdi, rsi = id. out rax, rdx = name in models.json or 0, 0
 API cfg_mode_problem             ; out rax = -E_MSG when a settings file may limit the tools
@@ -126,7 +166,8 @@ API cfg_model_note               ; out rax, rdx = why a continued session has an
                                     ; or 0, 0 (told in the terminal only)
 API cfg_thinking_clamp           ; in rdi = model, rsi, rdx = level. out rax, rdx = nearest
 API cfg_model_pick               ; in rdi = ARGS*: flags, session, default, then first
-                                    ; usable. out rax = model node or -E_MSG
+                                    ; usable. out rax = model node or -E_MSG, edx = 1 when
+                                    ; the command line is wrong
 API cfg_auth                     ; in rdi = model node, rsi = AUTH*, rdx = ARENA*.
                                     ; out rax = 0 / -E_MSG
 API sess_open                    ; in rdi = ARGS*. out rax = 0 / -E_MSG; 1 = declined, stop
@@ -188,10 +229,19 @@ API prov_history                 ; Pi messages -> the chat-shaped history the ad
 ; ---- tools (src/tools.asm, wave 1) ----
 API tool_definitions             ; in rdi = ARENA*, rsi = array of STR names, rdx = count.
                                     ; out rax = array node of {name, description, parameters}
+API tool_nul                     ; may a program get this text? in rdi, rsi. out rax = 0, or
+                                    ; -E_MSG when it holds a NUL
 API tool_known                   ; in rdi, rsi = name. out eax = 1 for a built-in tool
 API tool_bash_prepare            ; shell, script, environment and folder of a command:
                                     ; in rdi = TOOLCALL*, rsi, rdx = command, rcx = zeroed
                                     ; SPAWN*. out rax = 0 / -E_MSG
+API tool_shell_run               ; start a user's command. in rdi = USHELL*, rsi, rdx =
+                                    ; command. out rax = 0 / negative (.on_done never comes)
+API tool_shell_kill              ; stop it; .on_done still follows. in rdi = USHELL*
+API tool_shell_drop              ; stop it and forget it: no callback. in rdi = USHELL*
+API tool_shell_message           ; after .on_done: in rdi = USHELL*, rsi, rdx = command, ecx =
+                                    ; excludeFromContext or -1. out rax = the transcript's
+                                    ; message, rdx = {output, truncated, ...}
 API tool_start                   ; in rdi = TOOLCALL*. out rax = handle (> 0) while it
                                     ; runs, 0 when .done was already called, or an error
                                     ; before anything happened (.done is not called)

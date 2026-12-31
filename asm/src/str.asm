@@ -1167,7 +1167,7 @@ FUNC path_from_input
     sub r13, 7
     mov rdi, r12
     mov rsi, r13
-    LSTR rdx, rcx, "localhost/"
+    LSTR rdx, rcx, "localhost"
     call str_starts
     test eax, eax
     jz .root
@@ -1175,9 +1175,17 @@ FUNC path_from_input
     sub r13, 9
 .root:
     test r13, r13
-    jz .bad_host
-    cmp byte [r12], '/'
+    jz .empty
+    mov al, [r12]
+    cmp al, '/'
+    je .path
+    cmp al, '?'
+    je .empty
+    cmp al, '#'
     jne .bad_host
+.empty:                             ; no path is the root folder
+    LSTR r12, r13, "/"
+.path:
     lea r14, [r12 + r13]
     mov rdi, rbx
     lea rsi, [r13 + 1]

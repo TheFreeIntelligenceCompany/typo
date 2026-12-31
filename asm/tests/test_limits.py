@@ -3,6 +3,7 @@ the model cannot be reached; compared with the Rust executable."""
 import json
 import os
 import subprocess
+import time
 
 import turns
 from support import same
@@ -134,6 +135,198 @@ def test_nul_in_an_rpc_command(case):
         assert not os.path.exists(f"{side.work}/made"), side.name
         seen.append((refused, fine["data"]["output"]))
     same(*seen)
+
+
+def test_nul_in_a_configured_command(case):
+    """A hook or credential command with a NUL byte does not run up to it."""
+    for side in turns.sides(case, **turns.CLOSED):
+        settings(side, json.dumps({"retry": {"enabled": False}, "hooks": {"UserPromptSubmit": [
+            {"hooks": [{"type": "command", "command": "touch hook-ran\0 --only-if-whole"}]}]}}))
+        done = side.run("-ns", "-p", "hello", input=b"")
+        assert b"could not start: nul byte found in provided data" in done.err, (side.name, done)
+        settings(side, json.dumps({"retry": {"enabled": False}}))
+        with open(f"{side.agent}/models.json") as file:
+            models = json.load(file)
+        models["providers"]["local"]["apiKey"] = "!touch key-ran; echo k\0 x"
+        with open(f"{side.agent}/models.json", "w") as file:
+            json.dump(models, file)
+        done = side.run("-ns", "-p", "hello", input=b"")
+        assert b"Failed to resolve API key" in done.err, (side.name, done)
+        same([name for name in os.listdir(side.work) if name.endswith("-ran")], [], side.name)
+
+
+def test_piped_input_is_whole(case):
+    """Input of any size is part of the prompt; input that cannot be read stops the run."""
+    seen = []
+    for side in turns.sides(case, **turns.CLOSED):
+        long = b"y" * 17_000_000
+        runs = [side.run("-ns", *arguments, input=long) for arguments in (["-p", "hello"], ["-p"], ["--mode", "json"])]
+        prompts = []
+        for path in side.sessions():
+            with open(path) as file:
+                entries = [json.loads(line) for line in file]
+            prompts += [len(e["message"]["content"][0]["text"]) for e in entries
+                        if e.get("message", {}).get("role") == "user"]
+        kept = len(side.sessions())
+        folder = os.open("/", os.O_RDONLY)
+        refused = subprocess.run([side.program, "-ns", "-p", "hello"], stdin=folder, capture_output=True,
+                                 env=side.env, cwd=side.work, timeout=60)
+        os.close(folder)
+        same(len(side.sessions()), kept, f"{side.name}: no turn without its input")
+        seen.append(([run.code for run in runs], [run.err for run in runs], sorted(prompts),
+                     refused.returncode, refused.stdout, refused.stderr))
+    same(*seen)
+    same(seen[0][2], [17_000_000, 17_000_000, 17_000_005], "the prompts")
+    same(seen[0][3:], (1, b"", b"Is a directory (os error 21)\n"), "stdin is a folder")
+
+
+SHELL_OUTPUT = [
+    "seq 5000000", "head -c 30000000 /dev/zero | tr '\\0' x", "seq 3000", "yes a | head -2000", "yes a | head -2001",
+    "head -c 60000 /dev/zero", "printf '\\0\\xff'", "printf '\\xef\\xbb\\xbfhi\\xe2\\x82'",
+    "printf '\\033[31mred\\033[0m\\r\\nx\\ty\\001\\177'",
+    "printf 'b\\033(B\\033[mn\\033(0|l\\033)Baf\\033X \\033]0;t\\ne\\xc2\\x9b31mz \\xc2\\xa0\\xef\\xbf\\xba\\xef\\xbc\\xa1 \\033(!'",
+    "printf 'a\\033['; sleep 0.1; printf '31mb\\342'; sleep 0.1; printf '\\202\\254c'",
+    "for i in $(seq 700); do printf '\\342\\202\\254%.0s' $(seq 99); done",
+    "exit 3", "kill -9 $$", "(sleep 0.03; echo late) & echo now", "echo $GIT_EDITOR; hello"]
+
+
+def test_output_of_an_rpc_command(case):
+    """What a shell command printed: cleaned, its end when it is long, and the whole of it in a file."""
+    seen = []
+    for side in turns.sides(case, **turns.CLOSED):
+        settings(side, json.dumps({"shellCommandPrefix": "hello() { echo from the prefix; }"}))
+        side.env["TMPDIR"] = case.root
+        rpc, answers = turns.Rpc(side, "-ns"), []
+        for command in SHELL_OUTPUT:
+            first = len(rpc.lines)
+            data = rpc.ask("bash", command=command)["data"]
+            told = "".join(e["delta"] for e in rpc.lines[first:] if e["type"] == "bash_execution_update")
+            rpc.lines.clear()
+            whole = None
+            if "fullOutputPath" in data:
+                with open(data["fullOutputPath"], newline="") as file:
+                    whole = file.read()
+                same(os.stat(data["fullOutputPath"]).st_mode & 0o777, 0o600, "the mode of the file")
+                os.unlink(data["fullOutputPath"])
+                data["fullOutputPath"] = "PATH"
+                assert whole == told, f"{side.name} {command}: the file is not what the client was told"
+            answers.append((command, data, len(told), hash(told)))
+        kept = [{k: v for k, v in m.items() if k not in ("timestamp", "fullOutputPath")}
+                for m in rpc.ask("get_messages")["data"]["messages"]]
+        rpc.end()
+        seen.append((answers, kept))
+    for ours, theirs in zip(seen[0][0], seen[1][0]):
+        assert ours == theirs, f"{ours[0]}\n  actual   {str(ours)[-600:]}\n  expected {str(theirs)[-600:]}"
+    assert seen[0][1] == seen[1][1], "the messages differ"
+    by_command = {command: data for command, data, *_ in seen[0][0]}
+    assert by_command["seq 5000000"]["output"].endswith("\n4999999\n5000000"), "the end of the output"
+    assert by_command["seq 3000"]["truncated"] and not by_command["yes a | head -2000"]["truncated"]
+
+
+def test_background_writer_does_not_block_rpc(case):
+    """A process that a command leaves behind may write for ever; abort_bash still ends it."""
+    side = turns.sides(case, **turns.CLOSED)[0]
+    side.env["TMPDIR"] = case.root
+    rpc = turns.Rpc(side, "-ns")
+    rpc.send(type="bash", id="run", command="while sleep 0.02; do echo y; done & echo up")
+    rpc.until(lambda event: event.get("type") == "bash_execution_update")
+    time.sleep(0.5)
+    same(rpc.ask("get_state")["success"], True, "it answers meanwhile")
+    rpc.send(type="abort_bash", id="stop")
+    ended = rpc.until(lambda event: event.get("id") == "run" and event.get("type") == "response", 20)
+    same(ended["data"]["cancelled"], True, "the command")
+    same(rpc.end(), 0, "exit code")
+
+
+def test_vault_values_in_shell_output(case):
+    """What the user's own command prints reaches the model too, so vault values are taken out."""
+    seen = []
+    for side in turns.sides(case, **turns.CLOSED):
+        added = side.run("secret", "set", "TOKEN", "--stdin", input=b"pass-word-1234")
+        same(added.code, 0, repr(added))
+        rpc = turns.Rpc(side, "-ns")
+        shown = rpc.ask("bash", command="echo is pass-word-1234.")["data"]["output"]
+        kept = rpc.ask("get_messages")["data"]["messages"][0]["output"]
+        rpc.end()
+        seen.append((shown, kept))
+    same(*seen)
+    same(seen[0][1], "is [secret TOKEN].\n", "the message")
+
+
+def test_api_key_names_its_model(case):
+    """--api-key never goes to the provider that a continued session used last."""
+    refused = "--api-key requires a model to be specified via --model, --provider/--model, or --models\n"
+    for side in turns.sides(case, **turns.CLOSED):
+        side.run("-ns", "-p", "hello", input=b"")
+        before = side.session()
+        for arguments in (["hello"], [], ["--mode", "json", "hello"], ["--mode", "rpc"]):
+            done = side.run("-ns", "-c", "--api-key", "KEYFROMFLAG", *(["-p"] if arguments[:1] != ["--mode"] else []),
+                            *arguments, input=b"")
+            same((done.code, done.out, done.err.decode()), (1, b"", refused), f"{side.name} {arguments}")
+        same(side.session(), before, "the session")
+        done = side.run("-ns", "-c", "-p", "--api-key", "KEYFROMFLAG", "--model", "small", "hello", input=b"")
+        assert b"Could not reach" in done.err, done
+
+
+def test_model_flags_without_a_prompt(case):
+    """A model flag that is wrong, and what it says about models.json and --models."""
+    lines = [["-p", "--model", "nosuch"], ["-c", "-p", "--model", "nosuch"], ["-p", "--provider", "local"],
+             ["-p", "--api-key", "k"], ["--mode", "rpc", "--model", "nosuch"], ["--mode", "json", "--model", "nosuch"],
+             ["-p", "--model", "odd/m", "hello"], ["-p", "--model", "odd/m"], ["--models", "zzz", "--print=1", "x"],
+             ["-p", "--models", "zzz,*q:high,small:bogus", "x"], ["-p", "--models", "zzz", "--model", "small", "x"],
+             ["-c", "-p", "--models", "zzz", "x"], ["-p", "--models", "zzz"]]
+    problems, sides = [], turns.sides(case, **turns.CLOSED)
+    for side in sides:
+        side.run("-ns", "-p", "hello", input=b"")
+        with open(f"{side.agent}/models.json") as file:
+            models = json.load(file)
+        models["providers"]["odd"] = {"baseUrl": "http://127.0.0.1:1/v1", "apiKey": "k", "api": "openai-completion",
+                                      "models": [{"id": "m"}]}
+        with open(f"{side.agent}/models.json", "w") as file:
+            json.dump(models, file)
+    for line in lines:
+        ours, theirs = [side.run("-ns", *line, input=b"") for side in sides]
+        if (ours.code, ours.out, ours.err) != (theirs.code, theirs.out, theirs.err):
+            problems.append(f"{line}\n  actual   {ours}\n  expected {theirs}")
+        assert ours.err, line
+    for side in sides:
+        with open(f"{side.agent}/models.json", "w") as file:
+            file.write("{")
+    ours, theirs = [side.run("-ns", "-p", "--model", "nosuch", input=b"").err.decode().replace(side.home, "HOME") for side in sides]
+    if ours != theirs:
+        problems.append(f"broken models.json\n  actual   {ours}\n  expected {theirs}")
+    assert not problems, "\n".join(problems)
+
+
+def test_switch_to_a_session_that_cannot_be(case):
+    """A path that no session can have is refused, and the open session stays."""
+    seen = []
+    for side in turns.sides(case, **turns.CLOSED):
+        side.put({"plain": "text\n"})
+        rpc, answers = turns.Rpc(side, "-ns"), []
+        opened = rpc.ask("get_state")["data"]["sessionFile"]
+        for path in ("/proc/x/y", "n" * 3000, "n\0l", "plain/x", "file://host", "/dev/null", ""):
+            answer = rpc.ask("switch_session", sessionPath=path)
+            answers.append((answer["success"], answer["error"]))
+            same(rpc.ask("get_state")["data"]["sessionFile"], opened, f"{side.name} after {path[:20]!r}")
+        answers.append(rpc.ask("switch_session", sessionPath="new/deep/s.jsonl")["success"])
+        rpc.end()
+        seen.append(answers)
+    same(*seen)
+    assert not any(success for success, _ in seen[0][:-1]) and seen[0][-1], seen[0]
+
+
+def test_state_without_a_model(case):
+    """get_state answers a model object when there is no model to use."""
+    seen = []
+    for side in turns.sides(case, **turns.CLOSED):
+        with open(f"{side.agent}/models.json", "w") as file:
+            file.write("{}")
+        rpc = turns.Rpc(side, "-ns")
+        seen.append(json.dumps(rpc.ask("get_state")["data"]["model"]))
+        rpc.end()
+    same(*seen)
+    assert '"id": "unknown"' in seen[0], seen[0]
 
 
 def test_terminal_says_that_it_asks(case):

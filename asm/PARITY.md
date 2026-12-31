@@ -6,7 +6,7 @@ the reason. `scripts/parity.py` adds rows from the Rust sources and checks this 
 states are edited by hand. A flag is `done` when it does its work, not when it is parsed.
 Tests are named as `make test` prints them.
 
-213 done, 39 untested, 1025 open, 7 blocked.
+213 done, 39 untested, 1058 open, 7 blocked.
 
 ## Modes
 
@@ -1157,6 +1157,39 @@ Tests are named as `make test` prints them.
 | `transport` | open |  |
 | `tuiMode` | open |  |
 | `websockets` | open |  |
+| `allowSelfBinaryExec` | open |  |
+| `autocompleteMaxVisible` | open |  |
+| `autoUpdate` | open |  |
+| `branchSummary` | open |  |
+| `cacheWarming` | open |  |
+| `claudeCodeUseApiKey` | open |  |
+| `codemode` | open |  |
+| `collapseChangelog` | open |  |
+| `defaultProjectTrust` | open |  |
+| `doubleEscapeAction` | open |  |
+| `enableInstallTelemetry` | open |  |
+| `extensions` | open |  |
+| `externalEditor` | open |  |
+| `followUpMode` | open |  |
+| `fullscreenCopyOnSelect` | open |  |
+| `fullscreenScrollbar` | open |  |
+| `fullscreenWheelScrollLines` | open |  |
+| `hideThinkingBlock` | open |  |
+| `hotReloadMaxPerWindow` | open |  |
+| `hotReloadPolicy` | open |  |
+| `maxSubagentDepth` | open |  |
+| `peerBus` | open |  |
+| `permissionClassifierModel` | open |  |
+| `quietStartup` | open |  |
+| `removedDefaultProvider` | open |  |
+| `sessionDir` | open |  |
+| `shellToolTimeoutSeconds` | open |  |
+| `showCacheMissNotices` | open |  |
+| `showHardwareCursor` | open |  |
+| `spendBonusCredits` | open |  |
+| `subagents` | open |  |
+| `terminal` | open |  |
+| `treeFilterMode` | open |  |
 
 ## Exit codes
 

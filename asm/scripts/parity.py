@@ -171,7 +171,10 @@ def collect():
 
     keys = re.findall(r'"((?:app|tui)\.[A-Za-z.]+)"', sources["src/keybindings.rs"])
     sections["Key actions"] = [f"`{k}`" for k in dict.fromkeys(keys)]
-    settings = set(re.findall(r'\b(?:settings|merged|effective_settings)\[\s*"([a-zA-Z]+)"\s*\]', everything))
+    settings = set(re.findall(r'\b(?:settings|merged|effective_settings|user_settings|project_settings)\[\s*"([a-zA-Z]+)"\s*\]', everything))
+    settings |= set(re.findall(r'\.setting\(\s*"([a-zA-Z]+)"', everything))
+    settings |= set(re.findall(r'\bpath: &\["([a-zA-Z]+)"', sources["src/interactive/settings.rs"]))
+    settings |= {"sessionDir", "claudeCodeUseApiKey", "spendBonusCredits"}  # read through a constant or another name
     settings |= set(re.findall(r'^\s*"([a-zA-Z]+)":', body(read("docs/CONFIGURATION.md"), "## `settings.json`", "\n## "), re.M))
     sections["Settings"] = [f"`{k}`" for k in sorted(settings, key=str.lower)]
     sections["Exit codes"] = [f"{code}: {meaning}" for code, meaning in re.findall(r'"(\d+)": "([^"]+)"', body(lib, '"exitCodes"', "}"))]

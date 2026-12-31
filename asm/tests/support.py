@@ -56,7 +56,13 @@ class Case:
                 process.wait()
         if self.sessions:
             self.tmux("kill-server", check=False)
-        shutil.rmtree(self.root, ignore_errors=True)
+        # a program that the end of its terminal just stopped may still be saving its session
+        for _ in range(100):
+            shutil.rmtree(self.root, ignore_errors=True)
+            if not os.path.lexists(self.root):
+                return
+            time.sleep(0.1)
+        raise RuntimeError(f"{self.root} cannot be removed: something still writes there")
 
     def path(self, name):
         return f"{self.work}/{name}"

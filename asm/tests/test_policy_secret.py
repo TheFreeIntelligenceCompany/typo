@@ -80,6 +80,7 @@ def test_run(case):
         ["run", "GH_TOKEN=TOKEN", "TOKEN", "--", "printenv", "GH_TOKEN", "TOKEN"],
         ["run", "TOKEN", "--", "sh", "-c", "kill -9 $$"],
         ["run", "TOKEN", "--", "/nonexistent-program"], ["run", "TOKEN", "--", "no-such-program-here"],
+        ["run", "TOKEN", "--", "/etc/passwd"], ["run", "TOKEN", "--", "/etc"],
     ))
 
 

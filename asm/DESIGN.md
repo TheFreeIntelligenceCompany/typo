@@ -154,6 +154,8 @@ Calendar `/loop` schedules use the zone in `TZ` or `/etc/localtime`.
   until it also happens on an idle one, and is not a reason to weaken a test.
 - If `asm/build/test.env` exists in the main checkout, source it: it names the model server
   and the pinned model on this machine. Keep it when you clean.
+- Run `make test` also as an ordinary user with a login shell (`runuser -u ubuntu`); tmux ends
+  at once for a user like `nobody`. Root sees no folder it may not search, others do.
 - Module code is written dense from the start: look for a helper in the core and in the other
   modules before writing one, and use tables for repeated cases. The size budget is missed.
 - A feature that restricts something (permission, limit, secret handling) fails closed.

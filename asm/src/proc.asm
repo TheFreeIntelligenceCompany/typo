@@ -15,6 +15,7 @@ section .bss
 alignb 16
 listed:     resb BUF_size           ; pids (qwords) whose groups end with typo
 child_env:  resq 1                  ; what proc_child_env returns
+denied:     resq 1                  ; the last proc_which met a program it may not run
 
 section .text
 
@@ -138,6 +139,7 @@ FUNC proc_env_set
 ;     rax = -ENOENT
 FUNC proc_which
     ENTER 16
+    mov qword [denied], 0
     mov [L(0)], rdi
     mov r12, rsi
     mov r13, rdx
@@ -208,24 +210,29 @@ FUNC proc_which
     LEAVE
 
 ; is_program: a regular file that may be executed.  in rdi, rsi = path  out eax = 1 / 0
+; Notes in `denied` that something is there which may not be executed or looked at.
 PRIV is_program
     push rdi
     push rsi
     sub rsp, 8
-    call file_kind
+    mov edx, 1                      ; X_OK
+    call file_access
     add rsp, 8
     pop rsi
     pop rdi
-    cmp eax, S_IFREG
-    jne .no
-    mov edx, 1                      ; X_OK
-    sub rsp, 8
-    call file_access
-    add rsp, 8
+    cmp rax, -EACCES
+    je .denied
     test rax, rax
-    setz al
-    movzx eax, al
+    jnz .no
+    sub rsp, 8
+    call file_kind
+    add rsp, 8
+    cmp eax, S_IFREG
+    jne .denied                     ; a folder
+    mov eax, 1
     ret
+.denied:
+    mov qword [denied], 1
 .no:
     xor eax, eax
     ret
@@ -272,6 +279,12 @@ FUNC proc_spawn
     lea rdi, [arena_tmp]
     call proc_which
     mov r12, rax
+    test rax, rax
+    jns .have_path
+    mov rcx, -EACCES                ; as execvp says when it was not just missing
+    cmp qword [denied], 0
+    cmovne r12, rcx
+    mov rax, r12
     JERR .fail
 .have_path:
     mov [.path], rax

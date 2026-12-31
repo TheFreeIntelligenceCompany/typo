@@ -8,6 +8,10 @@
 %include "inc/structs.inc"
 %include "inc/macros.inc"
 
+; src/dense.asm: only the macros use it
+API leave_all, str_eq_k, json_get_k, json_get_str_k, json_is_k, json_set_k, json_set_str_k
+API json_set_i64_k, json_set_bool_k
+
 ; src/mem.asm
 API arena_perm, arena_turn, arena_tmp
 API mem_oom, mem_map, mem_unmap

@@ -6,6 +6,127 @@ bits 64
 default rel
 
 ; ---------------------------------------------------------------------------
+; Short encodings
+;
+; `mov` and `lea` are macros that pick the shortest encoding of the same operation. They
+; change no flag and no other register, but they may write below rsp: keep nothing there.
+;
+;   mov rdi, rbx              push rbx / pop rdi         2 bytes for 3
+;   mov ecx, 5                push 5 / pop rcx           3 bytes for 5 (numbers -128 .. 127)
+;   mov qword [rbp - 8], 0    push 0 / pop qword [...]   5 bytes for 8
+;   lea rdi, [name]           mov edi, name              5 bytes for 7: the program is linked
+;                                                        at a fixed address below 2 GiB
+;
+; They cost a few cycles, so a file or a part of a file whose loops matter writes HOT, and
+; COLD at the end of the part. Between them `mov` and `lea` are encoded as written,
+; functions start on 16 bytes, and ENTER and LEAVE are expanded in place.
+; For other operands: ADR reg, name + offset  loads an address; LOADN reg, constant  loads a
+; constant that has a name.
+; ---------------------------------------------------------------------------
+%define __hot 0
+%macro HOT 0
+    %define __hot 1
+%endmacro
+%macro COLD 0
+    %define __hot 0
+%endmacro
+
+; __r_X: 64-bit form of register X. __d_X: 32-bit form. __s_X: defined when X needs no prefix.
+%macro __REGS 1-*
+    %rep %0 / 3
+        %define __r_%1 %1
+        %define __r_%2 %1
+        %define __d_%1 %2
+        %define __d_%2 %2
+        %define __q_%1
+        %if %3
+            %define __s_%1
+        %endif
+        %rotate 3
+    %endrep
+%endmacro
+__REGS rax, eax, 1, rbx, ebx, 1, rcx, ecx, 1, rdx, edx, 1, rsi, esi, 1, rdi, edi, 1, rbp, ebp, 1, rsp, esp, 1
+__REGS r8, r8d, 0, r9, r9d, 0, r10, r10d, 0, r11, r11d, 0, r12, r12d, 0, r13, r13d, 0, r14, r14d, 0, r15, r15d, 0
+
+%macro mov 2
+    %assign __done 0
+    %if __hot == 0
+        %ifnum %2
+            %if %2 >= -128 && %2 <= 127
+                %iftoken %1
+                    %ifdef __q_%1
+                        push %2
+                        pop %1
+                        %assign __done 1
+                    %elifdef __r_%1
+                        %if %2 >= 0
+                            push %2
+                            pop __r_%1
+                            %assign __done 1
+                        %endif
+                    %endif
+                %else
+                    %defstr __to %1
+                    %substr __to __to 1, 5
+                    %ifidn __to, "qword"
+                        push %2
+                        pop %1
+                        %assign __done 1
+                    %endif
+                %endif
+            %endif
+        %else
+            %iftoken %1
+                %iftoken %2
+                    %ifdef __s_%1
+                        %ifdef __s_%2
+                            push %2
+                            pop %1
+                            %assign __done 1
+                        %endif
+                    %endif
+                %endif
+            %endif
+        %endif
+    %endif
+    %if __done == 0
+        mov %1, %2
+    %endif
+%endmacro
+
+%macro lea 2
+    %assign __done 0
+    %if __hot == 0
+        %ifdef __q_%1
+            %defstr __from %2
+            %substr __from __from 2, -2
+            %deftok __from __from
+            %iftoken __from
+                %ifid __from
+                    __LEANAME %1, __from
+                %endif
+            %endif
+        %endif
+    %endif
+    %if __done == 0
+        lea %1, %2
+    %endif
+%endmacro
+%macro __LEANAME 2
+    %ifndef __q_%2
+        ADR %1, %2
+        %assign __done 1
+    %endif
+%endmacro
+%macro ADR 2
+    mov __d_%1, dword %2
+%endmacro
+%macro LOADN 2
+    push %2
+    pop __r_%1
+%endmacro
+
+; ---------------------------------------------------------------------------
 ; Functions
 ;
 ;   API name, ...           declare functions or data that other files use; in a header
@@ -36,16 +157,28 @@ default rel
     %ifndef __api_%1
     global %1:function
     %endif
+    %if __hot
     align 16
+    %endif
 %1:
 %endmacro
 
 %macro PRIV 1
+    %if __hot
     align 16
+    %endif
 %1:
 %endmacro
 
+;
+; Outside HOT they are calls of the shared code in src/dense.asm: ENTER clobbers r11.
 %macro ENTER 0-1 0
+    %assign __frame (((%1) + 15) / 16) * 16 + 8
+    %if __hot == 0 && __frame <= ENTER_MAX
+        %xdefine __stub enter_ %+ __frame
+        extern __stub
+        call __stub
+    %else
     push rbp
     mov rbp, rsp
     push rbx
@@ -53,13 +186,17 @@ default rel
     push r13
     push r14
     push r15
-    %assign __frame (((%1) + 15) / 16) * 16 + 8
     sub rsp, __frame
+    %endif
     %assign __frame __frame + 40
 %endmacro
 %define L(off) rbp - __frame + (off)
+ENTER_MAX equ 200
 
+; Each LEAVE jumps to the one before it when that is near, at most seven times in a row.
+%assign __leaves 0
 %macro LEAVE 0
+    %if __hot
     lea rsp, [rbp - 40]
     pop r15
     pop r14
@@ -68,6 +205,15 @@ default rel
     pop rbx
     pop rbp
     ret
+    %else
+        %if __leaves % 8
+%%here:     jmp __lastleave
+        %else
+%%here:     jmp leave_all
+        %endif
+        %assign __leaves __leaves + 1
+        %xdefine __lastleave %%here
+    %endif
 %endmacro
 
 ; ---------------------------------------------------------------------------
@@ -80,20 +226,72 @@ default rel
 ;   ZSTR rdi, "text"             pointer only
 ;   STRDEF name, "text"          defines `name` and the constant `name_len`
 ; ---------------------------------------------------------------------------
+; Equal texts are kept once: .rodata.str is a section of strings that the linker merges. It
+; may only be addressed by absolute relocations (`mov esi, text`), never relative to rip, and
+; a text with a NUL inside, or one that is not made of literals, goes to .rodata instead.
+; A text of 1 to 255 bytes has its length in front, which the shorthands below use.
+; ---------------------------------------------------------------------------
+section .rodata.str progbits alloc noexec nowrite merge strings
+section .text
+%macro __TEXT 2+                ; label, `db` operands: the text without its NUL
+    %assign __plain 1
+    __LITERALS %2
+    %if __plain
+        [section .rodata.str]
+        %if __bytes > 0 && __bytes < 256
+            db __bytes
+        %endif
+    %else
+        [section .rodata]
+    %endif
+%1: db %2
+%endmacro
+%macro __LITERALS 1-*           ; sets __plain, and __bytes to the length
+    %assign __bytes 0
+    %rep %0
+        %ifstr %1
+            %strlen __one %1
+            %assign __bytes __bytes + __one
+        %elifnum %1
+            %if %1 == 0
+                %assign __plain 0
+            %endif
+            %assign __bytes __bytes + 1
+        %else
+            %assign __plain 0
+        %endif
+        %rotate 1
+    %endrep
+%endmacro
+
 %macro LSTR 3+
-    [section .rodata]
-%%s: db %3
+    __TEXT %%s, %3
 %%e: db 0
     __SECT__
-    lea %1, [%%s]
-    mov %2, %%e - %%s
+    ADR %1, %%s
+    %if __plain && __bytes < 128
+        mov %2, __bytes
+    %else
+        mov %2, %%e - %%s
+    %endif
 %endmacro
 
 %macro ZSTR 2+
-    [section .rodata]
-%%s: db %2, 0
+    __TEXT %%s, %2
+    db 0
     __SECT__
-    lea %1, [%%s]
+    ADR %1, %%s
+%endmacro
+
+; KEYSTR reg, "text": reg = pointer to a text whose length is the byte before it
+%macro KEYSTR 2+
+    __TEXT %%s, %2
+    db 0
+    %if __plain == 0 || __bytes == 0 || __bytes > 255
+        %error KEYSTR needs a literal text of 1 to 255 bytes
+    %endif
+    __SECT__
+    ADR %1, %%s
 %endmacro
 
 %macro STRDEF 2+
@@ -126,64 +324,57 @@ default rel
 ; ERRF "format", args...    replaces the text of g_err and sets rax = -E_MSG
 ; ERRLN "format", args...   writes one line to stderr
 ; ---------------------------------------------------------------------------
-%macro BFMT 2-*
-    %assign __n %0 - 2
-    %if __n & 1
-        sub rsp, 8
-    %endif
-    %rep __n
+ARGS_MAX equ 6
+%macro __PUSHARGS 0-*
+    %rep %0
         %rotate -1
         push %1
     %endrep
-    ; rotated right by n: the buffer and the format are now arguments n+1 and n+2,
-    ; so rotate back.
-    %rotate __n
+%endmacro
+
+; The callee takes the arguments off the stack: src/dense.asm has one entry per count.
+%macro BFMT 2-3+
+    %assign __n 0
+    %if %0 > 2
+        __COUNT %3
+        __PUSHARGS %3
+    %endif
     mov rdi, %1
-    [section .rodata]
-%%f: db %2, 0
-    __SECT__
-    lea rsi, [%%f]
-    mov rdx, rsp
-    call buf_fmt
-    add rsp, ((__n + 1) / 2) * 16
+    ZSTR rsi, %2
+    __CALLN buf_fmt_
+%endmacro
+%macro __COUNT 1-*
+    %assign __n %0
+%endmacro
+%macro __CALLN 1
+    %if __n <= ARGS_MAX
+        %xdefine __stub %1 %+ __n
+    %else
+        mov r11d, __n
+        %xdefine __stub %1 %+ n
+    %endif
+    extern __stub
+    call __stub
 %endmacro
 
-%macro ERRF 1-*
-    %assign __n %0 - 1
-    %if __n & 1
-        sub rsp, 8
+%macro ERRF 1-2+
+    %assign __n 0
+    %if %0 > 1
+        __COUNT %2
+        __PUSHARGS %2
     %endif
-    %rep __n
-        %rotate -1
-        push %1
-    %endrep
-    %rotate __n
-    [section .rodata]
-%%f: db %1, 0
-    __SECT__
-    lea rdi, [%%f]
-    mov rsi, rsp
-    call err_fmt
-    add rsp, ((__n + 1) / 2) * 16
+    ZSTR rdi, %1
+    __CALLN err_fmt_
 %endmacro
 
-%macro ERRLN 1-*
-    %assign __n %0 - 1
-    %if __n & 1
-        sub rsp, 8
+%macro ERRLN 1-2+
+    %assign __n 0
+    %if %0 > 1
+        __COUNT %2
+        __PUSHARGS %2
     %endif
-    %rep __n
-        %rotate -1
-        push %1
-    %endrep
-    %rotate __n
-    [section .rodata]
-%%f: db %1, 10, 0
-    __SECT__
-    lea rdi, [%%f]
-    mov rsi, rsp
-    call err_print
-    add rsp, ((__n + 1) / 2) * 16
+    ZSTR rdi, %1, 10
+    __CALLN err_print_
 %endmacro
 
 ; ---------------------------------------------------------------------------
@@ -201,56 +392,55 @@ default rel
 ; ---------------------------------------------------------------------------
 %macro JGET 2+
     mov rdi, %1
-    LSTR rsi, rdx, %2
-    call json_get
+    KEYSTR rsi, %2
+    call json_get_k
 %endmacro
 %macro JSTR 2+
     mov rdi, %1
-    LSTR rsi, rdx, %2
-    call json_get_str
+    KEYSTR rsi, %2
+    call json_get_str_k
 %endmacro
 %macro JSETN 4
     mov r8, %4
     mov rdi, %1
     mov rsi, %2
-    LSTR rdx, rcx, %3
-    call json_set
+    KEYSTR rdx, %3
+    call json_set_k
 %endmacro
 %macro JSETS 5
     mov r8, %4
     mov r9, %5
     mov rdi, %1
     mov rsi, %2
-    LSTR rdx, rcx, %3
-    call json_set_str
+    KEYSTR rdx, %3
+    call json_set_str_k
 %endmacro
 %macro JSETI 4
     mov r8, %4
     mov rdi, %1
     mov rsi, %2
-    LSTR rdx, rcx, %3
-    call json_set_i64
+    KEYSTR rdx, %3
+    call json_set_i64_k
 %endmacro
 %macro JSETB 4
     mov r8, %4
     mov rdi, %1
     mov rsi, %2
-    LSTR rdx, rcx, %3
-    call json_set_bool
+    KEYSTR rdx, %3
+    call json_set_bool_k
 %endmacro
 %macro JIS 2+
     mov rdi, %1
-    LSTR rsi, rdx, %2
-    call json_is
+    KEYSTR rsi, %2
+    call json_is_k
 %endmacro
 
 ; STREQ ptr, len, "text"      eax = 1 when equal, with ZF clear
 %macro STREQ 3+
     mov rsi, %2
     mov rdi, %1
-    LSTR rdx, rcx, %3
-    call str_eq
-    test eax, eax
+    KEYSTR rdx, %3
+    call str_eq_k
 %endmacro
 
 ; ---------------------------------------------------------------------------

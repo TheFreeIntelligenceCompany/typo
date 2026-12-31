@@ -1,6 +1,7 @@
 ; Terminal interface: cell widths, grapheme clusters, cleaning of outside text and word
 ; wrapping. Specification: width.rs, wrap.rs.
 %include "inc/typo.inc"
+HOT
 %include "src/tui.inc"
 
 section .rodata

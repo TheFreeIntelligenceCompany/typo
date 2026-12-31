@@ -3,6 +3,7 @@
 ; Running out of memory ends the program with a message and exit code 1 (mem_oom), so
 ; no caller has to check an allocation for failure.
 %include "inc/typo.inc"
+HOT
 
 ARENA_FIRST equ 64 * 1024           ; size of the first chunk of an arena
 ARENA_MOST  equ 4 * 1024 * 1024     ; chunks stop doubling here

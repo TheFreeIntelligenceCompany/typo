@@ -1,6 +1,7 @@
 ; Server-sent events: the line and field rules of `read` in ../src/stream.rs. Feed bytes in
 ; any pieces; the callback sees one event at a time.
 %include "inc/typo.inc"
+HOT
 %include "src/provider.inc"
 
 LINE_LIMIT equ 64 << 20

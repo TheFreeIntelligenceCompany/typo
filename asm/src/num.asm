@@ -4,6 +4,7 @@
 ; Rust version's JSON library, so that arithmetic and printing give the same digits.
 ; Floating point values travel in xmm0.
 %include "inc/typo.inc"
+HOT
 
 section .rodata
 align 8

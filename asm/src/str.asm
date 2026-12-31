@@ -1,6 +1,7 @@
 ; Text: comparing, searching, trimming, numbers, UTF-8, hex and paths.
 ; Text is always pointer + length; nothing here needs a NUL unless it says so.
 %include "inc/typo.inc"
+HOT
 
 section .text
 

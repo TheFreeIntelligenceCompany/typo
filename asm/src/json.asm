@@ -10,6 +10,7 @@
 ;   use json_parse_copy.
 ; - Every function that reads a node accepts 0 and treats it as "absent", so lookups chain.
 %include "inc/typo.inc"
+HOT
 
 TAB_FROM equ 16                     ; objects with this many members get a hash table
 

@@ -28,7 +28,7 @@ const WAVES = {
   3: [
     ['freepi', 'FreePi API, catalog, tools, Secret Shield, startup choice, balance. Spec: freepi/, startup_session.rs, balance.rs'],
     ['signin', 'every supported OAuth and device flow, accounts, auth commands. Spec: *_oauth.rs, auth_command.rs, accounts.rs, account_records.rs'],
-    ['providers2', 'Google, Vertex, Bedrock with SigV4, Mistral, Azure, Cloudflare, Codex Responses, Pi Messages. Spec: the files with those names'],
+    ['providers2', 'Google, Vertex, Bedrock with SigV4, Mistral, Azure, Cloudflare, Codex Responses, Pi Messages. Spec: the files with those names. Also every row of "Known provider addresses" and every *_API_KEY row: one table generated from src/provider_names.rs by a script in asm/scripts/, and one test that compares all of them with the Rust executable. Start with that table'],
     ['acp', 'ACP server and external harnesses including Claude Code. Spec: acp_server.rs, harness/, claude_code.rs'],
     ['media', 'BMP, PNG, JPEG, GIF and WebP decoding, resizing, terminal images, clipboard, preview of video, audio and meshes. Spec: image.rs, media/, media_file.rs, terminal_image.rs, mesh.rs, clipboard*'],
   ],
@@ -43,8 +43,11 @@ const WAVES = {
 
 const input = typeof args === 'string' ? JSON.parse(args) : args
 const wave = Number(input && input.wave)
-const modules = WAVES[wave]
-if (!modules) throw new Error('pass args {"wave": 1}, 2, 3 or 4')
+if (wave > 2 && !input.lead) throw new Error('asm/CLOUD_BRIEF.md has changed. Fetch feat/typo-asm, read it again and follow it: it asks for "lead" in args, asm/STATUS.md, waves up to 16 and new ledger rows before wave 3.')
+// Waves 5 to 16 take their modules from the lead, who groups the open rows of PARITY.md.
+const modules = WAVES[wave] || (wave >= 5 && wave <= 16 && input.modules)
+if (!Array.isArray(modules) || modules.length < 1 || modules.length > 5 || !modules.every(m => m.length === 2 && /^[a-z][a-z0-9_]*$/.test(m[0]) && m[1]))
+  throw new Error('pass {"wave": 1} to 4, or {"wave": 5} to 16 with "modules": [["name", "scope: exact ledger rows and Rust files"], ...], at most 5')
 
 const RESULT = {
   type: 'object',
@@ -73,7 +76,9 @@ Hand-write NASM x86-64. No C, no compiler output, no libc, no mocks or fake serv
 All build output goes in asm/build/, which is git-ignored. Give every test its own temporary HOME, and use a private tmux server (tmux -L asm-<your label>). Stop only processes you started, by PID.
 The Rust reference executable is target/release/typo in the main checkout. Only the foundation and integration agents build it; others use it by absolute path.
 Never print or commit a credential. Never push to main, force-push, delete a branch you did not create, or open, merge or close a pull request.
-Report only what you ran and saw. List anything missing, failing or untested in notDone; a stub counts as not done.`
+Report only what you ran and saw. List anything missing, failing or untested in notDone; a stub counts as not done.${input.lead ? `
+Before every push, fetch and read asm/STATUS.md on origin/feat/typo-asm. If its Lead: line is not ${input.lead}, another session has taken over: push nothing and return.` : ''}
+Push working steps at least every hour, so that nothing is lost when this machine ends.`
 
 let base = 'the current HEAD of feat/typo-asm'
 if (wave === 1) {
@@ -90,7 +95,7 @@ Task: on branch feat/typo-asm in the main checkout, build the shared core listed
 if (wave === 3) {
   phase('Foundation')
   const f = await agent(`${RULES}
-On feat/typo-asm in the main checkout, make the program smaller without losing a feature or a check. After wave 2 it has 755 284 bytes without embedded data; the budget is 262 144. First measure where the bytes are, by section, by source file and by macro, and write the table to asm/BENCHMARKS.md. Then take the largest first. Leads counted in the sources, to be measured and not trusted: ENTER (1435 uses) and LEAVE (2128) expand in full, and a shared epilogue is one jump; FUNC and PRIV align 2237 functions to 16 bytes, which only hot loops need; 4295 text constants in macros are 1422 distinct ones, about 23 000 bytes twice (if you merge them with the linker, check that relocations into merged sections are right and that texts with a NUL inside survive); JGET, JSTR, STREQ and JSET* expand to about 20 bytes per use; mcp_client, mcp_serve, mcp_registry, provider_* and tools_* may hold their own copies of helpers that belong in the core. Turn repeated instruction sequences into tables or shared routines. Keep the macro names and their contracts so that other modules still assemble. Idle memory is 864 KiB of 1 MiB: make large static buffers smaller or allocate them when first used. Run make test and make bench before and after; startup must not get slower. Commit and push after each step that saves bytes, with the number in the message.`,
+On feat/typo-asm in the main checkout, make the program smaller without losing a feature or a check. After wave 2 it has 755 284 bytes without embedded data; the budget is 262 144. First measure where the bytes are, by section, by source file and by macro, and write the table to asm/BENCHMARKS.md. Then take the largest first. Leads counted in the sources, to be measured and not trusted: ENTER (1435 uses) and LEAVE (2128) expand in full, and a shared epilogue is one jump; FUNC and PRIV align 2237 functions to 16 bytes, which only hot loops need; 4295 text constants in macros are 1422 distinct ones, about 23 000 bytes twice (if you merge them with the linker, check that relocations into merged sections are right and that texts with a NUL inside survive); JGET, JSTR, STREQ and JSET* expand to about 20 bytes per use; mcp_client, mcp_serve, mcp_registry, provider_* and tools_* may hold their own copies of helpers that belong in the core. Turn repeated instruction sequences into tables or shared routines. Keep the macro names and their contracts so that other modules still assemble. Idle memory was 864 KiB here but 1320 KiB on a GitHub runner, over the budget of 1 MiB: make large static buffers smaller or allocate them when first used. Run make test and make bench before and after; startup must not get slower. All modules of this wave wait for you: stop after about two hours and report what is left. Commit and push after each step that saves bytes, with the number in the message.`,
     { label: 'smaller', phase: 'Foundation', schema: RESULT, model: 'opus' })
   if (!f) throw new Error('the size agent returned nothing')
   base = f.commit
@@ -101,9 +106,9 @@ phase('Modules')
 const built = await parallel(modules.map(([name, scope]) => () =>
   agent(`${RULES}
 Module "${name}" of wave ${wave}. Scope: ${scope}.
-Work in your own worktree: git worktree add ../asm-${name} -b asm/w${wave}-${name} ${base === 'the current HEAD of feat/typo-asm' ? 'feat/typo-asm' : base}. If that worktree or branch already exists from an earlier run, continue in it. Use absolute paths in your worktree and never edit the main checkout. Other agents are building the other modules (${modules.map(m => m[0]).filter(n => n !== name).join(', ')}) in their own worktrees; do not touch those.
-Own asm/src/${name}*.asm and asm/tests/${name}*. If a core file needs a change, keep it small and additive and name it in evidence. Do not edit PARITY.md; the integrator updates it from your result.
-Start by listing every open row of asm/PARITY.md that your scope covers, in all its sections: subcommands, flags, slash commands, key actions, tools, settings, file formats, and each environment variable and provider address that your Rust files read. That list is your work. Wave 2 closed only 44 rows because modules returned after the first working part; you are finished when each row on your list works and has a test, or needs an account this machine does not have, or meets a reason for blocked in DESIGN.md. Working on it for hours is expected. Do not return because a part works or a milestone is reached: commit, push and take the next row. In done, give each closed row by its exact name with its test; in notDone, each remaining row with what you tried.
+Work in your own worktree ../asm-${name} on the branch asm/w${wave}-${name}. Run git fetch first. If the worktree exists, continue in it. Else if origin/asm/w${wave}-${name} exists from an interrupted run, run git worktree add -B asm/w${wave}-${name} ../asm-${name} origin/asm/w${wave}-${name} and merge origin/feat/typo-asm into it. Else create the branch from ${base === 'the current HEAD of feat/typo-asm' ? 'origin/feat/typo-asm' : base}. Use absolute paths in your worktree and never edit the main checkout. Other agents are building the other modules (${modules.map(m => m[0]).filter(n => n !== name).join(', ')}) in their own worktrees; do not touch those.
+${wave < 5 ? `Own asm/src/${name}*.asm and asm/tests/*${name}*.` : `Own the assembly files that your scope names, new files asm/src/${name}*.asm, and asm/tests/*${name}*.`} If a core file needs a change, keep it small and additive and name it in evidence. Do not edit PARITY.md; the integrator updates it from your result.
+Start by listing every open row of asm/PARITY.md that your scope covers, in all its sections: subcommands, flags, slash commands, key actions, tools, settings, file formats, and each environment variable and provider address that your Rust files read. That list is your work. Wave 2 closed only 44 rows because modules returned after the first working part; you are finished when each row on your list works and has a test, or needs an account this machine does not have, or meets a reason for blocked in DESIGN.md. Work up to about three hours (check date), then push and return even if rows remain; the other modules wait for the slowest. Before that, do not return because a part works or a milestone is reached: commit, push and take the next row. In done, give each closed row by its exact name with its test; in notDone, each remaining row with what you tried.
 Write small code: look for a helper in the core before writing one, use tables, and record the bytes your module adds. Test against the real Rust executable where both accept the same input. Commit in working steps and push asm/w${wave}-${name}.`,
     { label: `build:${name}`, phase: 'Modules', schema: RESULT, model: 'sonnet' })))
 const ok = built.filter(Boolean)
@@ -117,15 +122,8 @@ Merge each asm/w${wave}-* branch, resolve conflicts, connect the modules, and ma
   { label: 'integrate', phase: 'Integrate', schema: RESULT, model: 'opus' })
 if (!merged) throw new Error('integration agent returned nothing; module branches are pushed')
 
-let ledger = null
-if (wave === 4) {
-  ledger = await agent(`${RULES}
-On feat/typo-asm, with all modules merged, work through the open rows of asm/PARITY.md in any module and implement them. Mark a row blocked only for a reason DESIGN.md allows. Run make test, commit and push after each group of rows.`,
-    { label: 'ledger', phase: 'Integrate', schema: RESULT, model: 'opus' })
-}
-
 phase('Review')
-const review = await agent(`Review asm/ on feat/typo-asm at ${(ledger || merged).commit}. Do not change files. Read asm/DESIGN.md. Try to break it: memory errors on hostile or large input, unchecked syscalls, leaked file descriptors or children, credentials in argv or logs, session file damage on a crash or two writers, terminal left in raw mode, wrong results compared with the Rust version. Also check that code is hand-written assembly, that tests do not use mocks, and that rows marked done in PARITY.md really work: run a sample of at least 20. Give a reproduction you ran for each finding.`,
+const review = await agent(`Review asm/ on feat/typo-asm at ${merged.commit}. Do not change files. Read asm/DESIGN.md. Try to break it: memory errors on hostile or large input, unchecked syscalls, leaked file descriptors or children, credentials in argv or logs, session file damage on a crash or two writers, terminal left in raw mode, wrong results compared with the Rust version. Also check that code is hand-written assembly, that tests do not use mocks, and that rows marked done in PARITY.md really work: run a sample of at least 20. Give a reproduction you ran for each finding.`,
   { label: 'review', phase: 'Review', schema: REVIEW, model: 'opus' })
 
 let fixed = null
@@ -135,4 +133,4 @@ if (review && review.findings.length) {
 On feat/typo-asm, reproduce each finding, fix the cause and add a test that fails without the fix. If a finding is wrong, say so with evidence. Correct PARITY.md rows that claimed too much. Run make test, commit and push. Findings: ${JSON.stringify(review.findings)}`,
     { label: 'fix', phase: 'Fix', schema: RESULT, model: 'opus' })
 }
-return { wave, missing, merged, ledger, review: review || 'REVIEW DID NOT RUN', fixed }
+return { wave, missing, merged, review: review || 'REVIEW DID NOT RUN', fixed, next: 'Fetch feat/typo-asm and read asm/CLOUD_BRIEF.md again before the next wave: it has changed.' }

@@ -1330,6 +1330,7 @@ pub struct Editor {
     /// created, or a turn added lines to it.
     viewport_pending: bool,
     pending_tool_toggle: bool,
+    pending_open_shells: bool,
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     search_styles: crate::editor_viewport::SearchStyles,
@@ -1579,6 +1580,7 @@ impl Editor {
             viewport: None,
             viewport_pending: false,
             pending_tool_toggle: false,
+            pending_open_shells: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             search_styles: Default::default(),
@@ -1659,6 +1661,7 @@ impl Editor {
             viewport: None,
             viewport_pending: false,
             pending_tool_toggle: false,
+            pending_open_shells: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             search_styles: Default::default(),
@@ -2550,6 +2553,14 @@ impl Editor {
             return Ok(true);
         }
         if viewport.indicator_pointer(mouse) {
+            return Ok(true);
+        }
+        if mouse.left_press()
+            && self.term.is_fullscreen()
+            && row + 1 == self.term.height.saturating_sub(self.bottom_margin)
+            && crate::background_shells::manager().running_count() > 0
+        {
+            self.pending_open_shells = true;
             return Ok(true);
         }
         if viewport.is_tool_row_click(mouse) {
@@ -3968,8 +3979,17 @@ impl Editor {
                         )?;
                     }
                     self.pending_tool_toggle = false;
+                    self.pending_open_shells = false;
                     let changed = self.handle_mouse(mouse)?;
-                    if self.pending_tool_toggle {
+                    if self.pending_open_shells {
+                        self.pending_open_shells = false;
+                        on_event(
+                            self,
+                            EditorEvent::SessionCommand("/shells"),
+                            pastes.expand(&before),
+                            pastes.expand(&after),
+                        )?;
+                    } else if self.pending_tool_toggle {
                         self.pending_tool_toggle = false;
                         on_event(
                             self,

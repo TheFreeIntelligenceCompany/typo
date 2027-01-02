@@ -184,7 +184,11 @@ impl Hooks {
             // doesn't bounce when `Waiting for model…` appears and disappears.
             rows.push(crate::editor_layout::status_line("", width));
         }
-        if let Some(tip) = crate::working_indicator::wait_tip_row(width) {
+        // In regular (non-fullscreen) mode show wait tips; in fullscreen omit the
+        // popping tip row so the transcript layout never jumps vertically.
+        if include_tail
+            && let Some(tip) = crate::working_indicator::wait_tip_row(width)
+        {
             rows.push(crate::editor_layout::status_line(&tip, width));
         }
         // Live Aside companion panel (streaming progress narrations + side Q&A).
@@ -1353,8 +1357,8 @@ fn drive(editor: &mut Editor, hooks: &Hooks, external: &str, live: &LiveTurn) ->
                     commands.push("/debug".to_owned());
                     Vec::new()
                 }
-                EditorEvent::SessionCommand("/panel") => {
-                    open_panel(editor, hooks, live, crate::interactive::panel::parse("/panel"), (&before, &after), &mut commands)
+                EditorEvent::SessionCommand(cmd @ ("/panel" | "/shells")) => {
+                    open_panel(editor, hooks, live, crate::interactive::panel::parse(cmd), (&before, &after), &mut commands)
                 }
                 EditorEvent::RefreshHeader | EditorEvent::RefreshTranscript => {
                     // Fullscreen redraws come from the session after the turn;

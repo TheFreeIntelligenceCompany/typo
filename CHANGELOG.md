@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.1.69
+
+- **Added: click the footer's `● N background command · /shells` line** to immediately open the live background shell window (works both mid-turn and while idle).
+- **Fixed: eliminated the remaining 1-row fullscreen layout jump** by omitting the popping `↳ Tip:` wait row in fullscreen mode.
+
 ## 0.1.68
 
 - **Added: built-in Devin CLI (`devin acp`) external harness preset** with `--model` / `DEVIN_MODEL` passthrough (for Cognition SWE models like `swe-2` / `swe-2.1`) and automatic `typo_bus` MCP bridging.

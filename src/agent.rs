@@ -8476,6 +8476,14 @@ impl Agent {
                     Self::add_hook_note(&mut result, &note);
                     self.tool_calls_since_todo
                         .store(0, std::sync::atomic::Ordering::Relaxed);
+                    // Also trigger background fast-model reconciliation so todos
+                    // advance even if the main model ignores the reminder.
+                    crate::aside::reconcile_todos_async(
+                        self.todos.clone(),
+                        self.subagents.clone(),
+                        Self::tool_text(&result),
+                        subagent_step,
+                    );
                 }
             }
         }

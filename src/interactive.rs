@@ -7584,6 +7584,20 @@ pub fn run(
             crate::sound::play(crate::sound::Cue::Press);
         } else if ran_turn {
             crate::sound::play(crate::sound::Cue::Success);
+            let recent = agent
+                .session
+                .as_ref()
+                .map(|s| {
+                    let entries: Vec<_> = s.branch_entries().cloned().collect();
+                    crate::aside::summarize_transcript_entries(&entries).0
+                })
+                .unwrap_or_default();
+            crate::aside::reconcile_todos_async(
+                agent.todos.clone(),
+                agent.subagents.clone(),
+                recent,
+                true,
+            );
             #[cfg(feature = "self-build")]
             if let Some((tool_name, tool_err)) = latest_turn_tool_error(&agent) {
                 let digest = agent

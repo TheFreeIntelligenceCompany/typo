@@ -1126,6 +1126,29 @@ mod tests {
             "Fix the login timeout bug?"
         );
     }
+
+    #[test]
+    fn parse_todo_reconcile_updates_handles_fenced_json_and_monotonically_advances() {
+        let raw = "```json\n[{\"id\":\"t1\",\"status\":\"done\"},{\"id\":\"t2\",\"status\":\"in_progress\"},{\"id\":\"t3\",\"status\":\"pending\"}]\n```";
+        let updates = parse_todo_updates(raw);
+        assert_eq!(updates.len(), 3);
+        let mut list = TodoList::default();
+        list.execute(&object! {
+            action: "set",
+            items: [
+                { title: "One", status: "in_progress" },
+                { title: "Two", status: "pending" },
+                { title: "Three", status: "done" }
+            ]
+        })
+        .unwrap();
+        let changed = apply_monotonic_todo_updates(&mut list, &updates);
+        assert!(changed);
+        assert_eq!(list.items[0].status, crate::tasks_loop::TodoStatus::Done);
+        assert_eq!(list.items[1].status, crate::tasks_loop::TodoStatus::InProgress);
+        // Never downgrades an already-done item back to pending.
+        assert_eq!(list.items[2].status, crate::tasks_loop::TodoStatus::Done);
+    }
 }
 
 /// Shared fast-model context registered by the interactive session so background
@@ -1391,4 +1414,184 @@ pub(crate) fn session_headline_for(session_key: &str, recent_context: &str) -> O
     }
 
     cached
+}
+
+#[derive(Default)]
+struct TodoReconcileGate {
+    in_flight: bool,
+    last_run: Option<Instant>,
+}
+
+static TODO_RECONCILE_GATE: LazyLock<Mutex<TodoReconcileGate>> =
+    LazyLock::new(|| Mutex::new(TodoReconcileGate::default()));
+
+const TODO_RECONCILE_COOLDOWN: Duration = Duration::from_secs(15);
+
+fn parse_todo_updates(raw: &str) -> Vec<(String, crate::tasks_loop::TodoStatus)> {
+    let trimmed = raw.trim();
+    let candidate = if let (Some(start), Some(end)) = (trimmed.find('['), trimmed.rfind(']'))
+        && end > start
+    {
+        &trimmed[start..=end]
+    } else {
+        trimmed
+    };
+    let Ok(parsed) = json::parse(candidate) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in parsed.members() {
+        let Some(id) = item["id"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(status_raw) = item["status"].as_str() else {
+            continue;
+        };
+        if let Ok(status) = crate::tasks_loop::TodoStatus::parse(status_raw) {
+            out.push((id.to_owned(), status));
+        }
+    }
+    out
+}
+
+/// Apply reconciled statuses monotonically (`pending -> in_progress -> done`),
+/// never downgrading an already-`done` item.
+fn apply_monotonic_todo_updates(
+    list: &mut TodoList,
+    updates: &[(String, crate::tasks_loop::TodoStatus)],
+) -> bool {
+    use crate::tasks_loop::TodoStatus;
+    let rank = |s: TodoStatus| match s {
+        TodoStatus::Pending => 0u8,
+        TodoStatus::InProgress => 1,
+        TodoStatus::Done => 2,
+        TodoStatus::Blocked => 1,
+    };
+    let mut changed = false;
+    for (id, next_status) in updates {
+        if let Some(item) = list.items.iter_mut().find(|i| i.id == *id)
+            && rank(*next_status) > rank(item.status)
+        {
+            item.status = *next_status;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Automatically reconcile unfinished todos in the background using the fastest
+/// available model so todos reliably advance even when the main model forgets
+/// to call the `todo` tool.
+pub(crate) fn reconcile_todos_async(
+    todos: Arc<Mutex<TodoList>>,
+    subagents: Arc<SubagentManager>,
+    recent_activity: String,
+    force: bool,
+) {
+    let items_snapshot: Vec<(String, String, String)> = {
+        let guard = todos.lock().unwrap();
+        let has_unfinished = guard.items.iter().any(|i| {
+            matches!(
+                i.status,
+                crate::tasks_loop::TodoStatus::Pending | crate::tasks_loop::TodoStatus::InProgress
+            )
+        });
+        if !has_unfinished {
+            return;
+        }
+        guard
+            .items
+            .iter()
+            .map(|i| (i.id.clone(), i.status.as_str().to_owned(), i.title.clone()))
+            .collect()
+    };
+
+    let Some((cfg, ctx)) = FAST_CONTEXT.lock().ok().and_then(|g| g.clone()) else {
+        return;
+    };
+
+    {
+        let Ok(mut gate) = TODO_RECONCILE_GATE.lock() else {
+            return;
+        };
+        if gate.in_flight {
+            return;
+        }
+        if !force
+            && gate
+                .last_run
+                .is_some_and(|t| t.elapsed() < TODO_RECONCILE_COOLDOWN)
+        {
+            return;
+        }
+        gate.in_flight = true;
+    }
+
+    let subagents_text: String = subagents
+        .snapshot()
+        .records
+        .iter()
+        .rev()
+        .take(12)
+        .rev()
+        .map(|r| {
+            let tail = r
+                .final_output
+                .as_deref()
+                .or(r.active_tool.as_deref())
+                .unwrap_or("");
+            let tail: String = crate::feedback::redact_text(tail)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(140)
+                .collect();
+            format!("- {} ({}) [{}]: {}", r.role, r.handle, r.status.as_str(), tail)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let todos_text: String = items_snapshot
+        .iter()
+        .map(|(id, st, title)| format!("- [{id}] ({st}) {title}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let recent_redacted: String = crate::feedback::redact_text(&recent_activity)
+        .chars()
+        .take(2500)
+        .collect();
+
+    let _ = std::thread::Builder::new()
+        .name("typo-todo-reconcile".into())
+        .spawn(move || {
+            let result = resolve_aside_connection(&cfg, &ctx).and_then(|conn| {
+                let system = "You reconcile a coding session's todo list against what has actually happened.\n\
+                              Given the current todos, subagent statuses, and recent activity, return ONLY a JSON array of items whose status should advance to `in_progress` or `done`, e.g.:\n\
+                              [{\"id\":\"t1\",\"status\":\"done\"},{\"id\":\"t2\",\"status\":\"in_progress\"}]\n\
+                              Only mark an item `done` when there is clear evidence it finished (e.g. a subagent finished/committed it or the activity confirms completion). Return `[]` if no changes are clearly evidenced. Output ONLY valid JSON.";
+                let prompt = format!(
+                    "Current todos:\n{todos_text}\n\nSubagents:\n{subagents_text}\n\nRecent activity:\n{recent_redacted}"
+                );
+                run_one_shot(&conn, system, &prompt, 256)
+            });
+
+            if let Ok(reply) = result {
+                let updates = parse_todo_updates(&reply);
+                if !updates.is_empty() {
+                    let mut guard = todos.lock().unwrap();
+                    let _ = apply_monotonic_todo_updates(&mut guard, &updates);
+                }
+            }
+
+            if let Ok(mut gate) = TODO_RECONCILE_GATE.lock() {
+                gate.in_flight = false;
+                gate.last_run = Some(Instant::now());
+            }
+        });
 }

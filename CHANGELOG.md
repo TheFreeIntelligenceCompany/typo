@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.70
+
+- **Added: automatic fast-model todo reconciliation.** Whenever unfinished todos exist, Typo now runs a lightweight non-blocking background check (after subagent results, every 5 tool calls, and at turn end) using the fastest available model to monotonically advance completed/active todos (`pending` → `in_progress` → `done`) even when the main model forgets to call the `todo` tool.
+
 ## 0.1.69
 
 - **Added: click the footer's `● N background command · /shells` line** to immediately open the live background shell window (works both mid-turn and while idle).

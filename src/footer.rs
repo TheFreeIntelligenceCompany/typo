@@ -1070,12 +1070,10 @@ impl Footer {
                 .into_iter()
                 .filter(|s| s.status.is_running())
                 .collect();
-        let running_subagents = self
-            .subagents
-            .as_ref()
-            .map_or(0, |mgr| mgr.working_count());
-
-        if running_shells.is_empty() && running_subagents == 0 {
+        // Running subagents already have their own bordered `Agents` card above
+        // the prompt, so only show background shells here to avoid repeating
+        // the agent count in the footer.
+        if running_shells.is_empty() {
             return None;
         }
 
@@ -1104,10 +1102,6 @@ impl Footer {
                     running_shells.len()
                 ));
             }
-        }
-        if running_subagents > 0 {
-            let noun = if running_subagents == 1 { "agent" } else { "agents" };
-            parts.push(format!("{running_subagents} {noun} working · /panel"));
         }
 
         let dot = theme.paint("accent", "●");

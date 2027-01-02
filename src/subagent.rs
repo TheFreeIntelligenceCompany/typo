@@ -62,7 +62,7 @@ fn allow_many_open_files() {
     });
 }
 /// Long enough to write code and run its tests; the person can stop an agent at any time.
-pub const DEFAULT_TIMEOUT_SECS: u64 = 600;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 86_400;
 
 pub const SUBAGENT_TOOL_NAMES: [&str; 4] = [
     "subagent",
@@ -368,7 +368,7 @@ fn subagent_definition() -> Value {
                     "timeout_secs": {
                         "type": "integer",
                         "minimum": 1,
-                        "description": "Optional maximum execution time in seconds (default 600, clamped to 900 or the parent remaining budget). With tasks it applies to each child."
+                        "description": "Optional maximum execution time in seconds. Omit for no practical limit (24h). With tasks it applies to each child."
                     },
                     "max_turns": {
                         "type": "integer",
@@ -3551,11 +3551,14 @@ impl SubagentManager {
             .into());
         }
 
-        // 5. Monotonic timeout clamping
-        let requested_timeout = args["timeout_secs"].as_u64().unwrap_or(DEFAULT_TIMEOUT_SECS);
+        // 5. Monotonic timeout clamping (no artificial 15-minute ceiling; omit for 24h)
+        let requested_timeout = args["timeout_secs"]
+            .as_u64()
+            .filter(|&secs| secs > 0)
+            .unwrap_or(DEFAULT_TIMEOUT_SECS);
         let timeout_secs = match self.config.remaining_timeout_secs {
             Some(parent_rem) => requested_timeout.min(parent_rem.saturating_sub(1).max(1)),
-            None => requested_timeout.clamp(1, 900),
+            None => requested_timeout.clamp(1, DEFAULT_TIMEOUT_SECS),
         };
 
         // 6. Resolve child working directory

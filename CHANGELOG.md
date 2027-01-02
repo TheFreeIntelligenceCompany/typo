@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.1.60
+
+- **Changed: collapsed `Edit` tool rows stay compact.** Edits now show a single summary line (`✓ Edited (+N -M) · Ctrl+O to expand`) instead of printing inline diff previews in the main transcript; press `Ctrl+O` to view the full diff.
+- **Changed: removed the 900-second subagent timeout ceiling.** Subagents now run without an artificial 15-minute kill switch unless `timeout_secs` is explicitly passed.
+- **Changed: rate-limited interactive audio cues.** Primary chimes/trills now enforce a 3-second global cooldown (8 seconds before repeating the same cue) so bursts of events never overlap or spam.
+- **Changed: removed the redundant `agents working · /panel` footer line** since the bordered `Agents` card above the prompt already shows live subagent status.
+
 ## 0.1.59
 
 - **Added: mouse click and scroll-wheel selection across the TUI.** The `↓ Jump to latest message · End` pill is now clickable, and modal pickers (`/model`, `/resume`, `/settings`, `/fork`, `/tree`, `/theme`, `/thinking`, `/scoped-models`, and confirmation/selection dialogs) accept mouse clicks and scroll wheel navigation (while keeping two-click safety on approval dialogs).

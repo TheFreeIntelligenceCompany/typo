@@ -1821,6 +1821,16 @@ pub(crate) fn render_bus_tool_result_labeled(
             let added = diff_lines.iter().filter(|l| l.starts_with('+')).count();
             let removed = diff_lines.iter().filter(|l| l.starts_with('-')).count();
             let head = tag("Edited");
+            if !expanded {
+                return Some(format!(
+                    "   {} {} ({} {}) {}",
+                    crate::canvas::success("✓"),
+                    crate::canvas::muted(&head),
+                    crate::canvas::success(&format!("+{added}")),
+                    crate::canvas::error(&format!("-{removed}")),
+                    crate::canvas::dim("· Ctrl+O to expand"),
+                ));
+            }
             let mut out = vec![format!(
                 "   {} {} ({} {})",
                 crate::canvas::success("✓"),
@@ -1828,9 +1838,8 @@ pub(crate) fn render_bus_tool_result_labeled(
                 crate::canvas::success(&format!("+{added}")),
                 crate::canvas::error(&format!("-{removed}")),
             )];
-            let limit = if expanded { diff_lines.len() } else { 10 };
             let max_w = width.saturating_sub(6).max(24);
-            for line in diff_lines.iter().take(limit) {
+            for line in &diff_lines {
                 let clean = super::strip_ansi_and_controls(line, false);
                 let clipped = crate::session_picker::clipped_ellipsis(&clean, max_w);
                 let styled = if clean.starts_with('+') {
@@ -1841,12 +1850,6 @@ pub(crate) fn render_bus_tool_result_labeled(
                     crate::canvas::dim(&clipped)
                 };
                 out.push(format!("     {styled}"));
-            }
-            if diff_lines.len() > limit {
-                out.push(crate::canvas::dim(&format!(
-                    "     … (+{} more diff lines · Ctrl+O to expand)",
-                    diff_lines.len() - limit
-                )));
             }
             Some(out.join("\n"))
         }

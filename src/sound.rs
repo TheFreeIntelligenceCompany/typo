@@ -15,7 +15,15 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering},
     },
+    time::{Duration, Instant},
 };
+
+/// Minimum time between any two primary cues so rapid events never overlap or spam.
+const MIN_CUE_INTERVAL: Duration = Duration::from_secs(3);
+/// Minimum time before repeating the exact same primary cue.
+const MIN_SAME_CUE_INTERVAL: Duration = Duration::from_secs(8);
+/// Minimum time between subtle `max`-level interaction micro-cues.
+const MIN_MAX_CUE_INTERVAL: Duration = Duration::from_millis(250);
 
 #[cfg(target_os = "macos")]
 const MACOS_PLAYER_PATH: &str = "/usr/bin/afplay";
@@ -122,6 +130,52 @@ static INTERACTIVE: AtomicBool = AtomicBool::new(false);
 static LEVEL: AtomicU8 = AtomicU8::new(SoundLevel::default_for_platform() as u8);
 static ATOMIC_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static MATERIALIZED: OnceLock<Mutex<[Option<PathBuf>; Cue::COUNT]>> = OnceLock::new();
+static RATE_LIMITER: OnceLock<Mutex<SoundRateLimiter>> = OnceLock::new();
+
+#[derive(Default)]
+struct SoundRateLimiter {
+    last_primary: Option<Instant>,
+    last_per_cue: [Option<Instant>; Cue::COUNT],
+    last_max: Option<Instant>,
+}
+
+impl SoundRateLimiter {
+    fn allow(&mut self, cue: Cue, is_max_only: bool, now: Instant) -> bool {
+        if is_max_only {
+            if self
+                .last_max
+                .is_some_and(|prev| now.duration_since(prev) < MIN_MAX_CUE_INTERVAL)
+            {
+                return false;
+            }
+            self.last_max = Some(now);
+            return true;
+        }
+        if self
+            .last_primary
+            .is_some_and(|prev| now.duration_since(prev) < MIN_CUE_INTERVAL)
+        {
+            return false;
+        }
+        let idx = cue as usize;
+        if self.last_per_cue[idx]
+            .is_some_and(|prev| now.duration_since(prev) < MIN_SAME_CUE_INTERVAL)
+        {
+            return false;
+        }
+        self.last_primary = Some(now);
+        self.last_per_cue[idx] = Some(now);
+        true
+    }
+}
+
+fn allow_cue(cue: Cue, is_max_only: bool) -> bool {
+    let limiter = RATE_LIMITER.get_or_init(|| Mutex::new(SoundRateLimiter::default()));
+    limiter
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .allow(cue, is_max_only, Instant::now())
+}
 
 /// Enable or disable interactive audio playback for this process.
 /// Non-interactive commands (`-p`, RPC, JSON, scripts) leave this `false`.
@@ -165,7 +219,7 @@ fn should_play(require_max: bool) -> bool {
 
 /// Play a standard cue (`on` or `max` level).
 pub fn play(cue: Cue) {
-    if !should_play(false) {
+    if !should_play(false) || !allow_cue(cue, false) {
         return;
     }
     play_now(cue, false);
@@ -173,7 +227,7 @@ pub fn play(cue: Cue) {
 
 /// Play an extra interaction cue (`max` level only).
 pub fn play_max(cue: Cue) {
-    if !should_play(true) {
+    if !should_play(true) || !allow_cue(cue, true) {
         return;
     }
     play_now(cue, true);
@@ -182,7 +236,7 @@ pub fn play_max(cue: Cue) {
 /// Play an attention cue (emits terminal BEL on stderr so multiplexers can mark
 /// the pane, and plays the chime on macOS).
 pub fn play_attention(cue: Cue) {
-    if !should_play(false) {
+    if !should_play(false) || !allow_cue(cue, false) {
         return;
     }
     emit_bell();
@@ -367,5 +421,24 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rate_limiter_suppresses_bursts_and_allows_after_cooldown() {
+        let mut limiter = SoundRateLimiter::default();
+        let t0 = Instant::now();
+        assert!(limiter.allow(Cue::Success, false, t0));
+        // Immediate burst of same or different primary cue is suppressed.
+        assert!(!limiter.allow(Cue::Success, false, t0 + Duration::from_secs(1)));
+        assert!(!limiter.allow(Cue::Error, false, t0 + Duration::from_secs(2)));
+        // Different primary cue allowed after MIN_CUE_INTERVAL (3s).
+        assert!(limiter.allow(Cue::Error, false, t0 + Duration::from_secs(3)));
+        // Same cue (Success) still blocked until MIN_SAME_CUE_INTERVAL (8s).
+        assert!(!limiter.allow(Cue::Success, false, t0 + Duration::from_secs(7)));
+        assert!(limiter.allow(Cue::Success, false, t0 + Duration::from_secs(8)));
+        // Max-level micro-cues debounce at 250ms independently.
+        assert!(limiter.allow(Cue::Click, true, t0));
+        assert!(!limiter.allow(Cue::Click, true, t0 + Duration::from_millis(100)));
+        assert!(limiter.allow(Cue::Click, true, t0 + Duration::from_millis(300)));
     }
 }

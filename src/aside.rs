@@ -13,10 +13,11 @@ use crate::{
     tasks_loop::{GoalState, TodoList},
 };
 use json::{JsonValue as Value, array, object};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 pub const DEFAULT_INTERVAL_SECS: u64 = 20;
@@ -1107,4 +1108,281 @@ mod tests {
         assert!(tokens.contains("out=300"));
         assert!(tokens.contains("cache_read=5.0k"));
     }
+
+    #[test]
+    fn concise_headline_strips_conversational_filler() {
+        assert_eq!(
+            concise_headline("Please read this: Read ~/.config/herdr-app/AGENTS.md, then tell me what you can change"),
+            "Read ~/.config/herdr-app/AGENTS.md, then tell me what you can change"
+        );
+        assert_eq!(
+            concise_headline("Can you please fix the login timeout bug?"),
+            "Fix the login timeout bug?"
+        );
+    }
+}
+
+/// Shared fast-model context registered by the interactive session so background
+/// summary helpers (subagent summaries in `/panel`, concise composer border
+/// titles) can run non-blocking one-shot summaries on the fastest available model.
+static FAST_CONTEXT: LazyLock<Mutex<Option<(AsideConfig, AsideRuntimeContext)>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+pub(crate) fn register_fast_context(cfg: AsideConfig, ctx: AsideRuntimeContext) {
+    if let Ok(mut slot) = FAST_CONTEXT.lock() {
+        *slot = Some((cfg, ctx));
+    }
+}
+
+#[derive(Clone, Debug)]
+struct CachedSubagentSummary {
+    text: Option<String>,
+    tool_count: usize,
+    transcript_len: usize,
+    was_working: bool,
+    updated_at: Option<Instant>,
+    in_flight: bool,
+}
+
+static SUBAGENT_SUMMARIES: LazyLock<Mutex<HashMap<String, CachedSubagentSummary>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const SUBAGENT_SUMMARY_REFRESH: Duration = Duration::from_secs(20);
+
+/// Return the cached fast-model summary for a subagent (if any) and trigger a
+/// non-blocking background refresh when missing or stale.
+pub(crate) fn subagent_summary_for(
+    record: &crate::subagent::SubagentRecord,
+) -> Option<(Option<String>, bool)> {
+    let working = matches!(
+        record.status,
+        crate::subagent::SubagentStatus::Running | crate::subagent::SubagentStatus::Queued
+    );
+    let tool_count = record.tool_calls.len();
+    let transcript_len = record.transcript.len()
+        + record.final_output.as_deref().map_or(0, str::len);
+
+    let (fast_ctx, cached_text, should_spawn, is_loading) = {
+        let fast_ctx = FAST_CONTEXT
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        let Some(fast_ctx) = fast_ctx else {
+            return None;
+        };
+        let Ok(mut map) = SUBAGENT_SUMMARIES.lock() else {
+            return None;
+        };
+        let entry = map
+            .entry(record.id.clone())
+            .or_insert_with(|| CachedSubagentSummary {
+                text: None,
+                tool_count: 0,
+                transcript_len: 0,
+                was_working: working,
+                updated_at: None,
+                in_flight: false,
+            });
+        let changed = entry.tool_count != tool_count
+            || entry.transcript_len != transcript_len
+            || entry.was_working != working;
+        let stale = entry
+            .updated_at
+            .is_none_or(|t| t.elapsed() >= SUBAGENT_SUMMARY_REFRESH);
+        let needs_refresh = !entry.in_flight
+            && (entry.text.is_none() || (changed && (!working || stale)));
+        if needs_refresh {
+            entry.in_flight = true;
+            entry.tool_count = tool_count;
+            entry.transcript_len = transcript_len;
+            entry.was_working = working;
+        }
+        (fast_ctx, entry.text.clone(), needs_refresh, entry.in_flight)
+    };
+
+    if should_spawn {
+        let id = record.id.clone();
+        let role = record.role.clone();
+        let status = record.status.as_str().to_owned();
+        let task: String = crate::feedback::redact_text(&record.task)
+            .chars()
+            .take(600)
+            .collect();
+        let recent_steps: String = record
+            .tool_calls
+            .iter()
+            .rev()
+            .take(8)
+            .rev()
+            .map(|t| {
+                format!(
+                    "- [{}] {} {}",
+                    t.status,
+                    t.name,
+                    crate::feedback::redact_text(&t.summary)
+                        .chars()
+                        .take(100)
+                        .collect::<String>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let tail_raw = if !record.transcript.trim().is_empty() {
+            record.transcript.as_str()
+        } else {
+            record.final_output.as_deref().unwrap_or("")
+        };
+        let tail_chars: Vec<char> = crate::feedback::redact_text(tail_raw).chars().collect();
+        let tail: String = tail_chars
+            [tail_chars.len().saturating_sub(700)..]
+            .iter()
+            .collect();
+        let (cfg, ctx) = fast_ctx;
+        let _ = std::thread::Builder::new()
+            .name("typo-subagent-summary".into())
+            .spawn(move || {
+                let result = resolve_aside_connection(&cfg, &ctx).and_then(|conn| {
+                    let system = "You write ultra-concise live status summaries for a coding subagent.\n\
+                                  Reply in 1-2 short plain-English sentences (under 30 words total) explaining WHAT the agent is currently accomplishing or just finished.\n\
+                                  Focus on high-level intent and progress—do NOT list shell commands, file paths, or step-by-step tool calls.";
+                    let prompt = format!(
+                        "Subagent: {role} ({status})\nTask: {task}\n\nRecent steps:\n{recent_steps}\n\nLatest output:\n{tail}"
+                    );
+                    run_one_shot(&conn, system, &prompt, 120)
+                });
+                if let Ok(mut map) = SUBAGENT_SUMMARIES.lock()
+                    && let Some(entry) = map.get_mut(&id)
+                {
+                    entry.in_flight = false;
+                    entry.updated_at = Some(Instant::now());
+                    if let Ok(text) = result {
+                        let cleaned = text
+                            .lines()
+                            .map(str::trim)
+                            .filter(|l| !l.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        if !cleaned.is_empty() {
+                            entry.text = Some(cleaned);
+                        }
+                    }
+                }
+            });
+    }
+
+    Some((cached_text, is_loading))
+}
+
+#[derive(Clone, Debug)]
+struct CachedSessionHeadline {
+    text: Option<String>,
+    source_len: usize,
+    updated_at: Option<Instant>,
+    in_flight: bool,
+}
+
+static SESSION_HEADLINES: LazyLock<Mutex<HashMap<String, CachedSessionHeadline>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+const SESSION_HEADLINE_REFRESH: Duration = Duration::from_secs(45);
+
+/// Strip conversational lead-in filler from a raw user prompt so fallback titles
+/// on the composer rule read cleanly even before the fast model replies.
+pub(crate) fn concise_headline(raw: &str) -> String {
+    let mut s = raw.trim();
+    for prefix in [
+        "please read this:",
+        "please read this ",
+        "please ",
+        "can you please ",
+        "could you please ",
+        "can you ",
+        "could you ",
+        "hey, ",
+        "hi, ",
+    ] {
+        if s.len() > prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            s = s[prefix.len()..].trim_start();
+        }
+    }
+    let mut chars = s.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {
+            format!("{}{}", first.to_ascii_uppercase(), chars.as_str())
+        }
+        _ => s.to_owned(),
+    }
+}
+
+/// Return a cached concise 3-7 word AI summary of what's happening in the
+/// session (refreshed asynchronously on the fastest available model).
+pub(crate) fn session_headline_for(session_key: &str, recent_context: &str) -> Option<String> {
+    let source_len = recent_context.len();
+    if source_len == 0 {
+        return None;
+    }
+    let (fast_ctx, cached, should_spawn) = {
+        let fast_ctx = FAST_CONTEXT.lock().ok().and_then(|g| g.clone());
+        let Ok(mut map) = SESSION_HEADLINES.lock() else {
+            return None;
+        };
+        let entry = map
+            .entry(session_key.to_owned())
+            .or_insert_with(|| CachedSessionHeadline {
+                text: None,
+                source_len: 0,
+                updated_at: None,
+                in_flight: false,
+            });
+        let changed = entry.source_len != source_len;
+        let stale = entry
+            .updated_at
+            .is_none_or(|t| t.elapsed() >= SESSION_HEADLINE_REFRESH);
+        let needs_refresh = fast_ctx.is_some()
+            && !entry.in_flight
+            && (entry.text.is_none() || (changed && stale));
+        if needs_refresh {
+            entry.in_flight = true;
+            entry.source_len = source_len;
+        }
+        (fast_ctx, entry.text.clone(), needs_refresh)
+    };
+
+    if should_spawn
+        && let Some((cfg, ctx)) = fast_ctx
+    {
+        let key = session_key.to_owned();
+        let redacted: String = crate::feedback::redact_text(recent_context)
+            .chars()
+            .take(1200)
+            .collect();
+        let _ = std::thread::Builder::new()
+            .name("typo-session-headline".into())
+            .spawn(move || {
+                let result = resolve_aside_connection(&cfg, &ctx).and_then(|conn| {
+                    let system = "Write a concise 3-7 word status title summarizing what is currently happening in this coding session.\n\
+                                  Output ONLY the title—no quotes, no prefix, no trailing period, no file paths or step-by-step details.";
+                    run_one_shot(&conn, system, &redacted, 32)
+                });
+                if let Ok(mut map) = SESSION_HEADLINES.lock()
+                    && let Some(entry) = map.get_mut(&key)
+                {
+                    entry.in_flight = false;
+                    entry.updated_at = Some(Instant::now());
+                    if let Ok(text) = result {
+                        let cleaned = text
+                            .lines()
+                            .next()
+                            .unwrap_or("")
+                            .trim()
+                            .trim_matches(|c| matches!(c, '"' | '\'' | '`' | '.'));
+                        if !cleaned.is_empty() {
+                            entry.text = Some(cleaned.chars().take(64).collect());
+                        }
+                    }
+                }
+            });
+    }
+
+    cached
 }

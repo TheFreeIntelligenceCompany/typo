@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.62
+
+- **Added: live fast-model AI summaries for subagents in `/panel`.** The `Agents` detail pane now shows a concise 1–2 sentence `Summary` of what the selected subagent is accomplishing, generated asynchronously on the fastest available model (`flash-lite`, `flash`, `haiku`, `mini`, etc.), and starts with `Task` collapsed to 2 lines until opened with `Enter`.
+- **Changed: concise composer top-rule summary.** The session title on the composer border now shows a short 3–7 word AI summary of what's happening (or a filler-stripped fallback) instead of the raw first prompt.
+- **Changed: `fullscreenBottomMargin` now defaults to `0`** to remove the extra blank row below the footer (explicit `settings.json` values are still honoured).
+
 ## 0.1.61
 
 - **Added: click any tool row to toggle its details.** Clicking a `● <Tool>` row (such as `● Bash 2 times`, `● Read`, `● Agent`) or a `Ctrl+O to expand` / `Ctrl+O to open` hint toggles expanded tool output in place; click again to collapse.

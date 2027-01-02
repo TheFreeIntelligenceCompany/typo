@@ -5887,7 +5887,9 @@ pub fn run(
     editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
-    editor.set_aside_idle_context(agent.aside_runtime_context(None));
+    let idle_aside_ctx = agent.aside_runtime_context(None);
+    crate::aside::register_fast_context(agent.aside.config(), idle_aside_ctx.clone());
+    editor.set_aside_idle_context(idle_aside_ctx);
     editor.set_doc_panel(agent.doc_panel.clone());
     editor.query_terminal_colors()?;
     editor.wait_for_terminal_colors()?;
@@ -6348,7 +6350,9 @@ pub fn run(
                     editor.agent_turns = agent.connection.is_some() && !crate::resources::offline(args.offline);
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
-    editor.set_aside_idle_context(agent.aside_runtime_context(None));
+    let idle_aside_ctx = agent.aside_runtime_context(None);
+    crate::aside::register_fast_context(agent.aside.config(), idle_aside_ctx.clone());
+    editor.set_aside_idle_context(idle_aside_ctx);
     editor.set_doc_panel(agent.doc_panel.clone());
                     editor.set_footer(crate::footer::Footer::from_agent(&agent));
                 }
@@ -6719,7 +6723,9 @@ pub fn run(
                             editor.set_subagents(agent.subagents.clone());
     editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
-    editor.set_aside_idle_context(agent.aside_runtime_context(None));
+    let idle_aside_ctx = agent.aside_runtime_context(None);
+    crate::aside::register_fast_context(agent.aside.config(), idle_aside_ctx.clone());
+    editor.set_aside_idle_context(idle_aside_ctx);
     editor.set_doc_panel(agent.doc_panel.clone());
                             editor.set_footer(crate::footer::Footer::from_agent(&agent));
                         }
@@ -6870,7 +6876,9 @@ pub fn run(
                                 editor.set_subagents(agent.subagents.clone());
                                 editor.set_tasks_and_crons(agent.todos.clone(), agent.goal.clone(), agent.crons.clone());
     editor.set_aside(agent.aside.clone());
-    editor.set_aside_idle_context(agent.aside_runtime_context(None));
+    let idle_aside_ctx = agent.aside_runtime_context(None);
+    crate::aside::register_fast_context(agent.aside.config(), idle_aside_ctx.clone());
+    editor.set_aside_idle_context(idle_aside_ctx);
     editor.set_doc_panel(agent.doc_panel.clone());
                                 populate_history(&mut editor, &agent);
                                 if fullscreen {

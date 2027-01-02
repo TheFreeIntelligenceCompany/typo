@@ -1092,6 +1092,14 @@ fn detail_lines(
             out.extend(body);
         }
     };
+    if let Some((summary_text, loading)) = crate::aside::subagent_summary_for(r) {
+        let summary_lines = match summary_text {
+            Some(text) => wrap(&text, "  ", width),
+            None if loading => vec![crate::canvas::dim("  Summarizing…")],
+            None => Vec::new(),
+        };
+        section("Summary", summary_lines);
+    }
     let skip = if full { 0 } else { r.tool_calls.len().saturating_sub(3) };
     let steps = r.tool_calls[skip..]
         .iter()
@@ -1110,7 +1118,14 @@ fn detail_lines(
         .collect();
     let steps: Vec<String> = steps;
     let steps_title = if full { "Steps" } else { "Recent steps" };
-    let task = wrap(&r.task, "  ", width);
+    let mut task = wrap(&r.task, "  ", width);
+    if !full && task.len() > 2 {
+        let more = task.len() - 2;
+        task.truncate(2);
+        task.push(crate::canvas::dim(&format!(
+            "  … (+{more} more lines · Enter to open)"
+        )));
+    }
     let messages = message_lines(r, &snap.messages, width);
     // People open an agent to see what it is doing or found, not what it was told. The open
     // view of a working agent follows its newest output, so there the output comes last.

@@ -563,7 +563,7 @@ impl AgentSettings {
             fullscreen_bottom_margin: resources
                 .setting("fullscreenBottomMargin")
                 .as_u64()
-                .unwrap_or(1)
+                .unwrap_or(0)
                 .min(2) as usize,
             fullscreen: *resources.setting("tuiMode") != "regular",
             fullscreen_scrollbar: crate::editor_viewport::Scrollbar::from_setting(

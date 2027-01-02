@@ -544,13 +544,33 @@ impl Footer {
             })
             .map(str::to_owned);
 
+        let raw_title = session.and_then(crate::session::Session::headline);
+        let explicit_name = session.and_then(crate::session::Session::name);
+        let title = if explicit_name.is_some() {
+            raw_title
+        } else {
+            let session_key = session
+                .and_then(|s| s.header["id"].as_str())
+                .unwrap_or("default");
+            let recent_ctx = session
+                .map(|s| {
+                    let entries: Vec<_> = s.branch_entries().cloned().collect();
+                    crate::aside::summarize_transcript_entries(&entries).0
+                })
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| raw_title.clone())
+                .unwrap_or_default();
+            crate::aside::session_headline_for(session_key, &recent_ctx)
+                .or_else(|| raw_title.as_deref().map(crate::aside::concise_headline))
+        };
+
         let mut footer = Self {
             cwd: cwd.clone(),
             home: nonempty_env("HOME")
                 .or_else(|| nonempty_env("USERPROFILE"))
                 .map(PathBuf::from),
             git: Git::load(&cwd),
-            title: session.and_then(crate::session::Session::headline),
+            title,
             totals,
             model_cost,
             other_model_cost,
@@ -704,7 +724,8 @@ impl Footer {
     /// except what `/plan` is asked to plan.
     pub(crate) fn title_from(&mut self, message: &str) {
         if self.title.is_none() && (message.starts_with("/plan ") || !message.starts_with(['/', '!'])) {
-            self.title = crate::session_list::headline(message);
+            self.title = crate::session_list::headline(message)
+                .map(|h| crate::aside::concise_headline(&h));
         }
     }
 

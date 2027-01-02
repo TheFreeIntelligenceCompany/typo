@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.59
+
+- **Added: mouse click and scroll-wheel selection across the TUI.** The `↓ Jump to latest message · End` pill is now clickable, and modal pickers (`/model`, `/resume`, `/settings`, `/fork`, `/tree`, `/theme`, `/thinking`, `/scoped-models`, and confirmation/selection dialogs) accept mouse clicks and scroll wheel navigation (while keeping two-click safety on approval dialogs).
+
 ## 0.1.58
 
 - **Fixed: `/undo` never overwrites a file saved at the same moment,** also on Windows and on disks such as USB sticks and network drives.

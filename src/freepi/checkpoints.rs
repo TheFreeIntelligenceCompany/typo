@@ -3613,9 +3613,11 @@ mod tests {
             assert!(everything(&root) == before, "{what} {at}");
         }
         // One of the last files cannot be written.
+        // The mode put back is the one the folder had: it follows the umask.
+        let mode = fs::metadata(root.join("z")).unwrap().permissions();
         fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o555)).unwrap();
         let error = undo(GO).unwrap_err();
-        fs::set_permissions(root.join("z"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::set_permissions(root.join("z"), mode).unwrap();
         assert!(error.starts_with("Undo changed nothing. z/last.txt: "), "{error}");
         assert!(everything(&root) == before);
         assert!(recoveries(&root, "large").unwrap().is_empty());

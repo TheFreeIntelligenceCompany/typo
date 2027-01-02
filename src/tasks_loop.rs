@@ -100,7 +100,10 @@ impl TodoItem {
             .unwrap_or(fallback_id);
         let status = match v["status"].as_str() {
             Some(s) => TodoStatus::parse(s)?,
-            None => TodoStatus::Pending,
+            None => match v["done"].as_bool().or_else(|| v["completed"].as_bool()) {
+                Some(true) => TodoStatus::Done,
+                Some(false) | None => TodoStatus::Pending,
+            },
         };
         let note = v["note"]
             .as_str()
@@ -282,37 +285,49 @@ impl TodoList {
                 true
             }
             "update" => {
-                let raw = todo_id_arg(args, "update")?;
-                let Some(id) = self.resolve_id(&raw) else {
-                    return Err(format!("Todo item `{raw}` not found").into());
+                if args["items"].is_array() {
+                    if args["items"].is_empty() {
+                        return Err("todo(action=\"update\") `items` array cannot be empty".into());
+                    }
+                    for raw_item in args["items"].members() {
+                        self.apply_update(raw_item, "update")?;
+                    }
+                } else {
+                    self.apply_update(args, "update")?;
+                }
+                true
+            }
+            "complete" | "done" | "finish" | "check" => {
+                let ids: Vec<String> = if args["ids"].is_array() {
+                    args["ids"]
+                        .members()
+                        .filter_map(|v| {
+                            v.as_str()
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .map(str::to_owned)
+                                .or_else(|| v.as_u64().map(|n| n.to_string()))
+                        })
+                        .collect()
+                } else {
+                    vec![todo_id_arg(args, &action)?]
                 };
-                let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
-                    return Err(format!("Todo item `{raw}` not found").into());
-                };
-                let was_done = item.status == TodoStatus::Done;
-                if let Some(title) = args["title"]
-                    .as_str()
-                    .or_else(|| args["text"].as_str())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                {
-                    item.title = title.to_owned();
+                if ids.is_empty() {
+                    return Err(format!("todo(action=\"{action}\") requires `id` or `ids`").into());
                 }
-                if let Some(status) = args["status"].as_str() {
-                    item.status = TodoStatus::parse(status)?;
-                }
-                if let Some(note) = args["note"].as_str() {
-                    let trimmed = note.trim();
-                    item.note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
-                }
-                if let Some(verified) = args["verified"].as_bool() {
-                    item.verified = verified;
-                }
-                // Reopening a finished task voids its verification evidence
-                // unless the caller resupplied it in this call.
-                if was_done && item.status != TodoStatus::Done {
-                    if args["verified"].is_null() {
-                        item.verified = false;
+                for raw in ids {
+                    let Some(id) = self.resolve_id(&raw) else {
+                        return Err(format!("Todo item `{raw}` not found").into());
+                    };
+                    if let Some(item) = self.items.iter_mut().find(|i| i.id == id) {
+                        item.status = TodoStatus::Done;
+                        if let Some(note) = args["note"].as_str() {
+                            let trimmed = note.trim();
+                            item.note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+                        }
+                        if let Some(verified) = args["verified"].as_bool() {
+                            item.verified = verified;
+                        }
                     }
                 }
                 true
@@ -350,6 +365,47 @@ impl TodoList {
             }
         };
         Ok((self.format_summary(), mutated))
+    }
+
+    fn apply_update(&mut self, args: &Value, action: &str) -> Result<(), Error> {
+        let raw = todo_id_arg(args, action)?;
+        let Some(id) = self.resolve_id(&raw) else {
+            return Err(format!("Todo item `{raw}` not found").into());
+        };
+        let Some(item) = self.items.iter_mut().find(|i| i.id == id) else {
+            return Err(format!("Todo item `{raw}` not found").into());
+        };
+        let was_done = item.status == TodoStatus::Done;
+        if let Some(title) = args["title"]
+            .as_str()
+            .or_else(|| args["text"].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            item.title = title.to_owned();
+        }
+        if let Some(status) = args["status"].as_str() {
+            item.status = TodoStatus::parse(status)?;
+        } else if let Some(done) = args["done"].as_bool().or_else(|| args["completed"].as_bool()) {
+            item.status = if done {
+                TodoStatus::Done
+            } else {
+                TodoStatus::Pending
+            };
+        }
+        if let Some(note) = args["note"].as_str() {
+            let trimmed = note.trim();
+            item.note = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        }
+        if let Some(verified) = args["verified"].as_bool() {
+            item.verified = verified;
+        }
+        // Reopening a finished task voids its verification evidence
+        // unless the caller resupplied it in this call.
+        if was_done && item.status != TodoStatus::Done && args["verified"].is_null() {
+            item.verified = false;
+        }
+        Ok(())
     }
 
     pub fn format_summary(&self) -> String {
@@ -418,8 +474,18 @@ impl TodoList {
                     rows.push(format!(" ☑ Todos ({done}/{total})"));
                 }
             } else if let Some(item) = current {
+                let in_progress = self
+                    .items
+                    .iter()
+                    .filter(|i| i.status == TodoStatus::InProgress)
+                    .count();
+                let progress_badge = if in_progress > 1 {
+                    format!("{done}/{total} · {in_progress} active")
+                } else {
+                    format!("{done}/{total}")
+                };
                 rows.push(format!(
-                    " ☑ Todos ({done}/{total}): {} {}",
+                    " ☑ Todos ({progress_badge}): {} {}",
                     item.status.icon(),
                     item.title
                 ));
@@ -1229,7 +1295,7 @@ pub(crate) fn tool_definitions() -> Vec<Value> {
             "type": "function",
             function: {
                 name: "todo",
-                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Use `set` to replace the plan, `add` to append a task (accepts `title` or `text`), `update` to change status (`pending`, `in_progress`, `done`, `blocked`) or mark `verified: true` with a verification `note`, `toggle` to flip a task between done and pending (reopening resets its verification), `remove` to drop a task, `clear` to empty, or `list` to inspect.",
+                description: "Manage the session task checklist (persisted across /resume, /fork, and /reload-app). Keep it live as you work: mark each task `in_progress` when starting it and `done` immediately when finished (for parallel subagents, prefer `background: true` + `wait_subagent` so you mark each todo `done` as each agent completes). Actions: `set` (replace plan), `add`, `update` (single `id` or batch `items`, accepts `status` or `done: true`), `complete` (mark `id` or `ids` done), `toggle`, `remove`, `clear`, or `list`.",
                 parameters: {
                     "type": "object",
                     properties: {
@@ -1836,6 +1902,47 @@ mod cancelled_goal_tests {
         let mut list = TodoList::default();
         list.restore_from_entries([&entry].into_iter());
         assert!(list.take_cancel_notice().is_some_and(|notice| notice.contains("ship it")));
+    }
+
+    #[test]
+    fn todo_supports_done_bool_complete_action_and_batch_update() {
+        let mut list = TodoList::default();
+        list.execute(&object! {
+            action: "set",
+            items: [
+                { title: "Step 1" },
+                { title: "Step 2" },
+                { title: "Step 3", done: true },
+                { title: "Step 4" },
+                { title: "Step 5" },
+                { title: "Step 6" }
+            ]
+        })
+        .unwrap();
+        assert_eq!(list.items[2].status, TodoStatus::Done);
+
+        // Boolean `completed: true` on `update` marks the item done.
+        list.execute(&object! { action: "update", id: "t1", completed: true })
+            .unwrap();
+        assert_eq!(list.items[0].status, TodoStatus::Done);
+
+        // Batch `update` with `items` array marks multiple items in one call.
+        list.execute(&object! {
+            action: "update",
+            items: [
+                { id: "t2", status: "in_progress" },
+                { id: "t4", status: "in_progress" }
+            ]
+        })
+        .unwrap();
+        let rows = list.panel_lines(None);
+        assert!(rows[0].contains("2/6 · 2 active"), "{rows:?}");
+
+        // `complete` shorthand with `ids` marks multiple items done.
+        list.execute(&object! { action: "complete", ids: ["t2", "t4"] })
+            .unwrap();
+        assert_eq!(list.items[1].status, TodoStatus::Done);
+        assert_eq!(list.items[3].status, TodoStatus::Done);
     }
 }
 

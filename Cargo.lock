@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "free-typo-code"
-version = "0.1.62"
+version = "0.1.63"
 dependencies = [
  "base64",
  "chrono",

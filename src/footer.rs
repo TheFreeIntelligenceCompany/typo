@@ -1581,7 +1581,7 @@ mod tests {
         assert_eq!(footer.title().as_deref(), Some("Demo"));
         footer.title_from("later message");
         assert_eq!(footer.title().as_deref(), Some("Demo"), "the first message or name stays");
-        for (typed, title) in [("/compact", None), ("!ls", None), ("/plan a login page", Some("a login page")), ("fix\r\n  the \x1b]0;pwned\x07\x1b[31mlogin", Some("fix the login"))] {
+        for (typed, title) in [("/compact", None), ("!ls", None), ("/plan a login page", Some("A login page")), ("fix\r\n  the \x1b]0;pwned\x07\x1b[31mlogin", Some("Fix the login"))] {
             footer.title = None;
             footer.title_from(typed);
             assert_eq!(footer.title().as_deref(), title, "{typed}");

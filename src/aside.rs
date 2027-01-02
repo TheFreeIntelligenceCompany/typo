@@ -1110,6 +1110,14 @@ mod tests {
     }
 
     #[test]
+    fn concise_headline_takes_a_prompt_in_any_script() {
+        for prompt in ["你好世界，帮我修复登录", "xEyÃy y", "héllo wörld ünd mehr", "ok 👍👍👍👍👍", "ééééééééééééé"] {
+            assert!(!concise_headline(prompt).is_empty(), "{prompt}");
+        }
+        assert_eq!(concise_headline("hi, 帮我"), "帮我");
+    }
+
+    #[test]
     fn concise_headline_strips_conversational_filler() {
         assert_eq!(
             concise_headline("Please read this: Read ~/.config/herdr-app/AGENTS.md, then tell me what you can change"),
@@ -1301,7 +1309,10 @@ pub(crate) fn concise_headline(raw: &str) -> String {
         "hey, ",
         "hi, ",
     ] {
-        if s.len() > prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        // `get`: the prefix's length can fall inside a character of the prompt.
+        if s.len() > prefix.len()
+            && s.get(..prefix.len()).is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+        {
             s = s[prefix.len()..].trim_start();
         }
     }

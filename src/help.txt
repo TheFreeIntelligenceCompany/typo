@@ -45,7 +45,7 @@ Terminal media and FreePi commands
   /provider key [ID]          Add or replace a masked API key
                               (more keys for one provider: /provider)
   /provider models [ID]       Load a saved endpoint's model list
-  /provider remove [ID]       Forget a provider's key, address and models
+  /provider remove [ID]       Forget its keys or sign-ins, address and models
   /model                      Search every connected provider. Left/right filters by one.
                               Shift+Tab sets the highlighted model's thinking level.
   /favourites                 Pick the models Ctrl+P switches between (/favorites too).

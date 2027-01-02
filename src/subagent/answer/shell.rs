@@ -140,6 +140,9 @@ struct Spec {
     /// Options that take a value: the next word, `--name=value` for a long one, or digits
     /// right after a short one (`-n5`). Joined short options may end with one (`-sm msg`).
     valued: &'static [&'static str],
+    /// Long options whose value the program reads only as `--name=value`: the next word is
+    /// not theirs (`git log --pretty --output=f` writes `f`).
+    attached: &'static [&'static str],
     /// Options whose value names files, checked like an operand.
     path_values: &'static [&'static str],
     /// `find` spells long options with one dash (`-name`): no joining.
@@ -157,6 +160,7 @@ const fn spec(flags: &'static [&'static str], valued: &'static [&'static str]) -
     Spec {
         flags,
         valued,
+        attached: &[],
         path_values: &[],
         single_dash_long: false,
         numeric_count: false,
@@ -252,13 +256,14 @@ const GIT: &[(&str, Spec)] = &[
         "log",
         Spec {
             numeric_count: true,
+            attached: &["--format", "--pretty"],
             ..spec(
                 &["--oneline", "--stat", "-p", "--patch", "--graph", "--decorate", "--all", "--no-merges", "--reverse", "--name-only", "--name-status", "--no-color", "--no-ext-diff", "--no-textconv"],
-                &["-n", "--max-count", "--format", "--pretty", "--since", "--until", "--author", "--grep"],
+                &["-n", "--max-count", "--since", "--until", "--author", "--grep"],
             )
         },
     ),
-    ("show", spec(&["--stat", "--name-only", "--name-status", "--oneline", "-s", "--no-patch", "--no-color", "--no-ext-diff", "--no-textconv"], &["--format", "--pretty"])),
+    ("show", Spec { attached: &["--format", "--pretty"], ..spec(&["--stat", "--name-only", "--name-status", "--oneline", "-s", "--no-patch", "--no-color", "--no-ext-diff", "--no-textconv"], &[]) }),
     ("rev-parse", spec(&["--show-toplevel", "--abbrev-ref", "--short", "--verify", "--is-inside-work-tree"], &[])),
     ("ls-files", spec(&["-m", "-o", "-c", "-d", "--modified", "--others", "--cached", "--deleted", "--exclude-standard"], &[])),
     ("blame", spec(&["-w", "-s", "-e"], &["-L"])),
@@ -320,6 +325,12 @@ impl Parsed<'_> {
     }
 }
 
+/// A separate value that looks like an option: the program may read it as one. `-1` and
+/// `-10k` (`find -mtime`, `-size`) are values.
+fn option_like(value: &str) -> bool {
+    matches!(value.as_bytes(), [b'-', next, ..] if !next.is_ascii_digit())
+}
+
 fn parse<'a>(mut spec: &'static Spec, words: &'a [String]) -> Result<(Parsed<'a>, &'static Spec), String> {
     let unknown = |word: &str| Err(format!("`{}` is not an option Typo checks.", super::short(word, 40)));
     let mut parsed = Parsed::default();
@@ -354,13 +365,13 @@ fn parse<'a>(mut spec: &'static Spec, words: &'a [String]) -> Result<(Parsed<'a>
                 parsed.options.push((name.to_owned(), None));
                 continue;
             }
-            if !spec.valued.contains(&name) {
+            if !(spec.valued.contains(&name) || attached.is_some() && spec.attached.contains(&name)) {
                 return unknown(word);
             }
             let value = match attached {
                 Some(value) => value,
                 None => {
-                    let Some(value) = words.get(i) else { return unknown(word) };
+                    let Some(value) = words.get(i).filter(|value| !option_like(value)) else { return unknown(word) };
                     i += 1;
                     value.as_str()
                 }
@@ -384,7 +395,7 @@ fn parse<'a>(mut spec: &'static Spec, words: &'a [String]) -> Result<(Parsed<'a>
                     break;
                 }
                 if rest.is_empty()
-                    && let Some(value) = words.get(i)
+                    && let Some(value) = words.get(i).filter(|value| !option_like(value))
                 {
                     i += 1;
                     parsed.options.push((option, Some(value.as_str())));
@@ -634,7 +645,9 @@ fn printed_hidden_problem(sub: &str, parsed: &Parsed, operands: &[&str], root: &
         // Listing every commit's files could take minutes: named files only.
         return if files > 0 && files == paths.len() { None } else { hidden };
     }
-    if revs.is_empty() && paths.is_empty() && files > 0 || parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) {
+    // `--check` prints the lines it faults, also beside an option that asks only for names.
+    let names_only = parsed.has(&["--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "-s", "--no-patch"]) && !parsed.has(&["--check"]);
+    if revs.is_empty() && paths.is_empty() && files > 0 || names_only {
         return None;
     }
     let mut args = vec!["--literal-pathspecs", sub, "--name-only", "-z", "--no-renames", "--no-ext-diff", "--no-textconv"];

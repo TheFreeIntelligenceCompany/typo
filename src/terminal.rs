@@ -2487,7 +2487,7 @@ mod tests {
     }
 
     #[test]
-    fn sgr_mouse_reports_decode_only_in_the_fullscreen_editor() {
+    fn sgr_mouse_reports_decode_in_the_fullscreen_editor_and_selectors() {
         let wheel_up = mouse_report(b"\x1b[<64;10;5M");
         assert_eq!((wheel_up.x, wheel_up.y), (9, 4));
         assert_eq!(wheel_up.wheel(), Some(-1));
@@ -2522,7 +2522,7 @@ mod tests {
         ));
         assert!(matches!(
             decode(b"\x1b[<64;10;5M", Mode::Selector),
-            Key::Ignore
+            Key::Mouse(_)
         ));
         assert!(matches!(
             decode(b"\x1b[M", Mode::FullscreenEditor),

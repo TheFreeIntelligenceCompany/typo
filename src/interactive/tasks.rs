@@ -1841,7 +1841,15 @@ mod tests {
         let mut long = sample_snapshot();
         long.records[0].task = format!("{}lastword", "word ".repeat(30));
         for w in [100, 101, 120] {
-            assert!(screen(&long, &state, w, 36).contains("lastword"), "task must wrap, not be cut, at {w}");
+            // Beside the list the task is two lines; opened, all of it wraps.
+            let beside = screen(&long, &state, w, 36);
+            assert!(beside.contains("Enter to open") && !beside.contains("lastword"), "at {w}:\n{beside}");
+            let mut opened = BrowserState::new(TaskFilter::All);
+            let entries = visible_entries(&long, TaskFilter::All);
+            opened.select(&entries, entries.iter().position(|e| e.key() == long.records[0].id).unwrap());
+            handle_key(&mut opened, &long, &entries, Key::Enter, (w, 36));
+            let full = screen(&long, &opened, w, 36);
+            assert!(full.contains("lastword"), "task must wrap, not be cut, at {w}:\n{full}");
         }
         state.internals = true;
         assert!(screen(&snap, &state, 120, 36).contains("Depth 1/3"));
@@ -1879,19 +1887,24 @@ mod tests {
     #[test]
     fn the_agent_beside_the_list_scrolls_and_the_next_one_starts_at_the_top() {
         let mut snap = sample_snapshot();
-        snap.records[0].task = (1..=80).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+        // A finished agent's answer is shown whole beside the list; its task is not.
+        snap.records[0].status = SubagentStatus::Completed;
+        snap.records[0].transcript.clear();
+        snap.records[0].final_output = Some((1..=80).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n"));
         for size in [(120, 30), (80, 24)] {
             let mut state = BrowserState::new(TaskFilter::All);
             let entries = visible_entries(&snap, TaskFilter::All);
             let at = entries.iter().position(|e| e.key() == snap.records[0].id).unwrap();
             state.select(&entries, at);
             let first = screen(&snap, &state, size.0, size.1);
-            assert!(first.contains("line 1") && !first.contains("line 60") && first.contains("PgDn"), "{first}");
+            // The list row previews the first line too: look in the pane.
+            let top = |text: &str| text.lines().any(|row| row.trim_end().ends_with("   line 1"));
+            assert!(top(&first) && !first.contains("line 60") && first.contains("PgDn"), "{first}");
             for _ in 0..12 {
                 handle_key(&mut state, &snap, &entries, Key::PageDown, size);
             }
             let last = screen(&snap, &state, size.0, size.1);
-            assert!(last.contains("End · PgUp") && !last.contains("line 1 "), "{last}");
+            assert!(last.contains("End · PgUp") && !top(&last), "{last}");
             handle_key(&mut state, &snap, &entries, Key::Down, size);
             assert_eq!(state.scroll, 0);
         }

@@ -299,7 +299,12 @@ fn pick(home: &Path, found: &[PathBuf], all: &Accounts) -> Result<Option<(Picked
 
 /// The page's own key for it: what to say on the page. A failure is said as one, in the chat.
 pub(super) fn add_from_page(fullscreen: bool, dir: &Path) -> Result<String, Error> {
-    Ok(match add(dir, &accounts::claude(dir))? {
+    // A damaged accounts.json is said on the page, before a folder is made or a sign-in runs.
+    let all = match accounts::try_load(dir, PROVIDER, accounts::FIRST_NAME) {
+        Ok(all) => all,
+        Err(error) => return Ok(error.to_string()),
+    };
+    Ok(match add(dir, &all)? {
         Some((true, words)) => words,
         Some((false, words)) => {
             super::super::emit_notice(fullscreen, crate::canvas::warning(&words));
@@ -514,5 +519,16 @@ mod order_tests {
         assert_eq!(first(true, false), "Choose a model", "with several, the account's own entries first");
         let lines = ordered(&entries, &["Change what pays"], false, true);
         assert_eq!((lines.len(), lines[3].1), (4, None));
+    }
+
+    #[test]
+    fn a_damaged_accounts_file_is_said_before_a_folder_or_a_sign_in() {
+        let dir = std::env::temp_dir().join(format!("typo-add-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("accounts.json"), "{").unwrap();
+        let said = add_from_page(false, &dir).unwrap();
+        assert!(said.contains("accounts.json is damaged") && said.contains("fixed or removed"), "{said}");
+        assert!(!dir.join("claude-accounts").exists());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

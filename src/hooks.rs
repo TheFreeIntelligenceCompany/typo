@@ -247,7 +247,7 @@ impl Hooks {
                 (None, _) => true,
                 (Some(matcher), Some(target)) => {
                     matcher.is_match(target)
-                        || crate::permissions::shell_aliases(target, &input.fields["tool_input"])
+                        || crate::permissions::other_names(target, &input.fields["tool_input"])
                             .iter()
                             .any(|name| matcher.is_match(name))
                 }
@@ -511,6 +511,17 @@ mod tests {
         call.fields = object! { tool_name: "background_shell", tool_input: { action: "start", command: "x" } };
         assert!(hooks.run(&call).block.is_some());
         call.fields = object! { tool_name: "background_shell", tool_input: { action: "status" } };
+        assert!(hooks.run(&call).block.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_matcher_for_an_old_workflow_tool_still_applies() {
+        let hooks = load(r#"{"hooks":{"PreToolUse":[{"matcher":"workflow_run","hooks":[{"command":"exit 2"}]}]}}"#);
+        let mut call = input(Event::PreToolUse, Some("workflow"), Path::new("/"));
+        call.fields = object! { tool_name: "workflow", tool_input: { action: "run", name: "w" } };
+        assert!(hooks.run(&call).block.is_some());
+        call.fields = object! { tool_name: "workflow", tool_input: { action: "list" } };
         assert!(hooks.run(&call).block.is_none());
     }
 

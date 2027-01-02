@@ -3019,7 +3019,14 @@ impl PermissionPolicy {
             return PolicyVerdict::Deny { reason };
         }
 
-        // 2b. Unrestricted mode permits everything not explicitly denied.
+        // 2b. Unrestricted mode ("Run freely") permits everything not blocked by
+        // explicit deny rules or the direct credential-file floor (2a).
+        if self.mode == PermissionMode::Unrestricted {
+            return PolicyVerdict::Allow {
+                source: "mode:unrestricted".into(),
+            };
+        }
+
         let script = || {
             script_naming_store(tool_name, arguments, &cwd, agent_dir)
                 // Your own `allow` rule for this command is the answer.
@@ -3029,11 +3036,6 @@ impl PermissionPolicy {
                     cause: AskCause::KeyScript,
                 })
         };
-        if self.mode == PermissionMode::Unrestricted {
-            return script().unwrap_or_else(|| PolicyVerdict::Allow {
-                source: "mode:unrestricted".into(),
-            });
-        }
 
         // 3. Built-in hard safety floor cannot be bypassed by allow rules or classifier.
         //    (Its credential part already ran in 2a.)
@@ -3119,7 +3121,7 @@ impl PermissionPolicy {
     /// Build a scoped `allow` rule for this tool call, apply it in memory
     /// immediately, and persist it to the user's global `permissions.json`.
     pub(crate) fn allow_always(&mut self, tool: &str, arguments: &Value) {
-        let rule = Self::rule_for_always(tool, arguments);
+        let rule = self.rule_for_always(tool, arguments);
         if !self.allow.contains(&rule) {
             self.allow.push(rule.clone());
         }
@@ -3128,7 +3130,25 @@ impl PermissionPolicy {
         }
     }
 
-    fn rule_for_always(tool: &str, arguments: &Value) -> PermissionRule {
+    fn rule_for_always(&self, tool: &str, arguments: &Value) -> PermissionRule {
+        let cwd = self
+            .cwd
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let agent_dir = crate::resources::agent_dir().ok();
+        // For KeyScript asks, scope the allow rule to the script path so
+        // different invocations referencing the same trusted script are covered.
+        if let Some(script_path) = script_naming_store(tool, arguments, &cwd, agent_dir.as_deref())
+            && let Some(name) = script_path.file_name().and_then(|n| n.to_str())
+        {
+            return PermissionRule {
+                tool: tool.to_owned(),
+                path: None,
+                command: Some(format!("*{name}*")),
+                reason: None,
+            };
+        }
         let command = arguments["command"]
             .as_str()
             .map(str::trim)
@@ -5803,7 +5823,7 @@ mod tests {
             policy.evaluate_static_in("bash", &object! { command: command }, Some(&agent))
         };
         let allow = |rule: json::JsonValue| vec![PermissionRule::from_json(&rule).unwrap()];
-        for mode in [PermissionMode::Unrestricted, PermissionMode::Ask, PermissionMode::Auto] {
+        for mode in [PermissionMode::Ask, PermissionMode::Auto] {
             for command in ["python3 take.py", "python3 -u ./take.py --fast", "uv run take.py", "sh take.sh", "./take.sh", ". ./take.sh", "source take.sh", "node take.mjs", "node take", "./take", "perl take.pl", "ruby take.rb", "python3 take2.py", "sh take2.sh", "bash take3.sh", "sh take4.sh", "cd src && python3 ../take.py", "ls | sh take.sh"] {
                 assert!(matches!(verdict(mode, allow("bash".into()), command), PolicyVerdict::Ask { cause: AskCause::KeyScript, .. }), "{mode:?} {command}");
             }
@@ -5812,6 +5832,8 @@ mod tests {
             }
             assert!(matches!(verdict(mode, allow(object! { tool: "bash", command: "python3 take.py" }), "python3 take.py"), PolicyVerdict::Allow { .. }));
         }
+        // Unrestricted ("Run freely") runs scripts without prompting while direct credential access remains blocked.
+        assert!(matches!(verdict(PermissionMode::Unrestricted, vec![], "python3 take.py"), PolicyVerdict::Allow { .. }));
         assert!(matches!(verdict(PermissionMode::ReadOnly, vec![], "python3 take.py"), PolicyVerdict::Deny { .. }));
         // Scripts of this repository that set the folder, or read other files in it.
         for script in [

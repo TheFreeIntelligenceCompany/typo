@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.66
+
+- **Changed: `Run freely (unrestricted)` no longer prompts on `KeyScript` checks** (including for subagents inheriting unrestricted mode), while direct credential-file reads and explicit `deny` rules remain blocked. In `ask`/`auto` modes, choosing `Always allow` on a `KeyScript` prompt now saves a script-scoped glob rule (`*<script>*`) so different commands referencing that trusted script are covered.
+
 ## 0.1.65
 
 - **Changed: parallel `tasks` subagent groups now run in the background by default.** The main agent stays responsive to user messages (waking `wait_subagent` immediately when you type), can steer or message running subagents via `send_message`, and updates todos as each subagent finishes instead of blocking until the slowest one completes (pass `background: false` to block synchronously).

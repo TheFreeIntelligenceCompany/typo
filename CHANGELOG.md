@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fixed: the coordinator can no longer allow a `git log` or `git show` that writes a file or prints a hidden one** through the word after `--pretty` or `--format`, such as `git log --pretty --output=<file>`. Those two options now need `=`, and a separate option value that starts with `-` goes to you, unless a digit follows.
+- **Fixed: the coordinator can no longer allow a `cargo` command that reaches outside the project** through the word after `-p`, `--bin` and similar options, such as `cargo build -p --manifest-path=<elsewhere>`.
+- **Fixed: removing Codex with several accounts** (`/provider remove openai-codex`) removes every account's sign-in and says how many before you confirm. It used to remove only the one in use, report the provider removed, and continue the chat on another account.
+- **Fixed: adding a Claude account with a damaged `accounts.json`** now says so on `/provider` before any folder is made or sign-in runs.
+- **Fixed: `git diff --check` with `--stat` or a similar option goes to you** when it could print lines of a tracked hidden file.
+- **Fixed: `deny` and `ask` rules and hooks that name `workflow_run`, `workflow_save`, `workflow_list` or `workflow_status` apply again.** Since 0.1.58 these are actions of the one `workflow` tool, and such rules had silently stopped matching.
 - **Fixed: Typo no longer crashes on a prompt with non-ASCII characters near its start,** such as one written in Chinese or Japanese (0.1.62 to 0.1.64, never released).
 
 ## 0.1.64

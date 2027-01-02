@@ -257,11 +257,11 @@ impl PermissionRule {
         };
         // A `deny` or `ask` rule for the shell also covers starting a background command, and
         // `Bash` means `bash`: a rule that quietly matches nothing leaves the tool open.
-        let shells = if allow { &[][..] } else { shell_aliases(tool_name, arguments) };
+        let others = if allow { &[][..] } else { other_names(tool_name, arguments) };
         let names = |name: &str| {
             alternatives(&self.tool).iter().any(|tool| glob_matches(tool, name) || !allow && glob_matches_any_case(tool, name))
         };
-        let named = names(tool_name) || shells.iter().any(|name| names(name));
+        let named = names(tool_name) || others.iter().any(|name| names(name));
         // The same rules for `read` cover every other tool that opens the file, and those for
         // `write` every other tool that makes or replaces it.
         let reads = !allow && opens_files(tool_name, arguments, self.path.is_some()) && names("read");
@@ -450,10 +450,18 @@ fn published_files(folder: &Path) -> Option<Vec<String>> {
 }
 
 /// The other names a call answers to for `deny` and `ask` rules and for hooks:
-/// `background_shell` with `action: "start"` runs a shell command like `bash` does.
-pub(crate) fn shell_aliases(tool_name: &str, arguments: &Value) -> &'static [&'static str] {
-    let starts = || arguments["action"].as_str().is_some_and(|a| a.trim().eq_ignore_ascii_case("start"));
-    if tool_name == "background_shell" && starts() { &["bash", "powershell"] } else { &[] }
+/// `background_shell` with `action: "start"` runs a shell command like `bash` does, and each
+/// `workflow` action was a tool of its own (`workflow_run`), which older rules still name.
+pub(crate) fn other_names(tool_name: &str, arguments: &Value) -> &'static [&'static str] {
+    let action = arguments["action"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+    match (tool_name, action.as_str()) {
+        ("background_shell", "start") => &["bash", "powershell"],
+        (crate::workflows::TOOL_NAME, "run") => &["workflow_run"],
+        (crate::workflows::TOOL_NAME, "save") => &["workflow_save"],
+        (crate::workflows::TOOL_NAME, "list") => &["workflow_list"],
+        (crate::workflows::TOOL_NAME, "status") => &["workflow_status"],
+        _ => &[],
+    }
 }
 
 /// Does the call change a settings, rules, MCP or trust file of Typo or of this project?
@@ -4493,6 +4501,23 @@ mod tests {
             "{verdict:?}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rules_for_the_old_workflow_tools_cover_the_one_workflow_tool() {
+        let cwd = std::path::Path::new("/");
+        for action in ["run", "save", "list", "status"] {
+            let old = format!("workflow_{action}");
+            let rule = super::PermissionRule::from_json(&json::object! {tool: old.as_str()}).unwrap();
+            let call = json::object! {action: action, name: "w"};
+            assert!(rule.matches_in("workflow", &call, cwd, false), "{action}");
+            assert!(!rule.matches_in("workflow", &call, cwd, true), "{action}: allow stays narrow");
+            assert!(!rule.matches_in("workflow", &json::object! {action: "other"}, cwd, false), "{action}");
+        }
+        let all = super::PermissionRule::from_json(&json::object! {tool: "workflow_*"}).unwrap();
+        assert!(all.matches_in("workflow", &json::object! {action: "run"}, cwd, false));
+        let run = super::PermissionRule::from_json(&json::object! {tool: "workflow_run"}).unwrap();
+        assert!(!run.matches_in("workflow", &json::object! {action: "list"}, cwd, false));
     }
 
     #[test]

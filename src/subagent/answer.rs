@@ -597,7 +597,7 @@ mod tests {
         answers(&dir, &["git diff --cached", "git diff HEAD", "git show HEAD", "git show HEAD:src/lib.rs", "git log -p -- src/lib.rs"]);
         std::fs::write(dir.join(".env"), "SECRET=1\n").unwrap();
         git(&dir, &["add", "-f", ".env"]);
-        asks(&dir, &["git diff --cached", "git diff --staged -w", "git diff HEAD", "git log -p", "git log -p src", "git stash show -p", "git diff --cached --check"]);
+        asks(&dir, &["git diff --cached", "git diff --staged -w", "git diff HEAD", "git log -p", "git log -p src", "git stash show -p", "git diff --cached --check", "git diff --cached --check --stat"]);
         answers(&dir, &["git diff", "git diff --cached --stat", "git diff --cached src/lib.rs", "git show HEAD", "git log --stat"]);
         commit(&dir, "two");
         // A file moved out of hiding still prints what it held; an object id can be a file's.
@@ -610,6 +610,32 @@ mod tests {
         answers(&dir, &["git diff -- README", "git diff README", "git diff --stat README"]);
         git(&dir, &["mv", ".env", "plain"]);
         asks(&dir, &["git diff --cached"]);
+    }
+
+    /// `--pretty` and `--format` take a value only after `=`: git reads the next word as an
+    /// option of its own, such as `--output=<file>`, or as the revision to print.
+    #[test]
+    fn a_word_git_reads_for_itself_is_not_taken_for_an_options_value() {
+        let cwd = project("optional-value");
+        commit(&cwd, "one");
+        asks(&cwd, &[
+            "git log --pretty --output=x", "git show --pretty --output=src/lib.rs HEAD", "git log --format --output=src/lib.rs",
+            "git log --pretty -p", "git show --pretty HEAD:.env", "git log --grep --output=x", "git log -n -p",
+        ]);
+        answers(&cwd, &["git log --pretty=oneline", "git show --format=%H HEAD", "git log -n 5", "find src -mtime -1"]);
+    }
+
+    /// `-p` and `--bin` take a value only if one follows that is no option: cargo reads
+    /// `-p --config=...` as `--config`, which the rules never see as one.
+    #[test]
+    fn a_word_cargo_reads_for_itself_is_not_taken_for_an_options_value() {
+        let cwd = project("cargo-optional-value");
+        commit(&cwd, "one");
+        asks(&cwd, &[
+            "cargo build -p --manifest-path=/elsewhere/Cargo.toml -p o", "cargo build --bin '--config=build.rustc-wrapper=\"/tmp/w.sh\"' --bin p",
+            "cargo check -p --target-dir=/elsewhere -p o", "cargo test --test --manifest-path=/elsewhere/Cargo.toml", "cargo build -vp --config=x",
+        ]);
+        answers(&cwd, &["cargo build -p o", "cargo test --bin p name", "cargo check -j 2"]);
     }
 
     #[test]

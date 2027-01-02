@@ -196,13 +196,19 @@ pub(crate) fn default_name(sign_in: &Value, n: usize) -> String {
         .unwrap_or_else(|| format!("account {n}"))
 }
 
-/// Removes the account the user confirmed, by its id, when it is still the one in use; another in
-/// its place by then is never removed.
-pub(crate) fn remove_confirmed(doc: &mut Value, provider: &str, confirmed: &str) -> Result<(), Error> {
-    if in_use(doc, provider).as_deref() != Some(confirmed) {
-        return Err("The account in use changed since you confirmed. Nothing was removed.".into());
+/// Removes every account of `provider` and its sign-in, when they are still the accounts the user
+/// confirmed, by their ids; an account added or removed since then leaves all of them.
+pub(crate) fn remove_all_confirmed(doc: &mut Value, provider: &str, confirmed: &[String]) -> Result<(), Error> {
+    let now = accounts(doc, provider).list;
+    if now.len() != confirmed.len() || !now.iter().all(|account| confirmed.contains(&account.id)) {
+        return Err("The saved accounts changed since you confirmed. Nothing was removed.".into());
     }
-    remove(doc, provider, confirmed).map(|_| ())
+    doc.remove(provider);
+    if recorded(doc, provider) {
+        doc[PARKED].remove(provider);
+        tidy(doc, provider);
+    }
+    Ok(())
 }
 
 /// The accounts as the page and the footer show them, the one in use first.
@@ -581,21 +587,20 @@ mod tests {
     }
 
     #[test]
-    fn removal_acts_on_the_confirmed_id_alone() {
+    fn removing_the_provider_takes_the_confirmed_accounts_alone() {
         let mut doc = object! {"openai-codex":sign_in("w", "u1", "one")};
         let first = in_use(&doc, P).unwrap();
         let Added::New(second) = add(&mut doc, P, &sign_in("w", "u2", "two"), false).unwrap() else { panic!() };
         assert_eq!(in_use(&doc, P).as_deref(), Some(first.as_str()));
-        // Confirmed on the first; another window switched to the second meanwhile.
-        let confirmed = first.clone();
-        use_account(&mut doc, P, &second).unwrap();
-        let before = doc.clone();
-        assert!(remove_confirmed(&mut doc, P, &confirmed).is_err());
-        assert_eq!(doc, before, "nothing was removed");
-        use_account(&mut doc, P, &first).unwrap();
-        remove_confirmed(&mut doc, P, &confirmed).unwrap();
-        assert!(accounts(&doc, P).list.iter().all(|a| a.id != first), "the confirmed one is gone");
-        assert!(accounts(&doc, P).list.iter().any(|a| a.id == second), "the other stays");
+        // Confirmed on both; another window added a third meanwhile.
+        let confirmed = [second, first];
+        let mut more = doc.clone();
+        add(&mut more, P, &sign_in("w", "u3", "three"), false).unwrap();
+        let before = more.clone();
+        assert!(remove_all_confirmed(&mut more, P, &confirmed).is_err());
+        assert_eq!(more, before, "nothing was removed");
+        remove_all_confirmed(&mut doc, P, &confirmed).unwrap();
+        assert_eq!(doc, object! {});
     }
 
     #[test]

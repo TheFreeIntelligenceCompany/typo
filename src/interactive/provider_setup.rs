@@ -1807,7 +1807,13 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         return Ok(true);
     }
     let configured = resources::config(&dir, "models.json")?["providers"].has_key(id);
-    let forgets = match (provider.account, configured, provider.has_key) {
+    // Codex: every account confirmed, by its id, also those parked beside the one in use.
+    let codex: Vec<String> = (id == crate::plan_usage::CODEX)
+        .then(|| crate::account_records::read(&dir, id).ok())
+        .flatten()
+        .map(|doc| crate::account_records::accounts(&doc, id).list.into_iter().map(|account| account.id).collect())
+        .unwrap_or_default();
+    let forgets = match (provider.account || !codex.is_empty(), configured, provider.has_key) {
         (true, true, _) => "sign-in and its settings in models.json",
         (true, false, _) => "sign-in",
         (false, true, true) => "key, address and saved models",
@@ -1818,25 +1824,25 @@ fn remove_provider(agent: &mut Agent, provider: &SavedProvider) -> Result<bool, 
         keys @ 2.. => forgets.replacen("key", &format!("{keys} keys"), 1),
         _ => forgets.to_owned(),
     };
+    let (forgets, one) = match codex.len() {
+        accounts @ 2.. => (forgets.replacen("sign-in", &format!("{accounts} account sign-ins"), 1), " To remove just one, open its row in /provider."),
+        _ => (forgets, ""),
+    };
     let in_use = if provider.active { " You are using it now, so you will need to choose another model." } else { "" };
-    // Codex: the account confirmed, by its id; another one in its place by then is not removed.
-    let codex = id == crate::plan_usage::CODEX;
-    let confirmed = codex.then(|| crate::account_records::read(&dir, id).ok().and_then(|doc| crate::account_records::in_use(&doc, id))).flatten();
     if !crate::session_picker::confirm(&format!(
-        "Remove {name}? Typo forgets its {forgets}.{in_use} You can connect it again at any time."
+        "Remove {name}? Typo forgets its {forgets}.{in_use}{one} You can connect it again at any time."
     ))? {
         return Ok(false);
     }
-    match &confirmed {
-        Some(account) => {
-            crate::account_records::change(&dir, id, |doc| crate::account_records::remove_confirmed(doc, id, account))?;
+    if codex.is_empty() {
+        resources::update_auth_json(&dir, |doc| {
+            doc.remove(id);
+            Ok(true)
+        })?;
+    } else {
+        crate::account_records::change(&dir, id, |doc| crate::account_records::remove_all_confirmed(doc, id, &codex))?;
+        for account in &codex {
             crate::plan_usage::forget(&crate::plan_usage::key(id, account));
-        }
-        None => {
-            resources::update_auth_json(&dir, |doc| {
-                doc.remove(id);
-                Ok(true)
-            })?;
         }
     }
     // Written only when something changes, so the file keeps its comments and layout.

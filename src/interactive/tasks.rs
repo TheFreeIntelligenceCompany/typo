@@ -1898,12 +1898,13 @@ mod tests {
             state.select(&entries, at);
             let first = screen(&snap, &state, size.0, size.1);
             // The list row previews the first line too: look in the pane.
-            assert!(first.contains("│   line 1 ") && !first.contains("line 60") && first.contains("PgDn"), "{first}");
+            let top = |text: &str| text.lines().any(|row| row.trim_end().ends_with("   line 1"));
+            assert!(top(&first) && !first.contains("line 60") && first.contains("PgDn"), "{first}");
             for _ in 0..12 {
                 handle_key(&mut state, &snap, &entries, Key::PageDown, size);
             }
             let last = screen(&snap, &state, size.0, size.1);
-            assert!(last.contains("End · PgUp") && !last.contains("│   line 1 "), "{last}");
+            assert!(last.contains("End · PgUp") && !top(&last), "{last}");
             handle_key(&mut state, &snap, &entries, Key::Down, size);
             assert_eq!(state.scroll, 0);
         }

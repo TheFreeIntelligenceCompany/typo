@@ -2226,6 +2226,11 @@ impl Editor {
             rows.extend(turn.rows_for(width, height, self.viewport.is_none()));
             return rows;
         }
+        // Keep a steady 1-row status slot above the composer in fullscreen so
+        // `Waiting for model…` appearing and disappearing doesn't jump the screen.
+        if self.term.is_fullscreen() {
+            rows.push(crate::editor_layout::status_line("", width));
+        }
         if let Some(aside) = &self.aside {
             let _ = aside.take_dirty();
             for row in aside.render_panel_lines(width) {
@@ -3815,6 +3820,15 @@ impl Editor {
                     | Key::Ignore
             ) {
                 self.withdraw_stop_offer();
+            }
+            if key == Key::Cancel
+                && self.turn.is_none()
+                && self.aside.as_ref().is_some_and(|a| a.has_visible_content())
+            {
+                if let Some(aside) = &self.aside {
+                    aside.clear();
+                }
+                key = Key::Edit(EditKey::RefreshWidgets);
             }
             if key == Key::Cancel
                 && self.turn.is_none()

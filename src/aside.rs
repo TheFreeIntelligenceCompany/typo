@@ -640,7 +640,13 @@ impl AsideManager {
         }
 
         // On its own edge: a model name and what is being answered can fill the title.
-        let hide = if st.config.enabled { " /aside off to hide " } else { " /aside clear to hide " };
+        let hide = if st.config.enabled {
+            " /aside off to hide "
+        } else if width >= 32 {
+            " Esc · /aside clear to hide "
+        } else {
+            " /aside clear to hide "
+        };
         let hide = if crate::width::visible_width(hide) + 3 <= width { hide } else { "" };
         lines.push(crate::canvas::border_accent(&format!(
             "╰─{hide}{}╯",

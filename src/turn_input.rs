@@ -179,6 +179,10 @@ impl Hooks {
         }
         if let Some(line) = crate::working_indicator::turn_line_frame() {
             rows.push(crate::editor_layout::status_line(&line, width));
+        } else if !include_tail {
+            // Keep a steady 1-row status slot in fullscreen so the transcript
+            // doesn't bounce when `Waiting for model…` appears and disappears.
+            rows.push(crate::editor_layout::status_line("", width));
         }
         if let Some(tip) = crate::working_indicator::wait_tip_row(width) {
             rows.push(crate::editor_layout::status_line(&tip, width));

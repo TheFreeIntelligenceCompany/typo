@@ -252,6 +252,7 @@ pub fn canonical_harness_id(raw: &str) -> String {
         "opencode" | "open-code" | "opencode-acp" => "opencode".to_owned(),
         "opencode-run" => "opencode-run".to_owned(),
         "gemini" | "gemini-cli" => "gemini".to_owned(),
+        "devin" | "devin-cli" | "devin-acp" => "devin".to_owned(),
         other => other.to_owned(),
     }
 }
@@ -389,6 +390,26 @@ impl HarnessRegistry {
                 version_args: vec!["--version".to_owned()],
                 auth_check_args: Vec::new(),
                 login_command: vec!["gemini".to_owned()],
+                default_model: None,
+                permission_mode: INHERIT.to_owned(),
+                strict_mcp_config: false,
+                unsafe_bypass_permissions: false,
+                enabled: true,
+                builtin: true,
+                scope: "builtin".to_owned(),
+            },
+        );
+        map.insert(
+            "devin".to_owned(),
+            HarnessSpec {
+                id: "devin".to_owned(),
+                display_name: "Devin CLI (ACP · SWE)".to_owned(),
+                protocol: HarnessProtocol::Acp,
+                command: "devin".to_owned(),
+                args: vec!["acp".to_owned()],
+                version_args: vec!["--version".to_owned()],
+                auth_check_args: Vec::new(),
+                login_command: vec!["devin".to_owned(), "login".to_owned()],
                 default_model: None,
                 permission_mode: INHERIT.to_owned(),
                 strict_mcp_config: false,

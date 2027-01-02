@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.1.68
+
+- **Added: built-in Devin CLI (`devin acp`) external harness preset** with `--model` / `DEVIN_MODEL` passthrough (for Cognition SWE models like `swe-2` / `swe-2.1`) and automatic `typo_bus` MCP bridging.
+- **Changed: `Esc` clears the Aside box** when idle (hint updated to `Esc · /aside clear to hide`).
+- **Fixed: steady 1-row status slot above the composer** in fullscreen mode so `Waiting for model…` appearing and disappearing no longer bounces the transcript up and down.
+
 ## 0.1.67
 
 - **Fixed: active todos no longer stall after compaction or during long turns.** Unfinished todos (with their exact IDs and statuses) are now re-anchored to the model right after compaction, whenever `subagent` / `wait_subagent` returns, and every 5 tool calls since the last `todo` update—without invalidating the prompt cache.

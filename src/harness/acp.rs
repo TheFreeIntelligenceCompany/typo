@@ -117,6 +117,17 @@ pub(crate) fn run(
     for a in &spec.args {
         cmd.arg(a);
     }
+    if spec.id == "devin"
+        && let Some(model) = ctx
+            .explicit_model
+            .as_deref()
+            .or(spec.default_model.as_deref())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        cmd.arg("--model").arg(model);
+        cmd.env("DEVIN_MODEL", model);
+    }
 
     scrub_typo_secrets(&mut cmd);
     super::limit_opencode(&mut cmd, spec, ctx);

@@ -316,7 +316,7 @@ fn subagent_definition() -> Value {
                     },
                     "harness": {
                         "type": "string",
-                        "description": "Optional runtime harness to execute this subagent with: 'typo' (default native Typo), 'claude' (Claude Code CLI), 'codex' (OpenAI Codex CLI), 'opencode' (OpenCode ACP), 'gemini' (Gemini CLI ACP via API key), or a custom harness ID from harnesses.json. External harnesses automatically connect to Typo's Tree Bus via `typo_bus` MCP tools."
+                        "description": "Optional runtime harness to execute this subagent with: 'typo' (default native Typo), 'claude' (Claude Code CLI), 'codex' (OpenAI Codex CLI), 'opencode' (OpenCode ACP), 'gemini' (Gemini CLI ACP via API key), 'devin' (Devin CLI ACP · SWE models), or a custom harness ID from harnesses.json. External harnesses automatically connect to Typo's Tree Bus via `typo_bus` MCP tools."
                     },
                     "mode": {
                         "type": "string",

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.65
+
+- **Changed: parallel `tasks` subagent groups now run in the background by default.** The main agent stays responsive to user messages (waking `wait_subagent` immediately when you type), can steer or message running subagents via `send_message`, and updates todos as each subagent finishes instead of blocking until the slowest one completes (pass `background: false` to block synchronously).
+
 ## 0.1.64
 
 - **Added: `Always allow` option in permission approval dialogs.** Choosing `Always allow` saves a scoped `allow` rule (matching the command, path, or tool) into `~/.typo/agent/permissions.json` and applies it immediately for this session and any subagents.

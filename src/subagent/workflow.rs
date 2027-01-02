@@ -152,10 +152,17 @@ fn parse_tasks(value: &Value, read_only: bool) -> Result<Vec<Task>, Error> {
         .collect()
 }
 
-/// `background: true` on the call, or on every task of a parallel group.
+/// Parallel `tasks` groups default to background so the main agent stays
+/// responsive to user messages, can `send_message` to running subagents, and
+/// updates todos incrementally via `wait_subagent` as each agent finishes.
+/// Pass `background: false` explicitly to block synchronously.
 pub(crate) fn wants_background(args: &Value) -> bool {
+    if args["background"] == false {
+        return false;
+    }
     args["background"] == true
-        || (!args["tasks"].is_empty() && args["tasks"].members().all(|t| t["background"] == true))
+        || (!args["tasks"].is_empty()
+            && !args["tasks"].members().all(|t| t["background"] == false))
 }
 
 /// Validate exactly one FreePi subagent request mode before any work starts.

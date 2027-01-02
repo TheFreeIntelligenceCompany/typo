@@ -355,7 +355,7 @@ fn subagent_definition() -> Value {
                     },
                     "background": {
                         "type": "boolean",
-                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. With `tasks`, each task becomes its own background agent: prefer that for several agents with longer work, so that you can tell the user what each found while the others go on. Defaults to false."
+                        "description": "If true, start asynchronously and return handle immediately; await later with wait_subagent. Defaults to true for `tasks` groups so the main agent stays responsive to user messages, can `send_message` to running subagents, and reports each result as it finishes (pass `background: false` to block synchronously). Defaults to false for a single task."
                     },
                     "persistent": {
                         "type": "boolean",

@@ -1842,6 +1842,26 @@ impl Viewport {
         }
     }
 
+    /// True when a primary mouse press lands on a transcript tool row (`● ...`)
+    /// or its compact expand hint (`Ctrl+O to expand` / `Ctrl+O to open`).
+    pub(crate) fn is_tool_row_click(&self, mouse: crate::terminal::Mouse) -> bool {
+        if !mouse.left_press() || self.rows.is_empty() || mouse.y >= self.painted_rows() {
+            return false;
+        }
+        let content_row = self.content_row(mouse.y);
+        let Some(row) = self.rows.get(content_row) else {
+            return false;
+        };
+        let Some(msg) = self.messages.get(row.message).map(|(_, s)| s.as_str()) else {
+            return false;
+        };
+        let plain = crate::transcript_search::strip_terminal_sequences(row.content.text(msg));
+        let trimmed = plain.trim_start();
+        trimmed.starts_with("● ")
+            || trimmed.contains("Ctrl+O to expand")
+            || trimmed.contains("Ctrl+O to open")
+    }
+
     /// Handle mouse wheel and clicks for the right-side Diff Pane and clickable
     /// `● Write` / `● Edit` rows. Returns `true` when the event was consumed.
     pub fn diff_pane_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
@@ -3512,6 +3532,36 @@ mod tests {
         assert!(viewport.indicator_pointer(hit));
         assert!(viewport.follow);
         assert_eq!(viewport.top, viewport.rows.len().saturating_sub(12));
+    }
+
+    #[test]
+    fn clicking_tool_row_detects_tool_headers_and_expand_hints() {
+        let messages = vec![
+            (false, "Let me check the files.".to_owned()),
+            (false, " ● Bash 2 times · Check typo version".to_owned()),
+            (false, "   ✓ Edited (+2 -0) · Ctrl+O to expand".to_owned()),
+        ];
+        let mut output = Vec::new();
+        let viewport = viewport(messages, Scrollbar::Hidden)
+            .show_initial(70, 10, &mut output)
+            .unwrap();
+        let click = |y| crate::terminal::Mouse {
+            x: 4,
+            y,
+            button: 0,
+            release: false,
+        };
+        assert!(!viewport.is_tool_row_click(click(0)));
+        assert!(viewport.is_tool_row_click(click(1)));
+        assert!(viewport.is_tool_row_click(click(2)));
+        // Release events do not trigger a toggle.
+        let release = crate::terminal::Mouse {
+            x: 4,
+            y: 1,
+            button: 0,
+            release: true,
+        };
+        assert!(!viewport.is_tool_row_click(release));
     }
 
 }

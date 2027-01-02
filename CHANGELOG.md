@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.61
+
+- **Added: click any tool row to toggle its details.** Clicking a `● <Tool>` row (such as `● Bash 2 times`, `● Read`, `● Agent`) or a `Ctrl+O to expand` / `Ctrl+O to open` hint toggles expanded tool output in place; click again to collapse.
+
 ## 0.1.60
 
 - **Changed: collapsed `Edit` tool rows stay compact.** Edits now show a single summary line (`✓ Edited (+N -M) · Ctrl+O to expand`) instead of printing inline diff previews in the main transcript; press `Ctrl+O` to view the full diff.

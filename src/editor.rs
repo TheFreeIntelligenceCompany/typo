@@ -1329,6 +1329,7 @@ pub struct Editor {
     /// The view must be drawn before the next wait for input: it was just
     /// created, or a turn added lines to it.
     viewport_pending: bool,
+    pending_tool_toggle: bool,
     scrollbar: crate::editor_viewport::Scrollbar,
     scrollbar_styles: crate::editor_viewport::ScrollbarStyles,
     search_styles: crate::editor_viewport::SearchStyles,
@@ -1577,6 +1578,7 @@ impl Editor {
             freepi_mode: false,
             viewport: None,
             viewport_pending: false,
+            pending_tool_toggle: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             search_styles: Default::default(),
@@ -1656,6 +1658,7 @@ impl Editor {
             freepi_mode: false,
             viewport: None,
             viewport_pending: false,
+            pending_tool_toggle: false,
             scrollbar: crate::editor_viewport::Scrollbar::default(),
             scrollbar_styles: Default::default(),
             search_styles: Default::default(),
@@ -2542,6 +2545,10 @@ impl Editor {
             return Ok(true);
         }
         if viewport.indicator_pointer(mouse) {
+            return Ok(true);
+        }
+        if viewport.is_tool_row_click(mouse) {
+            self.pending_tool_toggle = true;
             return Ok(true);
         }
         // Selection only starts on the primary button, like upstream. Other
@@ -3946,7 +3953,17 @@ impl Editor {
                             pastes.expand(&after),
                         )?;
                     }
+                    self.pending_tool_toggle = false;
                     let changed = self.handle_mouse(mouse)?;
+                    if self.pending_tool_toggle {
+                        self.pending_tool_toggle = false;
+                        on_event(
+                            self,
+                            EditorEvent::ExpandTools,
+                            pastes.expand(&before),
+                            pastes.expand(&after),
+                        )?;
+                    }
                     action = previous;
                     if !loaded && !changed {
                         continue;

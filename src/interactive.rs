@@ -2963,6 +2963,10 @@ fn command(
                 );
             }
         }
+        #[cfg(feature = "self-build")]
+        "/self-build" => {
+            self_build_command(agent, arg, fullscreen)?;
+        }
         "/card" => {
             if !crate::crew::show_next()? {
                 emit_notice(fullscreen, "The card needs a larger window, about 80 by 24.");
@@ -5008,6 +5012,93 @@ fn aside_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), E
     Ok(())
 }
 
+#[cfg(feature = "self-build")]
+fn self_build_command(agent: &mut Agent, arg: &str, fullscreen: bool) -> Result<(), Error> {
+    let trimmed = arg.trim();
+    let (head, rest) = trimmed
+        .split_once(char::is_whitespace)
+        .map(|(h, r)| (h.to_ascii_lowercase(), r.trim()))
+        .unwrap_or_else(|| (trimmed.to_ascii_lowercase(), ""));
+
+    match head.as_str() {
+        "" | "status" => {
+            emit_notice(fullscreen, agent.self_build.status_summary());
+        }
+        "on" | "enable" => {
+            agent.self_build.set_enabled(true);
+            let repo = agent
+                .self_build
+                .repo_root()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "not detected (run `/self-build repo <path>`)".to_owned());
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!(
+                    "Self-build mode enabled (repo: {repo}). Failures and `/feedback <msg>` will dispatch Claude Code in the background."
+                )),
+            );
+        }
+        "off" | "disable" => {
+            agent.self_build.set_enabled(false);
+            emit_notice(fullscreen, crate::canvas::muted("Self-build mode disabled."));
+        }
+        "repo" => {
+            if rest.is_empty() {
+                return Err("Usage: /self-build repo <path-to-typo-git-repo>".into());
+            }
+            let path = agent.self_build.set_repo_root(std::path::PathBuf::from(rest))?;
+            emit_notice(
+                fullscreen,
+                crate::canvas::success(&format!("Self-build repo set to {}", path.display())),
+            );
+        }
+        _ => {
+            return Err("Usage: /self-build [on | off | status | repo <path>]".into());
+        }
+    }
+    Ok(())
+}
+
+/// Inspect the current session branch since the latest user message for any
+/// tool error (`isError: true`) so self-build mode can investigate harness/tool
+/// bugs automatically.
+#[cfg(feature = "self-build")]
+fn latest_turn_tool_error(agent: &Agent) -> Option<(String, String)> {
+    let session = agent.session.as_ref()?;
+    let entries: Vec<_> = session.branch_entries().collect();
+    for entry in entries.into_iter().rev() {
+        if entry["type"].as_str() != Some("message") {
+            continue;
+        }
+        let msg = &entry["message"];
+        match msg["role"].as_str() {
+            Some("user") => break,
+            Some("toolResult") if msg["isError"].as_bool() == Some(true) => {
+                let tool_name = msg["toolName"].as_str().unwrap_or("tool").to_owned();
+                let mut text = String::new();
+                if let Some(s) = msg["content"].as_str() {
+                    text.push_str(s);
+                } else if msg["content"].is_array() {
+                    for block in msg["content"].members() {
+                        if let Some(t) = block["text"].as_str() {
+                            if !text.is_empty() {
+                                text.push('\n');
+                            }
+                            text.push_str(t);
+                        }
+                    }
+                }
+                let trimmed = text.trim();
+                if !trimmed.is_empty() {
+                    return Some((tool_name, trimmed.to_owned()));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Shared check (used by both the idle loop and mid-turn input handler) for
 /// Typo built-in commands whose unexpected extra arguments must be rejected
 /// locally rather than billed to the LLM as a user prompt.
@@ -5234,6 +5325,8 @@ fn slash_help_text() -> String {
     row(&mut out, "/whats-new", "Typo's version and notices");
     row(&mut out, "/update", "Install the latest version (--check only looks)");
     row(&mut out, "/feedback", "Triage session issues into a shareable doc or prevention skill");
+    #[cfg(feature = "self-build")]
+    row(&mut out, "/self-build", "Internal self-build mode: auto-fix failures & /feedback via Claude Code");
     row(&mut out, "/close-other-session", "Release another active FreePi session");
     row(&mut out, "/tos", "Terms of Service");
     row(&mut out, "/privacy-policy", "Privacy Policy");
@@ -5738,6 +5831,10 @@ pub fn run(
         }
         if let Some(ref coord_name) = handoff.active_coordinator {
             let _ = agent.set_active_coordinator(Some(coord_name), None);
+        }
+        #[cfg(feature = "self-build")]
+        if handoff.self_build_enabled {
+            agent.self_build.set_enabled(true);
         }
         let surviving = if let Some(ref sa_path) = handoff.subagent_state_path {
             let model = agent
@@ -6898,6 +6995,15 @@ pub fn run(
                         if agent.session.as_ref().map(|s| &s.header["id"]) != session_id.as_ref() {
                             populate_history(&mut editor, &agent);
                         }
+                        #[cfg(feature = "self-build")]
+                        {
+                            for note in agent.self_build.drain_notices() {
+                                emit_notice(fullscreen, crate::canvas::accent(&note));
+                            }
+                            if agent.pending_hot_reload.is_none() {
+                                agent.pending_hot_reload = agent.self_build.take_pending_reload();
+                            }
+                        }
                         if let Some(req) = agent.take_pending_hot_reload() {
                             let target_bin = req
                                 .binary_path
@@ -6923,6 +7029,10 @@ pub fn run(
                                 last_error_diagnostic: None,
                                 scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                                 documents: agent.doc_panel.to_handoff(),
+                                #[cfg(feature = "self-build")]
+                                self_build_enabled: agent.self_build.is_enabled(),
+                                #[cfg(not(feature = "self-build"))]
+                                self_build_enabled: false,
                             };
                             // The new process reads the session file: write waiting entries first.
                             agent.flush_extension_entries(&sink)?;
@@ -7447,16 +7557,55 @@ pub fn run(
                 #[cfg(not(any(unix, windows)))]
                 eprintln!("{tip}");
             }
+            #[cfg(feature = "self-build")]
+            if !was_cancelled && crate::terminal::process_signal() == 0 {
+                let digest = agent
+                    .session
+                    .as_ref()
+                    .map(|s| crate::feedback::build_session_digest(s.branch_entries(), 10_000).0)
+                    .unwrap_or_default();
+                agent.self_build.on_failure(
+                    crate::self_build::IncidentKind::TurnFailure,
+                    &error,
+                    &format!("Turn failed with error: {error}"),
+                    &digest,
+                    agent.aside.clone(),
+                );
+            }
         } else if was_cancelled {
             crate::sound::play(crate::sound::Cue::Press);
         } else if ran_turn {
             crate::sound::play(crate::sound::Cue::Success);
+            #[cfg(feature = "self-build")]
+            if let Some((tool_name, tool_err)) = latest_turn_tool_error(&agent) {
+                let digest = agent
+                    .session
+                    .as_ref()
+                    .map(|s| crate::feedback::build_session_digest(s.branch_entries(), 10_000).0)
+                    .unwrap_or_default();
+                agent.self_build.on_failure(
+                    crate::self_build::IncidentKind::ToolError,
+                    &format!("{tool_name}: {tool_err}"),
+                    &format!("Tool `{tool_name}` returned an error during the turn:\n{tool_err}"),
+                    &digest,
+                    agent.aside.clone(),
+                );
+            }
         }
         if sink.cancel.aborted() {
             sink.cancel = Default::default();
             #[cfg(unix)]
             {
                 *signal_cancel.lock().unwrap() = sink.cancel.clone();
+            }
+        }
+        #[cfg(feature = "self-build")]
+        {
+            for note in agent.self_build.drain_notices() {
+                emit_notice(fullscreen, crate::canvas::accent(&note));
+            }
+            if agent.pending_hot_reload.is_none() {
+                agent.pending_hot_reload = agent.self_build.take_pending_reload();
             }
         }
         if let Some(req) = agent.take_pending_hot_reload() {
@@ -7486,6 +7635,10 @@ pub fn run(
                         last_error_diagnostic: None,
                         scheduled: Some(agent.crons.lock().unwrap().to_handoff()),
                         documents: agent.doc_panel.to_handoff(),
+                        #[cfg(feature = "self-build")]
+                        self_build_enabled: agent.self_build.is_enabled(),
+                        #[cfg(not(feature = "self-build"))]
+                        self_build_enabled: false,
                     };
                     // The new process reads the session file: write waiting entries first.
                     agent.flush_extension_entries(&sink)?;

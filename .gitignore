@@ -1,4 +1,5 @@
 /target/
 /dist/
+/.self-build/
 __pycache__/
 site/dist/

@@ -891,6 +891,7 @@ impl Terminal {
         write!(self.output, "\x1b[?2004h")?;
         if self.mode.is_selector() {
             write!(self.output, "\x1b[?25l")?;
+            self.wheel(true)?;
         }
         if parent.is_none() {
             // The outermost terminal owns the one physical console; nested
@@ -1618,9 +1619,10 @@ pub(crate) fn decode_escape_sequence(bytes: &[u8], mode: Mode) -> Key {
         return Key::Ignore;
     }
     let csi = kind == b'[';
-    // Fullscreen owns mouse input for wheel scrolling and text selection; the
-    // regular renderer leaves it to the terminal emulator, like upstream.
-    if csi && matches!(mode, Mode::FullscreenEditor | Mode::TreeSelector) {
+    // Fullscreen and selector modals own mouse input for wheel scrolling,
+    // clicking items, and text selection; the regular inline renderer leaves
+    // it to the terminal emulator, like upstream.
+    if csi && (mode == Mode::FullscreenEditor || mode.is_selector()) {
         if let Some(mouse) = decode_mouse(bytes) {
             return Key::Mouse(mouse);
         }
@@ -2088,8 +2090,8 @@ impl Terminal {
             if self.mode == Mode::FullscreenEditor {
                 // A failed write must not skip restoring the input modes below.
                 let _ = write!(self.output, "{MOUSE_DISABLE}\x1b[?7h");
-            } else if self.mode == Mode::TreeSelector {
-                // `wheel` may still be on when a panic unwinds through a list.
+            } else if self.mode.is_selector() {
+                // Restore mouse mode when leaving a selector opened over inline mode.
                 let _ = self.wheel(false);
             }
             if parent.is_none() {

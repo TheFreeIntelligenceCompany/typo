@@ -462,7 +462,9 @@ fn select(
                 ..crate::modal::Modal::new(format!("Session tree · {}", modes[mode]))
             };
             modal.rows.extend(vec![String::new(); layout.gap]);
+            let mut rows_at = Vec::new();
             for (j, row) in visible.iter().enumerate().skip(start).take(count) {
+                rows_at.push((layout.body_top() + modal.rows.len(), j));
                 let active = entries[row.entry]["id"]
                     .as_str()
                     .is_some_and(|id| active_path.contains(id));
@@ -527,7 +529,34 @@ fn select(
                     .get(index)
                     .and_then(|r| entries[r.entry]["id"].as_str());
             }
-            match term.key()? {
+            let key = match term.key()? {
+                Key::Mouse(mouse) => {
+                    match crate::session_picker::row_mouse(mouse, &rows_at, Some(index), false) {
+                        crate::session_picker::RowClick::Activate(j) => {
+                            index = j;
+                            Key::Enter
+                        }
+                        crate::session_picker::RowClick::Select(j) => {
+                            selected_id = visible
+                                .get(j)
+                                .and_then(|r| entries[r.entry]["id"].as_str());
+                            continue;
+                        }
+                        crate::session_picker::RowClick::Wheel(step) if !visible.is_empty() => {
+                            let next = index
+                                .saturating_add_signed(step)
+                                .min(visible.len().saturating_sub(1));
+                            selected_id = visible
+                                .get(next)
+                                .and_then(|r| entries[r.entry]["id"].as_str());
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+                key => key,
+            };
+            match key {
                 Key::Enter => {
                     if let Some(r) = visible.get(index) {
                         return Ok(Some(r.entry));

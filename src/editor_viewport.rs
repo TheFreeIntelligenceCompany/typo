@@ -2272,9 +2272,15 @@ impl Viewport {
         Ok(())
     }
 
-    fn paint_indicator(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
-        let label = " ↓ Jump to latest message · End ";
-        let label_width = crate::width::visible_width(label);
+    const INDICATOR_LABEL: &'static str = " ↓ Jump to latest message · End ";
+
+    /// Screen bounds `(row, start_col, end_col)` of the "Jump to latest message"
+    /// pill when it is visible.
+    fn indicator_bounds(&self, width: usize, height: usize) -> Option<(usize, usize, usize)> {
+        if self.follow || self.rows.len() <= height || height == 0 {
+            return None;
+        }
+        let label_width = crate::width::visible_width(Self::INDICATOR_LABEL);
         let column = width.saturating_sub(label_width) / 2;
         let right_edge = if self.scrollbar_visible() {
             width.saturating_sub(1)
@@ -2283,10 +2289,49 @@ impl Viewport {
         };
         let available = right_edge.saturating_sub(column);
         if available == 0 {
-            return Ok(());
+            return None;
         }
         let mut cells = 0;
-        let text: String = label
+        for grapheme in Self::INDICATOR_LABEL.graphemes(true) {
+            let g_width = crate::width::grapheme_width(grapheme);
+            if cells + g_width > available {
+                break;
+            }
+            cells += g_width;
+        }
+        if cells == 0 {
+            return None;
+        }
+        Some((height - 1, column, column + cells))
+    }
+
+    /// Click on the "Jump to latest message" pill jumps straight to the bottom
+    /// and re-enables follow mode. Returns `true` when the click was consumed.
+    pub(crate) fn indicator_pointer(&mut self, mouse: crate::terminal::Mouse) -> bool {
+        if !mouse.left_press() {
+            return false;
+        }
+        let Some((row, start, end)) = self.indicator_bounds(self.width, self.height) else {
+            return false;
+        };
+        if mouse.y == row && mouse.x >= start && mouse.x < end {
+            self.top = self.rows.len().saturating_sub(self.height);
+            self.follow = true;
+            self.follow_suppressed_at_end = false;
+            self.selection = None;
+            self.mark_dirty();
+            return true;
+        }
+        false
+    }
+
+    fn paint_indicator(&self, width: usize, height: usize, out: &mut impl Write) -> io::Result<()> {
+        let Some((_, column, end)) = self.indicator_bounds(width, height) else {
+            return Ok(());
+        };
+        let available = end.saturating_sub(column);
+        let mut cells = 0;
+        let text: String = Self::INDICATOR_LABEL
             .graphemes(true)
             .take_while(|grapheme| {
                 let width = crate::width::grapheme_width(grapheme);
@@ -3433,6 +3478,40 @@ mod tests {
         assert_eq!(viewport.search_result().0, Some(1));
         assert_eq!(next, column + viewport.search.overlay.next_button.unwrap().0);
         assert!(previous < next);
+    }
+
+    #[test]
+    fn clicking_jump_to_latest_pill_scrolls_to_bottom() {
+        let mut output = Vec::new();
+        let mut viewport = viewport(search_messages(), Scrollbar::Hidden)
+            .show_initial(70, 12, &mut output)
+            .unwrap();
+        viewport.scroll_lines(-15);
+        viewport.draw(70, 12, None, &mut output).unwrap();
+        assert!(!viewport.follow);
+        let (row, start, end) = viewport.indicator_bounds(70, 12).expect("pill visible");
+        assert_eq!(row, 11);
+
+        // Clicking outside the pill does not jump.
+        let miss = crate::terminal::Mouse {
+            x: start.saturating_sub(1),
+            y: row,
+            button: 0,
+            release: false,
+        };
+        assert!(!viewport.indicator_pointer(miss));
+        assert!(!viewport.follow);
+
+        // Clicking inside the pill jumps to the latest message and re-enables follow.
+        let hit = crate::terminal::Mouse {
+            x: (start + end) / 2,
+            y: row,
+            button: 0,
+            release: false,
+        };
+        assert!(viewport.indicator_pointer(hit));
+        assert!(viewport.follow);
+        assert_eq!(viewport.top, viewport.rows.len().saturating_sub(12));
     }
 
 }

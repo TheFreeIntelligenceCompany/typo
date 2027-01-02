@@ -284,6 +284,9 @@ pub struct Agent {
     coordinator_saved: Option<CoordinatorSavedState>,
     /// Queued in-place binary hot-reload requested by `reload_harness(mode: "exec")`.
     pub(crate) pending_hot_reload: Option<crate::hot_reload::HotReloadRequest>,
+    /// Internal-only self-build controller (`--features self-build`).
+    #[cfg(feature = "self-build")]
+    pub self_build: std::sync::Arc<crate::self_build::SelfBuildController>,
     /// Text from SessionStart hooks, delivered with the next prompt.
     pub(crate) hook_context: Vec<String>,
     /// The running executable as it was at startup; `/reload` switches to a newer build on disk.
@@ -1708,6 +1711,8 @@ impl Agent {
             active_coordinator: None,
             coordinator_saved: None,
             pending_hot_reload: None,
+            #[cfg(feature = "self-build")]
+            self_build: crate::self_build::SelfBuildController::new(),
             hook_context: Vec::new(),
             binary_fingerprint: None,
             reload_window: Default::default(),

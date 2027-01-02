@@ -237,7 +237,7 @@ fn draw_theme_list(
     hint: &str,
     // The search line of a list the user can filter.
     query: Option<&str>,
-) -> Result<(), Error> {
+) -> Result<Vec<(usize, usize)>, Error> {
     let md = Markdown::for_agent(agent);
     let layout = Layout::of(term);
     let w = layout.width;
@@ -278,7 +278,9 @@ fn draw_theme_list(
     if items.is_empty() {
         modal.rows.push(crate::canvas::muted("No themes match. Ctrl+U clears the search."));
     }
+    let mut rows_at = Vec::new();
     for (index, item) in items.iter().enumerate().skip(start).take(visible) {
+        rows_at.push((layout.body_top() + modal.rows.len(), index));
         let chip = item.swatch.as_deref();
         let chip_width = if chip.is_some() { 4 } else { 0 };
         let room = w.saturating_sub(2 + chip_width);
@@ -319,7 +321,8 @@ fn draw_theme_list(
         // Keep the themed background across the resets inside each sample row.
         modal.rows.extend(sample.iter().map(|row| crate::canvas::paint_line(row).replacen("\x1b[K", "", 1)));
     }
-    draw_preview(term, &modal)
+    draw_preview(term, &modal)?;
+    Ok(rows_at)
 }
 
 /// A short transcript in the previewed theme: a prompt, a reply with a code block and a diff,
@@ -378,8 +381,20 @@ fn pick_theme(
         let rows = matching(items, &query);
         let shown: Vec<_> = rows.iter().map(|&i| items[i].clone()).collect();
         let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
-        draw_theme_list(agent, term, title, intro, &shown, at, hint, Some(&query))?;
+        let rows_at = draw_theme_list(agent, term, title, intro, &shown, at, hint, Some(&query))?;
         let next = match term.key()? {
+            Key::Mouse(mouse) => {
+                match crate::session_picker::row_mouse(mouse, &rows_at, Some(at), false) {
+                    crate::session_picker::RowClick::Activate(row) if row < rows.len() => {
+                        return Ok(Some(items[rows[row]].value.clone()));
+                    }
+                    crate::session_picker::RowClick::Select(row) if row < rows.len() => rows[row],
+                    crate::session_picker::RowClick::Wheel(step) if !rows.is_empty() => {
+                        rows[at.saturating_add_signed(step).min(rows.len().saturating_sub(1))]
+                    }
+                    _ => continue,
+                }
+            }
             Key::Cancel | Key::Interrupt | Key::Eof | Key::Delete => return Ok(None),
             Key::Up if !rows.is_empty() => rows[(at + rows.len() - 1) % rows.len()],
             Key::Down if !rows.is_empty() => rows[(at + 1) % rows.len()],
@@ -724,7 +739,7 @@ pub(super) fn onboarding_picker(
             width,
         );
         let title = if width >= 34 { "Welcome to Typo · Theme" } else { "Theme" };
-        draw_theme_list(
+        let rows_at = draw_theme_list(
             agent,
             &mut term,
             title,
@@ -737,7 +752,30 @@ pub(super) fn onboarding_picker(
         let key = {
             // Ctrl+C here leaves Typo, as on the other first-start questions.
             let _esc = modal::esc_says("skip");
-            term.key()?
+            match term.key()? {
+                Key::Mouse(mouse) => {
+                    match crate::session_picker::row_mouse(mouse, &rows_at, Some(selected), false) {
+                        crate::session_picker::RowClick::Activate(i) => {
+                            selected = i;
+                            Key::Enter
+                        }
+                        crate::session_picker::RowClick::Select(i) => {
+                            selected = i;
+                            preview_theme(agent, &items[selected].value, &available);
+                            continue;
+                        }
+                        crate::session_picker::RowClick::Wheel(step) if !items.is_empty() => {
+                            selected = selected
+                                .saturating_add_signed(step)
+                                .min(items.len().saturating_sub(1));
+                            preview_theme(agent, &items[selected].value, &available);
+                            continue;
+                        }
+                        _ => continue,
+                    }
+                }
+                key => key,
+            }
         };
         match key {
             Key::Cancel if !modal::quit_requested() => {

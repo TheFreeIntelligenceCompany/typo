@@ -53,6 +53,32 @@ pub(super) fn run(
     raw_arg: &str,
     sink: &Events,
 ) -> Result<(), Error> {
+    #[cfg(feature = "self-build")]
+    {
+        let trimmed = raw_arg.trim();
+        let head = trimmed
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if agent.self_build.is_enabled()
+            && !trimmed.is_empty()
+            && head != "triage"
+            && head != "send"
+        {
+            let digest = agent
+                .session
+                .as_ref()
+                .map(|s| crate::feedback::build_session_digest(s.branch_entries(), 10_000).0)
+                .unwrap_or_default();
+            let notice = agent
+                .self_build
+                .on_feedback(trimmed, &digest, agent.aside.clone())?;
+            emit_notice(fullscreen, crate::canvas::accent(&notice));
+            return Ok(());
+        }
+    }
+
     let free = agent
         .connection
         .as_ref()

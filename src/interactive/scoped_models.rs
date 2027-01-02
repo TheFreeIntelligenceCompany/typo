@@ -185,7 +185,9 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         let start = cursor
             .saturating_sub(height / 2)
             .min(rows.len().saturating_sub(height));
+        let mut rows_at = Vec::new();
         for (n, &(_, i)) in rows.iter().enumerate().skip(start).take(height) {
+            rows_at.push((layout.body_top() + modal.rows.len(), n));
             let check = if set.contains(&i) {
                 "✓ "
             } else {
@@ -215,7 +217,28 @@ pub(super) fn show(agent: &mut Agent) -> Result<(), Error> {
         .find(|hint| crate::width::visible_width(hint) <= w)
         .unwrap_or_else(|| format!("{cancel} {esc}"));
         modal.draw(&mut t)?;
-        let key = t.key()?;
+        let key = match t.key()? {
+            Key::Mouse(mouse) => {
+                match crate::session_picker::row_mouse(mouse, &rows_at, Some(cursor), true) {
+                    crate::session_picker::RowClick::Activate(n) => {
+                        cursor = n;
+                        Key::Enter
+                    }
+                    crate::session_picker::RowClick::Select(n) => {
+                        cursor = n;
+                        continue;
+                    }
+                    crate::session_picker::RowClick::Wheel(step) if !rows.is_empty() => {
+                        cursor = cursor
+                            .saturating_add_signed(step)
+                            .min(rows.len().saturating_sub(1));
+                        continue;
+                    }
+                    _ => continue,
+                }
+            }
+            key => key,
+        };
         let item = rows.get(cursor).map(|&(_, i)| i);
         match key {
             Key::Cancel | Key::Eof => {

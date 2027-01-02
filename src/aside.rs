@@ -325,6 +325,21 @@ impl AsideManager {
         self.dirty.store(true, Ordering::SeqCst);
     }
 
+    /// Publish a direct progress update (e.g. from internal self-build mode)
+    /// into the live Aside panel without interrupting the main agent.
+    pub fn publish_status(&self, label: impl Into<String>, text: impl Into<String>, active: bool) {
+        let mut st = self.state.lock().unwrap();
+        let label = label.into();
+        st.last_error = None;
+        st.latest_narration = Some(AsideEntry {
+            text: text.into(),
+            model: label.clone(),
+            updated_at: Instant::now(),
+        });
+        st.busy_label = active.then_some(label);
+        self.dirty.store(true, Ordering::SeqCst);
+    }
+
     pub fn take_dirty(&self) -> bool {
         self.dirty.swap(false, Ordering::SeqCst)
     }

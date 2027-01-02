@@ -29,6 +29,9 @@ Use `/free` to switch the current session or `/model` to select a model. The act
 | `TYPO_OFFLINE` | `PI_OFFLINE` | Set to `1`/`true` to skip startup network checks and tool downloads |
 | `PI_PACKAGE_DIR` | — | Override bundled docs/examples discovery path |
 | `TYPO_DEV_RELOAD` | — | Set to `1` while developing Typo: a rebuilt executable is switched to by itself, as if `/reload` were typed, once no turn is running and the prompt is empty. A draft is never discarded. Unix and macOS only |
+| `TYPO_SELF_BUILD` | — | Internal builds only (`--features self-build`): set to `1` to start with Self-Build Mode enabled (`/self-build on\|off\|status\|repo <path>`). Automatically dispatches background Claude Code investigations in an isolated worktree on turn failures, tool errors, operational warnings, and `/feedback <message>`, streams progress to the Aside panel, opens a PR, builds, and reloads in place at the next idle prompt |
+| `TYPO_SELF_BUILD_REPO` | — | Internal builds only (`--features self-build`): path to the local Typo git repository (defaults to `CARGO_MANIFEST_DIR` or walking up from the executable) |
+| `TYPO_SELF_BUILD_TIMEOUT_SECS` | — | Internal builds only (`--features self-build`): per-job Claude Code timeout in seconds (default: `900`, clamped to `60..=3600`) |
 | `PI_CACHE_RETENTION` | — | Set to `long` for extended prompt cache retention on supported models |
 | `NO_COLOR` | — | Honoured by non-interactive output. The interactive screen keeps the chosen theme, as Pi does, because a parent shell often sets `NO_COLOR` for its children; only `TERM=dumb` removes its colour |
 | `HTTP_PROXY` / `HTTPS_PROXY` | `httpProxy` in `settings.json` | Outbound HTTP(S) proxy |

@@ -2541,6 +2541,9 @@ impl Editor {
         if viewport.scrollbar_pointer(mouse) {
             return Ok(true);
         }
+        if viewport.indicator_pointer(mouse) {
+            return Ok(true);
+        }
         // Selection only starts on the primary button, like upstream. Other
         // buttons and motion reports without a press are ignored.
         if let Some(ref rel) = self.freepi_ad_rows {

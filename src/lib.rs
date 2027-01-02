@@ -97,6 +97,8 @@ mod google;
 pub mod decision;
 pub mod harness;
 pub mod hot_reload;
+#[cfg(feature = "self-build")]
+pub mod self_build;
 pub mod permissions;
 pub mod sound;
 pub mod tasks_loop;

@@ -18,6 +18,42 @@ use std::{
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
+/// Outcome of a mouse event on a row-based picker list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowClick<T> {
+    /// Clicked a row that should activate immediately (or was already selected).
+    Activate(T),
+    /// Clicked a row to move selection to it.
+    Select(T),
+    /// Mouse wheel scrolled (`-1` up, `+1` down).
+    Wheel(isize),
+    /// Mouse event did not hit a row or wheel.
+    None,
+}
+
+/// Map a [`crate::terminal::Mouse`] report to a row selection, activation, or
+/// scroll step given `(screen_y, item)` hit rows recorded during layout.
+pub(crate) fn row_mouse<T: Copy + PartialEq>(
+    mouse: crate::terminal::Mouse,
+    rows_at: &[(usize, T)],
+    current: Option<T>,
+    single_click_activates: bool,
+) -> RowClick<T> {
+    if let Some(dir) = mouse.wheel() {
+        return RowClick::Wheel(isize::from(dir));
+    }
+    if !mouse.left_press() {
+        return RowClick::None;
+    }
+    match rows_at.iter().find(|(y, _)| *y == mouse.y) {
+        Some(&(_, item)) if single_click_activates || current == Some(item) => {
+            RowClick::Activate(item)
+        }
+        Some(&(_, item)) => RowClick::Select(item),
+        None => RowClick::None,
+    }
+}
+
 pub(crate) fn clipped(text: &str, width: usize) -> String {
     let mut remaining = width;
     clean(text)
@@ -805,16 +841,21 @@ impl ExtensionSelector {
         self.index = self.order.get(row).copied().unwrap_or(row);
     }
     fn handle_key(&mut self, key: Key) -> Result<Option<json::JsonValue>, Error> {
-        // A click selects a choice; a second click on it takes it.
+        // A click selects a choice; a second click (or first click on non-approval
+        // dialogs) takes it. Approval dialogs always require selecting first so a
+        // stray click cannot approve a dangerous action.
         let key = match key {
-            Key::Mouse(mouse) if self.approval && mouse.left_press() => {
+            Key::Mouse(mouse) if mouse.left_press() => {
                 match self.rows_at.iter().find(|row| row.0 == mouse.y) {
-                    Some(&(_, i)) if self.unpicked || i != self.index => {
+                    Some(&(_, i)) if self.approval && (self.unpicked || i != self.index) => {
                         (self.index, self.unpicked) = (i, false);
                         self.render()?;
                         return Ok(None);
                     }
-                    Some(_) => Key::Enter,
+                    Some(&(_, i)) => {
+                        (self.index, self.unpicked) = (i, false);
+                        Key::Enter
+                    }
                     None => return Ok(None),
                 }
             }
@@ -1257,12 +1298,32 @@ pub fn select_trust(cwd: &Path, current: Option<bool>, use_theme: Option<&str>) 
         }
         let visible = shown.min(layout.rows.saturating_sub(modal.rows.len())).max(1);
         let first = (selected + 1).saturating_sub(visible);
+        let mut rows_at = Vec::new();
         for (i, (_, _, option)) in options.iter().enumerate().skip(first).take(visible) {
+            rows_at.push((layout.body_top() + modal.rows.len(), i));
             let marker = if Some(i) == initial { "✓ " } else if initial.is_some() { "  " } else { "" };
             modal.rows.push(modal::choice(&format!("{marker}{}", fit_parent(option, w.saturating_sub(2 + marker.width()))), i == selected, w));
         }
         modal.draw(&mut term)?;
-        match term.key()? {
+        let key = match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(selected), true) {
+                RowClick::Activate(i) => {
+                    selected = i;
+                    Key::Enter
+                }
+                RowClick::Select(i) => {
+                    selected = i;
+                    continue;
+                }
+                RowClick::Wheel(step) => {
+                    selected = selected.saturating_add_signed(step).min(options.len().saturating_sub(1));
+                    continue;
+                }
+                RowClick::None => continue,
+            },
+            key => key,
+        };
+        match key {
             Key::Up | Key::Text('k') => selected = selected.saturating_sub(1),
             Key::Down | Key::Text('j') => selected = (selected + 1).min(options.len() - 1),
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(None),
@@ -1301,12 +1362,22 @@ pub fn select_fork(messages: &[(&str, String)]) -> Result<Option<usize>, Error> 
         let count = layout.rows.saturating_sub(modal.rows.len()).clamp(1, messages.len());
         modal.counter = position(selected, messages.len(), count);
         let start = selected.saturating_sub(count / 2).min(messages.len() - count);
+        let mut rows_at = Vec::new();
         for (i, (_, text)) in messages.iter().enumerate().skip(start).take(count) {
+            rows_at.push((layout.body_top() + modal.rows.len(), i));
             let label = crate::tasks_loop::goal_label(text).unwrap_or_else(|| text.trim().to_owned());
             modal.rows.push(modal::choice(&format!("{}. {}", i + 1, clean(&label)), i == selected, w));
         }
         modal.draw(&mut term)?;
         match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(selected), true) {
+                RowClick::Activate(i) => return Ok(Some(i)),
+                RowClick::Select(i) => selected = i,
+                RowClick::Wheel(step) => {
+                    selected = selected.saturating_add_signed(step).min(messages.len().saturating_sub(1));
+                }
+                RowClick::None => {}
+            },
             Key::Up => selected = (selected + messages.len() - 1) % messages.len(),
             Key::Down => selected = (selected + 1) % messages.len(),
             Key::Enter => return Ok(Some(selected)),
@@ -1793,6 +1864,7 @@ pub fn select_model(
             modal.rows.remove(0);
         }
 
+        let mut rows_at: Vec<(usize, usize)> = Vec::new();
         if is_add_tab {
             modal.rows.extend(modal::text(
                 "Connect Anthropic, OpenAI, OpenRouter, Google, a local server or any compatible API. With your own account there are no ads and nothing goes through FreePi.",
@@ -1800,6 +1872,7 @@ pub fn select_model(
                 crate::canvas::muted,
             ));
             modal.rows.push(String::new());
+            rows_at.push((layout.body_top() + modal.rows.len(), 0));
             modal.rows.push(modal::choice("Connect a provider", true, inner_w));
         } else if rows.is_empty() {
             let elsewhere = model_picker_rows(items, ALL_TAB_KEY, favourites_only, &filter).len();
@@ -1891,6 +1964,7 @@ pub fn select_model(
                 format!("{text}{}", " ".repeat(width.saturating_sub(width_of(&text))))
             };
             for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(list_h) {
+                rows_at.push((layout.body_top() + modal.rows.len(), row));
                 let item = &items[i];
                 let mut line = cell(&id_of(item), id_w);
                 if provider_w > 0 {
@@ -1927,7 +2001,25 @@ pub fn select_model(
         modal.hint = hint;
         modal.draw(&mut term)?;
 
-        match term.key()? {
+        let key = match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(cursor), is_add_tab) {
+                RowClick::Activate(row) => {
+                    cursor = row;
+                    Key::Enter
+                }
+                RowClick::Select(row) => {
+                    cursor = row;
+                    continue;
+                }
+                RowClick::Wheel(step) if !rows.is_empty() => {
+                    cursor = cursor.saturating_add_signed(step).min(rows.len().saturating_sub(1));
+                    continue;
+                }
+                _ => continue,
+            },
+            key => key,
+        };
+        match key {
             Key::Scope if has_scope => {
                 only_scoped = !only_scoped;
                 highlight_current = true;
@@ -2061,11 +2153,21 @@ pub fn select_freepi_switch_modal(has_messages: bool, model: &str) -> Result<Opt
         if modal.rows.len() + options.len() < layout.rows {
             modal.rows.push(String::new());
         }
+        let mut rows_at = Vec::new();
         for (i, option) in options.iter().enumerate() {
+            rows_at.push((layout.body_top() + modal.rows.len(), i));
             modal.rows.push(modal::choice(option, i == cursor, w));
         }
         modal.draw(&mut term)?;
         match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(cursor), true) {
+                RowClick::Activate(i) => return Ok(Some(i)),
+                RowClick::Select(i) => cursor = i,
+                RowClick::Wheel(step) => {
+                    cursor = cursor.saturating_add_signed(step).min(options.len().saturating_sub(1));
+                }
+                RowClick::None => {}
+            },
             Key::Up | Key::Text('k') => cursor = (cursor + options.len() - 1) % options.len(),
             Key::Down | Key::Text('j') => cursor = (cursor + 1) % options.len(),
             Key::Enter => return Ok(Some(cursor)),
@@ -2167,7 +2269,9 @@ pub fn settings_menu(
             term.selection_hint("change", true).replacen("move   ", "move   ←→ change value   ", 1)
         };
         modal.rows.resize(1 + layout.gap, String::new());
+        let mut rows_at = Vec::new();
         for (cursor, &(_, i)) in visible.iter().enumerate().skip(start).take(height) {
+            rows_at.push((layout.body_top() + modal.rows.len(), cursor));
             let row = &rows[i];
             let label = clipped_ellipsis(row.label, label_col);
             let pad = " ".repeat(label_col.saturating_sub(label.width()) + 2);
@@ -2210,7 +2314,25 @@ pub fn settings_menu(
             let _esc = modal::esc_says("close");
             modal.draw(&mut term)?;
         }
-        let key = term.key()?;
+        let key = match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(selected), false) {
+                RowClick::Activate(row) => {
+                    selected = row;
+                    Key::Enter
+                }
+                RowClick::Select(row) => {
+                    selected = row;
+                    continue;
+                }
+                RowClick::Wheel(step) if !visible.is_empty() => {
+                    selected = selected.saturating_add_signed(step).min(visible.len().saturating_sub(1));
+                    continue;
+                }
+                _ => continue,
+            },
+            key => key,
+        };
+        let active = visible.get(selected).map(|(_, i)| *i);
         match key {
             Key::Cancel | Key::Interrupt | Key::Eof => return Ok(()),
             Key::Resize => continue,
@@ -2510,7 +2632,9 @@ fn select_preference_live(
         modal.min_rows = layout.rows;
         modal.counter = position(cursor, rows.len(), height);
         let start = cursor.saturating_sub(height - 1);
+        let mut rows_at = Vec::new();
         for (row, &(i, _)) in rows.iter().enumerate().skip(start).take(height) {
+            rows_at.push((layout.body_top() + modal.rows.len(), row));
             let label = labels[i].split('\t').next().unwrap_or_default();
             let add = unknown.then(|| {
                 if typed.contains(['.', ':', '/']) && !is_key(typed) {
@@ -2544,6 +2668,24 @@ fn select_preference_live(
         if !matches!(key, Key::Resize) {
             key_note.clear();
         }
+        let key = match key {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(cursor), true) {
+                RowClick::Activate(row) => {
+                    cursor = row;
+                    Key::Enter
+                }
+                RowClick::Select(row) => {
+                    cursor = row;
+                    continue;
+                }
+                RowClick::Wheel(step) if !rows.is_empty() => {
+                    cursor = cursor.saturating_add_signed(step).min(rows.len().saturating_sub(1));
+                    continue;
+                }
+                _ => continue,
+            },
+            key => key,
+        };
         match key {
             Key::Scope if has_scope => {
                 only_scoped = !only_scoped;
@@ -2960,7 +3102,9 @@ pub fn select(
         };
         modal.rows.resize(2 + layout.gap, String::new());
         let marked = list.iter().any(|&(i, _)| current.as_deref() == Some(items[i].path.as_path()));
+        let mut rows_at = Vec::new();
         for (n, &(i, depth)) in list.iter().enumerate().skip(offset).take(count) {
+            rows_at.push((layout.body_top() + modal.rows.len(), n));
             let item = &items[i];
             let title = if filter.paths {
                 item.path.to_string_lossy().into_owned()
@@ -3040,7 +3184,24 @@ pub fn select(
         modal.rows.push(crate::canvas::warning(&clipped_ellipsis(&status, w)));
         modal.rows.extend(keys.iter().map(|line| crate::canvas::muted(line)));
         modal.draw(&mut term)?;
-        let key = term.key()?;
+        let key = match term.key()? {
+            Key::Mouse(mouse) => match row_mouse(mouse, &rows_at, Some(selected), false) {
+                RowClick::Activate(row) => {
+                    selected = row;
+                    Key::Enter
+                }
+                RowClick::Select(row) => {
+                    selected = row;
+                    continue;
+                }
+                RowClick::Wheel(step) if !list.is_empty() => {
+                    selected = selected.saturating_add_signed(step).min(list.len().saturating_sub(1));
+                    continue;
+                }
+                _ => continue,
+            },
+            key => key,
+        };
         if matches!(key, Key::Resize) {
             continue;
         }

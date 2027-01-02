@@ -26,6 +26,12 @@ path = "src/main.rs"
 [lints.rust]
 unsafe_code = "forbid"
 
+[features]
+default = []
+# Internal-only self-build mode: auto-investigates failures and /feedback via
+# Claude Code in an isolated worktree, opens a PR, builds, and reloads in place.
+self-build = []
+
 [build-dependencies]
 miniz_oxide = { path = "vendor/miniz_oxide", version = "=0.8.9" }
 json = { package = "typo-json", path = "vendor/json", version = "=0.12.4" }

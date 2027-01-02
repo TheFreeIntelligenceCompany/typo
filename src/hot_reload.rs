@@ -71,6 +71,8 @@ pub struct HandoffState {
     pub scheduled: Option<Value>,
     /// Documents and comments of the `/doc` panel, with edits not saved to a file.
     pub documents: Option<Value>,
+    /// Internal self-build mode state preserved across in-place reloads.
+    pub self_build_enabled: bool,
 }
 
 impl HandoffState {
@@ -97,6 +99,7 @@ impl HandoffState {
             mcpHttpSessions: json::array![],
             scheduled: self.scheduled.clone(),
             documents: self.documents.clone(),
+            selfBuildEnabled: self.self_build_enabled,
         }
     }
 
@@ -130,6 +133,7 @@ impl HandoffState {
             last_error_diagnostic: v["lastErrorDiagnostic"].as_str().map(str::to_owned),
             scheduled: Some(v["scheduled"].clone()).filter(|saved| !saved.is_null()),
             documents: Some(v["documents"].clone()).filter(|saved| !saved.is_null()),
+            self_build_enabled: v["selfBuildEnabled"].as_bool().unwrap_or(false),
         })
     }
 
@@ -950,8 +954,10 @@ mod tests {
             last_error_diagnostic: None,
             scheduled: None,
             documents: None,
+            self_build_enabled: true,
         };
         let parsed = HandoffState::from_json(&state.to_json()).expect("round trip");
+        assert!(parsed.self_build_enabled);
         assert_eq!(parsed.active_agent.as_deref(), Some("reviewer"));
         assert_eq!(parsed.composer_draft, "check this");
         assert_eq!(parsed.continue_prompt.as_deref(), Some("Continue task"));

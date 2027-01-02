@@ -533,6 +533,21 @@ fn tell_skipped(agent: &Agent, fullscreen: bool, result: Result<(), String>) {
     };
     if *skipped != said {
         emit_notice(fullscreen, said.clone());
+        #[cfg(feature = "self-build")]
+        {
+            let digest = agent
+                .session
+                .as_ref()
+                .map(|s| crate::feedback::build_session_digest(s.branch_entries(), 8_000).0)
+                .unwrap_or_default();
+            agent.self_build.on_failure(
+                crate::self_build::IncidentKind::OperationalWarning,
+                &said,
+                &format!("Checkpoint skipped in `{}`: {e}", cwd.display()),
+                &digest,
+                agent.aside.clone(),
+            );
+        }
         *skipped = said;
     }
 }

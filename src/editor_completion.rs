@@ -215,6 +215,8 @@ const BUILTINS: &[(&str, &str)] = &[
     ("referrals", "Show FreePi referral counts and active bonuses"),
     ("redeem", "<code> — Redeem a FreePi credit or promo code"),
     ("feedback", "[triage [focus]|send <message>] — Triage session issues into a shareable doc or prevention skill"),
+    #[cfg(feature = "self-build")]
+    ("self-build", "[on|off|status|repo <path>] — Internal self-build mode: auto-fix failures & /feedback via Claude Code"),
     ("whats-new", "Show Typo's version and release notices"),
     ("update", "Install the latest Typo version"),
 ];
@@ -551,6 +553,18 @@ impl Catalog {
                         ("status", "Summarize current progress immediately"),
                         ("clear", "Clear the Aside panel and Q&A history"),
                         ("interval", "Set auto-update interval in seconds (10-120)"),
+                    ],
+                    prefix,
+                    |(id, desc)| format!("{id} {desc}"),
+                    |(id, desc)| object! {value: id, label: id, description: desc},
+                ),
+                #[cfg(feature = "self-build")]
+                "self-build" if !prefix.is_empty() => ranked(
+                    [
+                        ("on", "Enable internal self-build mode for failures and /feedback"),
+                        ("off", "Disable internal self-build mode"),
+                        ("status", "Show active self-build job and recent runs"),
+                        ("repo", "Set path to the local Typo git repository"),
                     ],
                     prefix,
                     |(id, desc)| format!("{id} {desc}"),

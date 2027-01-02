@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fixed: Typo no longer crashes on a prompt with non-ASCII characters near its start,** such as one written in Chinese or Japanese (0.1.62 to 0.1.64, never released).
+
 ## 0.1.64
 
 - **Added: `Always allow` option in permission approval dialogs.** Choosing `Always allow` saves a scoped `allow` rule (matching the command, path, or tool) into `~/.typo/agent/permissions.json` and applies it immediately for this session and any subagents.

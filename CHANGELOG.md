@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.64
+
+- **Added: `Always allow` option in permission approval dialogs.** Choosing `Always allow` saves a scoped `allow` rule (matching the command, path, or tool) into `~/.typo/agent/permissions.json` and applies it immediately for this session and any subagents.
+
 ## 0.1.63
 
 - **Fixed: `todo` completion ergonomics and live progress.** `todo` now accepts `done: true` / `completed: true` on `set` and `update`, supports batch `update` via `items: [...]`, adds `action: "complete"` (for `id` or `ids`), shows active parallel counts (`Todos (2/6 · 2 active)`) when more than one item is in progress, and guides models to update todos incrementally as each step or background subagent completes.

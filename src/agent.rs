@@ -6644,6 +6644,8 @@ impl Agent {
                 Some(choice) => {
                     if matches!(choice, PromptChoice::AllowSession) {
                         self.permissions.session_allowed_tools.insert("saveTool".to_owned());
+                    } else if matches!(choice, PromptChoice::AllowAlways) {
+                        self.permissions.allow_always("saveTool", request);
                     }
                     approved = Some(Permission::Allow);
                 }
@@ -8246,6 +8248,11 @@ impl Agent {
             PromptChoice::AllowSession => {
                 self.permissions.allow_for_session(tool_name);
                 // Agents started from now on get it too.
+                self.sync_delegation_policy();
+                Ok(None)
+            }
+            PromptChoice::AllowAlways => {
+                self.permissions.allow_always(tool_name, arguments);
                 self.sync_delegation_policy();
                 Ok(None)
             }

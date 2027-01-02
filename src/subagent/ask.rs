@@ -26,6 +26,7 @@ pub(crate) fn choice_word(choice: PromptChoice) -> &'static str {
     match choice {
         PromptChoice::AllowOnce => "allow",
         PromptChoice::AllowSession => "session",
+        PromptChoice::AllowAlways => "always",
         PromptChoice::Deny => "deny",
     }
 }
@@ -73,6 +74,7 @@ fn parse_choice(word: &Value) -> PromptChoice {
     match word.as_str() {
         Some("allow") => PromptChoice::AllowOnce,
         Some("session") => PromptChoice::AllowSession,
+        Some("always") => PromptChoice::AllowAlways,
         _ => PromptChoice::Deny,
     }
 }

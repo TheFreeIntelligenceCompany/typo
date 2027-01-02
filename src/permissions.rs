@@ -3116,6 +3116,41 @@ impl PermissionPolicy {
         }
     }
 
+    /// Build a scoped `allow` rule for this tool call, apply it in memory
+    /// immediately, and persist it to the user's global `permissions.json`.
+    pub(crate) fn allow_always(&mut self, tool: &str, arguments: &Value) {
+        let rule = Self::rule_for_always(tool, arguments);
+        if !self.allow.contains(&rule) {
+            self.allow.push(rule.clone());
+        }
+        if let Ok(agent_dir) = crate::resources::agent_dir() {
+            let _ = persist_allow_rule(&agent_dir, &rule);
+        }
+    }
+
+    fn rule_for_always(tool: &str, arguments: &Value) -> PermissionRule {
+        let command = arguments["command"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let path = if command.is_none() {
+            arguments["path"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        } else {
+            None
+        };
+        PermissionRule {
+            tool: tool.to_owned(),
+            path,
+            command,
+            reason: None,
+        }
+    }
+
     /// Take an "Allow all" back. False when it was not given.
     pub(crate) fn forget_for_session(&mut self, tool: &str) -> bool {
         one_grant(tool).iter().fold(false, |known, name| self.session_allowed_tools.remove(name) | known)
@@ -3650,6 +3685,7 @@ fn visible_controls(line: &str) -> String {
 pub enum PromptChoice {
     AllowOnce,
     AllowSession,
+    AllowAlways,
     Deny,
 }
 
@@ -3803,15 +3839,59 @@ fn approval(
     match crate::session_picker::approval_dialog(&title, preview, &message, &refs, refs.len() - 1, stopped, reply)? {
         Some(chosen) if chosen == ALLOW_ONCE => Ok(PromptChoice::AllowOnce),
         Some(chosen) if chosen == opt_session => Ok(PromptChoice::AllowSession),
+        Some(chosen) if chosen == ALLOW_ALWAYS => Ok(PromptChoice::AllowAlways),
         _ => Ok(PromptChoice::Deny),
     }
 }
 
 const ALLOW_ONCE: &str = "Allow once";
+const ALLOW_ALWAYS: &str = "Always allow";
 
 /// The choices of an approval question. Deny is always the last.
 fn answers(session: &str, once_only: bool) -> Vec<&str> {
-    if once_only { vec![ALLOW_ONCE, "Deny"] } else { vec![ALLOW_ONCE, session, "Deny"] }
+    if once_only {
+        vec![ALLOW_ONCE, ALLOW_ALWAYS, "Deny"]
+    } else {
+        vec![ALLOW_ONCE, session, ALLOW_ALWAYS, "Deny"]
+    }
+}
+
+fn persist_allow_rule(agent_dir: &Path, rule: &PermissionRule) -> Result<(), Error> {
+    let path = agent_dir.join("permissions.json");
+    let mut doc = if path.exists() {
+        let raw = std::fs::read_to_string(&path)?;
+        let parsed = json::parse(&raw)?;
+        if parsed.is_object() {
+            parsed
+        } else {
+            json::object! {}
+        }
+    } else {
+        json::object! {}
+    };
+    if !doc["allow"].is_array() {
+        doc["allow"] = json::array![];
+    }
+    let mut entry = json::object! { tool: rule.tool.as_str() };
+    if let Some(cmd) = &rule.command {
+        entry["command"] = cmd.as_str().into();
+    }
+    if let Some(p) = &rule.path {
+        entry["path"] = p.as_str().into();
+    }
+    let already = doc["allow"]
+        .members()
+        .any(|existing| PermissionRule::from_json(existing).as_ref() == Some(rule));
+    if !already {
+        let _ = doc["allow"].push(entry);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, format!("{}\n", doc.pretty(2)))?;
+        std::fs::rename(&tmp, &path)?;
+    }
+    Ok(())
 }
 
 /// Names the choice as the dialog shows it.
@@ -4060,8 +4140,8 @@ mod tests {
 
     #[test]
     fn a_question_that_comes_back_offers_no_allow_all_and_ends_with_deny() {
-        assert_eq!(super::answers("Allow all", true), ["Allow once", "Deny"]);
-        assert_eq!(super::answers("Allow all", false), ["Allow once", "Allow all", "Deny"]);
+        assert_eq!(super::answers("Allow all", true), ["Allow once", "Always allow", "Deny"]);
+        assert_eq!(super::answers("Allow all", false), ["Allow once", "Allow all", "Always allow", "Deny"]);
     }
 
     #[test]

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.1.67
+
+- **Fixed: active todos no longer stall after compaction or during long turns.** Unfinished todos (with their exact IDs and statuses) are now re-anchored to the model right after compaction, whenever `subagent` / `wait_subagent` returns, and every 5 tool calls since the last `todo` update—without invalidating the prompt cache.
+
 ## 0.1.66
 
 - **Changed: `Run freely (unrestricted)` no longer prompts on `KeyScript` checks** (including for subagents inheriting unrestricted mode), while direct credential-file reads and explicit `deny` rules remain blocked. In `ask`/`auto` modes, choosing `Always allow` on a `KeyScript` prompt now saves a script-scoped glob rule (`*<script>*`) so different commands referencing that trusted script are covered.

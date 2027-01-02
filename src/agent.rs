@@ -312,6 +312,10 @@ pub struct Agent {
     sections_reloaded: bool,
     /// Session-scoped checklist managed by the `todo` tool and `/todo`.
     pub(crate) todos: std::sync::Arc<std::sync::Mutex<crate::tasks_loop::TodoList>>,
+    /// Tool calls executed since the model last called `todo` or received a
+    /// live active-todos reminder (used to keep todos current across long turns
+    /// and post-compaction).
+    tool_calls_since_todo: std::sync::atomic::AtomicUsize,
     /// Active `/goal` verified completion state, if any.
     pub(crate) goal: std::sync::Arc<std::sync::Mutex<Option<crate::tasks_loop::GoalState>>>,
     /// In-session `/loop` and `cron_*` scheduler.
@@ -1732,6 +1736,7 @@ impl Agent {
             todos: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tasks_loop::TodoList::default(),
             )),
+            tool_calls_since_todo: std::sync::atomic::AtomicUsize::new(0),
             goal: std::sync::Arc::new(std::sync::Mutex::new(None)),
             crons: std::sync::Arc::new(std::sync::Mutex::new(
                 crate::tasks_loop::CronScheduler::default(),
@@ -4689,6 +4694,17 @@ impl Agent {
         let mut event =
             object! {"type":"compaction_end",reason:reason,aborted:aborted,willRetry:expect_retry};
         let success = result.is_ok();
+        if success {
+            // Re-anchor the model to any unfinished todos after compaction so
+            // compacted history never causes the checklist to stall.
+            self.tool_calls_since_todo
+                .store(5, std::sync::atomic::Ordering::Relaxed);
+            if let Some(note) = self.todos.lock().unwrap().reminder_note()
+                && !self.hook_context.iter().any(|c| c.starts_with("[Active Todos"))
+            {
+                self.hook_context.push(note);
+            }
+        }
         if let Ok(data) = result {
             event["result"] = data;
         }
@@ -8426,24 +8442,42 @@ impl Agent {
         if let Some(note) = event["rewritten"].as_str() {
             Self::add_hook_note(&mut result, note);
         }
-        if !self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
-            return result;
-        }
         let name = event["toolName"].as_str().unwrap_or_default().to_owned();
-        let outcome = self.run_config_hooks(
-            crate::hooks::Event::PostToolUse,
-            Some(&name),
-            object! {
-                tool_name: name.as_str(),
-                tool_input: Self::hook_tool_input(&event["input"]),
-                tool_response: object! { is_error: result["isError"] == true, content: Self::tool_text(&result) },
-                tool_use_id: event["toolCallId"].clone()
-            },
-            sink,
-        );
-        let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
-        if !feedback.is_empty() {
-            Self::add_hook_note(&mut result, &format!("[PostToolUse hook]\n{}", feedback.join("\n")));
+        if self.prompt_resources.hooks.has(crate::hooks::Event::PostToolUse) {
+            let outcome = self.run_config_hooks(
+                crate::hooks::Event::PostToolUse,
+                Some(&name),
+                object! {
+                    tool_name: name.as_str(),
+                    tool_input: Self::hook_tool_input(&event["input"]),
+                    tool_response: object! { is_error: result["isError"] == true, content: Self::tool_text(&result) },
+                    tool_use_id: event["toolCallId"].clone()
+                },
+                sink,
+            );
+            let feedback: Vec<String> = outcome.block.into_iter().chain(outcome.context).collect();
+            if !feedback.is_empty() {
+                Self::add_hook_note(&mut result, &format!("[PostToolUse hook]\n{}", feedback.join("\n")));
+            }
+        }
+        // Keep active todos visible to the model without invalidating prompt cache:
+        // remind immediately when subagents return or every 5 tool calls since the last `todo`.
+        if name == "todo" {
+            self.tool_calls_since_todo
+                .store(0, std::sync::atomic::Ordering::Relaxed);
+        } else {
+            let since = self
+                .tool_calls_since_todo
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
+            let subagent_step = matches!(name.as_str(), "subagent" | "wait_subagent" | "agent");
+            if subagent_step || since >= 5 {
+                if let Some(note) = self.todos.lock().unwrap().reminder_note() {
+                    Self::add_hook_note(&mut result, &note);
+                    self.tool_calls_since_todo
+                        .store(0, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
         }
         result
     }

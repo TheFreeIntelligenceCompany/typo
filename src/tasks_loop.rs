@@ -408,6 +408,33 @@ impl TodoList {
         Ok(())
     }
 
+    /// Compact reminder injected into tool results / post-compaction context when
+    /// unfinished todos exist, so the model always sees the exact IDs and keeps
+    /// the checklist current.
+    pub fn reminder_note(&self) -> Option<String> {
+        let unfinished: Vec<&TodoItem> = self
+            .items
+            .iter()
+            .filter(|i| matches!(i.status, TodoStatus::Pending | TodoStatus::InProgress))
+            .collect();
+        if unfinished.is_empty() {
+            return None;
+        }
+        let done = self
+            .items
+            .iter()
+            .filter(|i| i.status == TodoStatus::Done)
+            .count();
+        let mut lines = vec![format!(
+            "[Active Todos ({done}/{} done) — call `todo` to mark finished items `done` or update statuses:]",
+            self.items.len()
+        )];
+        for item in unfinished {
+            lines.push(format!("- [{}] ({}) {}", item.id, item.status.as_str(), item.title));
+        }
+        Some(lines.join("\n"))
+    }
+
     pub fn format_summary(&self) -> String {
         if self.items.is_empty() {
             return "No todos yet.".to_owned();
@@ -1943,6 +1970,18 @@ mod cancelled_goal_tests {
             .unwrap();
         assert_eq!(list.items[1].status, TodoStatus::Done);
         assert_eq!(list.items[3].status, TodoStatus::Done);
+
+        // `reminder_note` lists only unfinished items with their exact IDs.
+        let note = list.reminder_note().expect("unfinished items remain");
+        assert!(note.contains("4/6 done"), "{note}");
+        assert!(note.contains("[t5] (pending) Step 5"), "{note}");
+        assert!(note.contains("[t6] (pending) Step 6"), "{note}");
+        assert!(!note.contains("[t1]"), "{note}");
+
+        // Once all items are done, `reminder_note` returns None.
+        list.execute(&object! { action: "complete", ids: ["t5", "t6"] })
+            .unwrap();
+        assert_eq!(list.reminder_note(), None);
     }
 }
 
